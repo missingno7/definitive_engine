@@ -14,6 +14,16 @@ int main() {
     if (colors[0] != def::ega_palette()[9] || colors[3] != def::ega_palette()[14])
         return 1;
     std::array<std::uint8_t, 6> rows{1, 2, 9, 9, 3, 4};
+    def::resolve_indexed(rows, def::ega_palette(), std::span(colors).first(6));
+    if (colors[1] != def::ega_palette()[2] || colors[5] != def::ega_palette()[4])
+        return 2;
+    for (auto size : {5, 6}) {
+        try {
+            def::resolve_indexed(rows, def::ega_palette().first(9), std::span(colors).first(size));
+            return 3;
+        } catch (const std::invalid_argument&) {
+        }
+    }
     layer.blit(6, 6, 2, 2, rows, 4);
     if (layer.pixels()[63] != 4 || layer.pixels()[54] != 1)
         return 1;

@@ -32,6 +32,10 @@ struct UiDraw {
 // Fit a game picture inside an output rectangle, preserving its display aspect.
 Box fit(Box output, int aspect_width, int aspect_height);
 
+// Pixel aspect is width / height. Integer scaling keeps whole multiples of
+// the logical row count where possible. Pass display dimensions for square pixels.
+Box fit_frame(Box output, int width, int height, double pixel_aspect, bool integer_scaling);
+
 // Control indices belong to the caller. Supply a fixed logical safe area
 // that excludes permanent navigation. The host converts device coordinates.
 class TouchLayout {

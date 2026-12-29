@@ -3,6 +3,9 @@
 #include "media.hpp"
 
 namespace def {
+// Expand a borrowed, tightly packed index buffer. Palette and output must be disjoint.
+void resolve_indexed(ByteView indices, std::span<const Color> palette, std::span<Color> output);
+
 // Persistent indexed layer for ordered tile, strip and bitmap text updates.
 class Indexed {
 public:

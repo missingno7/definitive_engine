@@ -34,6 +34,16 @@ int main() {
             display, life, stats, [](const auto&) {}, [&] { ++frames; }, [&] { return frames == 2; });
         if (stats.events < 2 || stats[def::Phase::frame].samples != 1)
             return 5;
+        std::uint64_t elapsed = 0;
+        def::sdl::run(
+            display, life, stats, [](const auto&) {},
+            [&](std::uint64_t ns) {
+                elapsed = ns;
+                ++frames;
+            },
+            [&] { return frames == 4; });
+        if (!elapsed)
+            return 7;
     }
     SDL_Quit();
     return 0;

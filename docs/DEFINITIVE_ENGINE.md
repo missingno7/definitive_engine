@@ -944,6 +944,35 @@ ctest --test-dir ../vlak_definitive/build-release --output-on-failure --no-tests
 python -B ../vlak_definitive/tools/verify.py ../vlak_definitive/build-release --screens ../vlak_sdl
 ```
 
+### Dangerous Dave 1 pilot on Windows
+
+The separate `dave_engine` checkout builds against the native C11 libraries in `dave_recon/port` at `17f9682`. Its `src/session.cpp` decodes the owner's packed executable and EGA data in memory. The original C presenter retains ordered XOR, masks, saved backgrounds, clipped tile rows and mode changes. The engine [resolves a borrowed indexed buffer](../include/definitive/indexed.hpp) directly. Vlak's owned layer now uses the same conversion. Neither the engine nor the installed host needs DOSBox, the verification bridge or a source tree at runtime.
+
+The [SDL host](../include/definitive/sdl_host.hpp) can deliver elapsed nanoseconds to the frame callback. Existing timestamped clients can still advance during input dispatch. Dave samples its native keyboard decoder once per retrace and acknowledges key consumption and flushes after each batch. The C game can finish several passes before yielding, or hold one pass across many waits. A 250 ms catch-up limit applies to wall time. The previous video mode determines each interval at 70.086 Hz for VGA and 59.92 Hz for CGA and EGA.
+
+[Frame placement](../include/definitive/overlay.hpp) shares aspect correction, centering and integer scaling. Dave uses a 320×240 display grid for its 320×200 texture. Pre2 preserves integer source rows and applies its pixel aspect to width. These choices give different correct rectangles on a 1920×1080 display, 1280×960 and 1333×1000 respectively. The F12 menu uses output pixels and pauses the client. The in-game F2 panel remains part of the indexed picture.
+
+**P4.** A local DOSBox-X capture of `tests/oracle/level1_complete.txt` reached level two with 3,200 points. The SDL keyboard adapter replayed the recorded key changes. A test-only copy of the pre-step continuation located tick boundaries inside actual command batches, including two boundaries in one retrace. Reapplying both parts reproduced the live framebuffer. The comparator matched 17 fields at 944 tick heads, 2,138 WaitVBL positions, 1,902 ordered top-level draws with selected arguments, 183 sound requests and 943 VGA picture hashes. The first head precedes the VGA mode set and has no comparable game image. Draw probes start after the initial title redraw.
+
+The DOS title counter in `src/DAVE.C` is uninitialized (U-R5). Short independent captures gave initial phases 2, 0 and 2 for CGA, EGA and VGA. The adapter seeds only the first title. Tests compare all three modes with the native application at retraces 1, 7 and 120, adjusting its two phase-zero tiles for the measured boot phase. Later title entries remain unverified. Synthetic tests cover a 15-column scroll, both map limits, repeated respawn polls and a zero-wait quit.
+
+**V2.** A logical speaker advances by the exact retrace period. A separate optional player renders 48 kHz mono PCM with fractional samples carried across steps. The engine queues PCM and can mute it independently of the game's sound option. With and without PCM, the five high-score rows appeared on steps 1/16/23/30/37 in CGA and EGA and 1/18/26/34/42 in VGA. These are native scheduler checks. The DOS comparison checks request order only.
+
+Windows passed 12/12 Dave tests with the capture and 5/5 without SDL. A hidden Windows run of 2,400 retraces through attract playback matched the SDL-free final frame. Over 34.25 seconds the queued audio depth was 38/43/44 ms at p50/p95/p99, with no observed empty transitions or frame stalls over 50 ms. This measures stream depth before each push. It excludes device latency. The headless executable also ran 20,000 retraces. Physical gamepads, mobile input, ARM builds and a complete campaign remain open for Dave.
+
+After extraction the engine passed 24/24 MinGW SDL tests and 19/19 headless tests on both MinGW and MSVC. Pre2 passed 74/74 tests, 35 reference scenarios and 94 PNG comparisons. Vlak passed 3/3 tests, 54 traces and 567 captures. The same client verification commands above apply. With SDL3 and SDL3_ttf discoverable, the additional local commands are
+
+```powershell
+cmake -S ../dave_engine -B ../dave_engine/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDAVE_DATA=D:/Prog/dave_recon/assets -DDAVE_LEVEL1=D:/Prog/dave_engine/build/original/level1/run1
+cmake --build ../dave_engine/build -j6
+ctest --test-dir ../dave_engine/build --output-on-failure --no-tests=error
+cmake -S ../dave_engine -B ../dave_engine/build-core -G Ninja -DCMAKE_BUILD_TYPE=Release -DDAVE_SDL=OFF -DDAVE_DATA=D:/Prog/dave_recon/assets
+cmake --build ../dave_engine/build-core -j6
+ctest --test-dir ../dave_engine/build-core --output-on-failure --no-tests=error
+```
+
+Omit `DAVE_LEVEL1` when the external capture is unavailable. Omit `DAVE_DATA` for asset-free checks. The reference has no separate top-level license for redistribution. The game, commercial data and all captures stay outside this repository.
+
 ### Next milestones
 
 | Step | Useful result | Acceptance |
@@ -951,7 +980,7 @@ python -B ../vlak_definitive/tools/verify.py ../vlak_definitive/build-release --
 | 1. Interactive sample | Implemented with independent switches and a layout editor. | Automated checks above. Manual playback and physical touch remain open. |
 | 2. First data adapter | Vlak SCR tiles and title strip verified locally. | Synthetic tests run without the data. Promote a codec only after a compatible second consumer appears. |
 | 3. Prehistorik 2 and Vlak | Both games use the host interfaces above. | P1, P2, V1 and V4 exercised externally. Keep the existing comparators as controls. |
-| 4. Next asset pilot | Try a bounded Dangerous Dave 1 import and one playable room before committing to a third port. | Check P4 and V2 against independent evidence. Use Overkill to test scrolling and Aladdin to test composite actors when those questions become relevant. |
+| 4. Dangerous Dave 1 | Playable C11 adapter with a verified level-one route. | Extend evidence around sound waits and later title entries. Consider Overkill for scrolling and Aladdin for composite actors when those questions become relevant. |
 | 5. Aladdin, Secret Agent and DuckTales | Bind a real visual, inspect unbound pieces, test campaign entry and check a sound wait. | P3, S1–S2, P5 and V2 before S3–S5. G1 is optional. |
 | 6. Portability and scope review | Compare desktop and handheld input, device recovery, checkpoints and traces. Publish coverage by game and device. | V3, V5 and V6 within the supported hardware matrix. Record missing coverage explicitly. |
 

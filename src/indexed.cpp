@@ -59,12 +59,16 @@ void Indexed::glyph(int x, int y, unsigned code, std::uint8_t ink, bool xor_ink)
 }
 
 void Indexed::resolve(std::span<const Color> palette, std::span<Color> out) const {
-    if (out.size() != data_.size())
+    resolve_indexed(data_, palette, out);
+}
+
+void resolve_indexed(ByteView indices, std::span<const Color> palette, std::span<Color> out) {
+    if (out.size() != indices.size())
         throw std::invalid_argument("wrong color buffer size");
     for (std::size_t i = 0; i < out.size(); ++i) {
-        if (data_[i] >= palette.size())
+        if (indices[i] >= palette.size())
             throw std::invalid_argument("palette index overflow");
-        out[i] = palette[data_[i]];
+        out[i] = palette[indices[i]];
     }
 }
 } // namespace def

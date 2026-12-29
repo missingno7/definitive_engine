@@ -8,6 +8,16 @@ int main() {
         if (!ok)
             throw std::runtime_error("layout invariant");
     };
+    def::Box wide{0, 0, 1920, 1080};
+    check(def::fit_frame(wide, 320, 200, 5.0 / 6, true) == def::Box{293, 40, 1333, 1000});
+    check(def::fit_frame(wide, 320, 200, 5.0 / 6, false) == def::fit(wide, 4, 3));
+    check(def::fit_frame(wide, 320, 240, 1, true) == def::Box{320, 60, 1280, 960});
+    check(def::fit_frame({4, 8, 160, 140}, 320, 240, 1, true) == def::Box{4, 18, 160, 120});
+    try {
+        def::fit_frame(wide, 320, 200, 0, true);
+        return 2;
+    } catch (const std::invalid_argument&) {
+    }
     def::PointerCapture capture;
     check(!capture.active() && !capture.owns(1));
     check(capture.acquire(0) && capture.active() && capture.owns(0));

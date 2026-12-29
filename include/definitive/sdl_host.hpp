@@ -2,6 +2,7 @@
 #include "host.hpp"
 #include "sdl_picture.hpp"
 #include <atomic>
+#include <type_traits>
 
 namespace def::sdl {
 enum class AppEvent { other, quit, focus_lost, focus_gained, suspended, resumed, reset };
@@ -114,7 +115,14 @@ void run(Display& display, Lifecycle& life, Diagnostics& stats, Event event, Fra
             poll(stats, event);
             return !done();
         },
-        [&] { return life.suspended(); }, [&](auto) { frame(); }, done,
+        [&] { return life.suspended(); },
+        [&](std::uint64_t elapsed_ns) {
+            if constexpr (std::is_invocable_v<Frame&, std::uint64_t>)
+                frame(elapsed_ns);
+            else
+                frame();
+        },
+        done,
         [&] { return Pace{display.vsync()}; });
     if (!stats.save())
         SDL_Log("Could not write DEF_REPORT");
