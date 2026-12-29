@@ -1,0 +1,323 @@
+#include "scenario.hpp"
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <algorithm>
+#include <definitive/overlay.hpp>
+#include <iostream>
+#include <memory>
+#include <string_view>
+
+namespace {
+using namespace demo;
+using def::Box;
+using def::Color;
+
+void check(bool ok) {
+    if (!ok)
+        throw std::runtime_error(SDL_GetError());
+}
+template <auto destroy, class T> auto own(T* handle) {
+    check(handle != nullptr);
+    return std::unique_ptr<T, decltype(destroy)>(handle, destroy);
+}
+
+auto upload(SDL_Renderer* renderer, const def::Image& image) {
+    auto texture = own<SDL_DestroyTexture>(SDL_CreateTexture(
+        renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, image.width(), image.height()));
+    static_assert(sizeof(Color) == 4);
+    std::vector<Color> pixels;
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x)
+            pixels.push_back(image.pixel(x, y));
+    check(SDL_UpdateTexture(texture.get(), nullptr, pixels.data(), image.width() * 4));
+    check(SDL_SetTextureScaleMode(texture.get(), SDL_SCALEMODE_NEAREST));
+    check(SDL_SetTextureBlendMode(texture.get(), SDL_BLENDMODE_BLEND));
+    return texture;
+}
+
+constexpr Box edit{366, 6, 104, 28}, done{394, 6, 76, 28}, cancel{306, 6, 80, 28}, reset{218, 6, 80, 28};
+constexpr Color aqua{99, 240, 217}, ink{9, 16, 30}, muted{142, 164, 203}, panel{35, 51, 80},
+    gold{255, 188, 48};
+constexpr int ox = 48, oy = 44;
+
+struct Controls {
+    Profile profile;
+    def::TouchLayout layout{{8, 40, 464, 224}, {{48, 224, 184, 34}, {248, 224, 184, 34}}};
+    bool quit = false;
+    bool focused = true;
+    bool paused() const { return layout.editing() || !focused; }
+
+    void down(Uint64 id, int x, int y) {
+        if (layout.editing()) {
+            if (done.contains(x, y))
+                layout.finish(true);
+            else if (cancel.contains(x, y))
+                layout.finish(false);
+            else if (reset.contains(x, y))
+                layout.reset();
+            else
+                layout.grab(id, x, y);
+        } else if (edit.contains(x, y))
+            layout.begin();
+        else if (auto index = layout.hit(x, y)) {
+            if (*index == 0)
+                profile.art = !profile.art;
+            else
+                profile.sound = !profile.sound;
+        }
+    }
+
+    void key(SDL_Keycode k) {
+        if (layout.editing()) {
+            if (k == SDLK_ESCAPE)
+                layout.finish(false);
+            if (k == SDLK_RETURN)
+                layout.finish(true);
+            if (k == SDLK_R)
+                layout.reset();
+        } else {
+            if (k == SDLK_A)
+                profile.art = !profile.art;
+            if (k == SDLK_S)
+                profile.sound = !profile.sound;
+            if (k == SDLK_E)
+                layout.begin();
+            if (k == SDLK_ESCAPE)
+                quit = true;
+        }
+    }
+
+    void event(SDL_Renderer* renderer, SDL_Event e) {
+        // Ignore synthetic mouse/touch mirrors of the same physical contact.
+        switch (e.type) {
+        case SDL_EVENT_QUIT:
+            quit = true;
+            break;
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+            focused = false;
+            layout.lost();
+            break;
+        case SDL_EVENT_WINDOW_FOCUS_GAINED:
+            focused = true;
+            break;
+        case SDL_EVENT_KEY_DOWN:
+            if (!e.key.repeat && focused)
+                key(e.key.key);
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+            if (e.button.which == SDL_TOUCH_MOUSEID || e.button.button != SDL_BUTTON_LEFT)
+                break;
+            check(SDL_ConvertEventToRenderCoordinates(renderer, &e));
+            if (e.type == SDL_EVENT_MOUSE_BUTTON_UP)
+                layout.release(0);
+            else if (focused)
+                down(0, int(e.button.x), int(e.button.y));
+            break;
+        case SDL_EVENT_MOUSE_MOTION:
+            if (e.motion.which == SDL_TOUCH_MOUSEID)
+                break;
+            check(SDL_ConvertEventToRenderCoordinates(renderer, &e));
+            layout.move(0, int(e.motion.x), int(e.motion.y));
+            break;
+        case SDL_EVENT_FINGER_DOWN:
+        case SDL_EVENT_FINGER_UP:
+        case SDL_EVENT_FINGER_CANCELED:
+        case SDL_EVENT_FINGER_MOTION: {
+            if (e.tfinger.touchID == SDL_MOUSE_TOUCHID)
+                break;
+            check(SDL_ConvertEventToRenderCoordinates(renderer, &e));
+            int x = int(e.tfinger.x), y = int(e.tfinger.y);
+            auto id = e.tfinger.fingerID;
+            if (e.type == SDL_EVENT_FINGER_DOWN && focused)
+                down(id, x, y);
+            else if (e.type == SDL_EVENT_FINGER_MOTION)
+                layout.move(id, x, y);
+            else
+                layout.release(id);
+            break;
+        }
+        }
+    }
+};
+
+struct Canvas {
+    SDL_Renderer* r;
+    void color(Color c) { check(SDL_SetRenderDrawColor(r, c.r, c.g, c.b, c.a)); }
+    void fill(Box b, Color c) {
+        color(c);
+        SDL_FRect rect{float(b.x), float(b.y), float(b.w), float(b.h)};
+        check(SDL_RenderFillRect(r, &rect));
+    }
+    void label(int x, int y, const std::string& text, Color c) {
+        color(c);
+        check(SDL_RenderDebugText(r, float(x), float(y), text.c_str()));
+    }
+    void button(Box b, const std::string& text, bool on = false) {
+        fill(b, on ? aqua : panel);
+        label(b.x + b.w / 2 - int(text.size()) * 4, b.y + b.h / 2 - 4, text, on ? ink : Color{226, 238, 255});
+    }
+    void render(const Controls& controls, State state, const Media& media, SDL_Texture* texture) {
+        color(ink);
+        check(SDL_RenderClear(r));
+        fill({ox, oy, width * scale, height * scale}, background);
+        for (int x = 0; x < 24; ++x)
+            for (int y = 0; y < 10; ++y)
+                fill({ox + 8 + x * 16, oy + 8 + y * 16, 1, 1}, panel);
+        label(60, 56, "ROTOR  /  01", muted);
+        label(356, 56, state.active() ? "ACTIVE" : "READY", state.active() ? gold : aqua);
+        for (int i = 1; i <= 12; ++i)
+            fill({ox + 12 + (i - 1) * 30, 188, 26, 4}, i == int(state.tick) ? aqua
+                                                       : i == 2 || i == 7   ? gold
+                                                                            : panel);
+        auto draw = extract(state, media);
+        auto& s = draw.sprite;
+        SDL_FRect dest{float(ox + (draw.x - s.pivot_x) * scale), float(oy + (draw.y - s.pivot_y) * scale),
+                       float(s.width * scale), float(s.height * scale)};
+        check(SDL_RenderTexture(r, texture, nullptr, &dest));
+        if (controls.layout.editing()) {
+            fill({8, 40, 464, 224}, {9, 16, 30, 190});
+            label(12, 16, "DRAG CONTROLS  /  PAUSED", gold);
+            button(done, "APPLY", true);
+            button(cancel, "CANCEL");
+            button(reset, "RESET");
+        } else {
+            label(12, 16, "DEFINITIVE", aqua);
+            label(112, 16, "ASSET DEMO   /   STEP " + std::to_string(state.tick) + " OF 12", muted);
+            button(edit, "[E] LAYOUT");
+        }
+        auto boxes = controls.layout.boxes();
+        button(boxes[0], controls.profile.art ? "[A] ART   HD" : "[A] ART   BASE", controls.profile.art);
+        button(boxes[1], controls.profile.sound ? "[S] SOUND   PCM16" : "[S] SOUND   U8",
+               controls.profile.sound);
+    }
+
+    void verify_hub(State s, const Media& m) {
+        auto image = own<SDL_DestroySurface>(SDL_RenderReadPixels(r, nullptr));
+        auto d = extract(s, m);
+        int x = (ox + d.x * scale) * image->w / 480, y = (oy + d.y * scale) * image->h / 270;
+        Color actual{};
+        check(SDL_ReadSurfacePixel(image.get(), x, y, &actual.r, &actual.g, &actual.b, &actual.a));
+        require(actual == (m.selected.art ? Color{56, 223, 248} : gold), "renderer readback mismatch");
+    }
+};
+
+int start(bool smoke) {
+    auto window = own<SDL_DestroyWindow>(SDL_CreateWindow(
+        "Definitive Engine | Asset demo", 960, 540, SDL_WINDOW_RESIZABLE | (smoke ? SDL_WINDOW_HIDDEN : 0)));
+    auto renderer = own<SDL_DestroyRenderer>(SDL_CreateRenderer(window.get(), nullptr));
+    auto r = renderer.get();
+    check(SDL_SetRenderLogicalPresentation(r, 480, 270, SDL_LOGICAL_PRESENTATION_LETTERBOX));
+    check(SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND));
+    SDL_AudioSpec spec{SDL_AUDIO_F32, 2, def::sample_rate};
+    auto stream = own<SDL_DestroyAudioStream>(
+        SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr));
+    std::cout << "video=" << SDL_GetCurrentVideoDriver() << " renderer=" << SDL_GetRendererName(r)
+              << " audio=" << SDL_GetCurrentAudioDriver() << '\n';
+    auto base = import_base(generate(false));
+    auto hd = resolve(base, generate(true), both);
+    auto classic = upload(r, *base.rotor.image), custom = upload(r, *hd.rotor.image);
+    auto reference = run(single);
+    Output expected;
+    if (smoke)
+        expected = present(reference, base, &hd);
+    Controls controls;
+    if (smoke) {
+        controls.key(SDLK_E);
+        controls.down(1, 60, 240);
+        controls.layout.move(1, 20, 110);
+        controls.key(SDLK_A);
+        require(controls.paused() && !controls.profile.art, "overlay leaked a shortcut");
+        controls.key(SDLK_ESCAPE);
+        require(!controls.paused() && controls.layout.hit(60, 240) == 0, "cancel failed");
+    }
+    Canvas canvas{r};
+    def::Mixer mixer;
+    std::vector<def::Stereo> audio(frames_per_tick);
+    static_assert(sizeof(def::Stereo) == sizeof(float) * 2);
+    Game game(schedule());
+    Trace observed;
+    constexpr Uint64 period = 1000000000 / hz;
+    static_assert(1000000000 % hz == 0);
+    auto previous = SDL_GetTicksNS();
+    Uint64 debt = period;
+    bool running = false;
+    bool checked_base = false, checked_hd = false;
+    while (!controls.quit) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e))
+            controls.event(r, e);
+        auto now = SDL_GetTicksNS();
+        if (running && !controls.paused())
+            debt += now - previous;
+        previous = now;
+        if (running && controls.paused()) {
+            check(SDL_PauseAudioStreamDevice(stream.get()));
+            running = false;
+        }
+        while (!controls.paused() && debt >= period) {
+            debt -= period;
+            if (game.observe().tick == end_tick) {
+                game = Game(schedule());
+                observed.clear();
+            }
+            auto tick = game.observe().tick + 1;
+            if (smoke && tick == 3) {
+                controls.key(SDLK_A);
+                controls.key(SDLK_S);
+            }
+            auto step = game.advance_to(tick);
+            observed.push_back(std::move(step.front()));
+            submit(observed.back().events, controls.profile.sound ? hd : base, mixer);
+            mixer.mix(audio);
+            if (smoke)
+                require(std::equal(audio.begin(), audio.end(),
+                                   expected.pcm.begin() + (tick - 1) * frames_per_tick),
+                        "stereo output mismatch");
+            check(
+                SDL_PutAudioStreamData(stream.get(), audio.data(), int(audio.size() * sizeof(def::Stereo))));
+            if (tick == end_tick) {
+                auto result = compare(reference, observed);
+                require(result.verdict == Verdict::pass, result.detail);
+                std::cout << result.detail << '\n';
+                if (smoke)
+                    controls.quit = true;
+            }
+            if (smoke)
+                break;
+        }
+        if (!running && !controls.paused()) {
+            check(SDL_ResumeAudioStreamDevice(stream.get()));
+            running = true;
+        }
+        const bool art = controls.profile.art;
+        canvas.render(controls, game.observe(), art ? hd : base, art ? custom.get() : classic.get());
+        if (smoke &&
+            ((game.observe().tick == 2 && !checked_base) || (game.observe().tick == 3 && !checked_hd))) {
+            canvas.verify_hub(game.observe(), art ? hd : base);
+            if (art)
+                checked_hd = true;
+            else
+                checked_base = true;
+        }
+        check(SDL_RenderPresent(r));
+        SDL_Delay(8);
+    }
+    if (smoke)
+        require(observed.size() == end_tick && checked_base && checked_hd, "smoke run interrupted");
+    return 0;
+}
+} // namespace
+
+int main(int argc, char** argv) try {
+    bool smoke = argc == 2 && std::string_view(argv[1]) == "--smoke";
+    require(argc == 1 || smoke, "usage: asset_sdl [--smoke]");
+    check(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO));
+    auto result = start(smoke);
+    SDL_Quit();
+    return result;
+} catch (const std::exception& e) {
+    std::cerr << "SDL demo failed: " << e.what() << '\n';
+    SDL_Quit();
+    return 1;
+}

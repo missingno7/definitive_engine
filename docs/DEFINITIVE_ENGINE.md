@@ -1,0 +1,823 @@
+# Definitive Engine
+
+**Design, local evidence and implementation record · 29 December 2026**
+
+Definitive Engine is a small native framework for modern editions of games whose original logic, data and timing depend directly on historical hardware. DOS, Amiga and early console titles are the primary audience. Each game keeps its own rules, content and clock. The engine provides the platform services that would otherwise have to be written again for each port.
+
+**Start here.** [Build and run the examples](#implementation-record), read the [scope](#1-architecture) and see the [local review](#local-review) for evidence and pilot order. The [original kickoff prompt](#codex-kickoff-prompt) is preserved at the end.
+
+**First implementation proof.** Run the same short simulation with original-style and replacement media. Swap the image and sound independently, together and during playback. Pixels and samples should change while the consumed input, state and ordered events remain identical.
+
+**Status.** A1–A7, an optional SDL3 example and the first Vlak SCR importer are executable. Targets and gates beyond the implementation record remain proposals. “Must” applies within the named milestone.
+
+| Section | Contents |
+|---|---|
+| [1. Architecture](#1-architecture) | Ownership, dependencies and migration from reconstruction |
+| [2. Native assets](#2-native-assets) | Importers, reusable decoders, identity, overrides and caching |
+| [3. Simulation](#3-simulation) | Time, input, committed events and published views |
+| [4. Audio](#4-audio) | Logical cues, original sources, custom sounds, effects and mixing |
+| [5. Graphics](#5-graphics) | Indexed art, HD sprites, model replacements and interpolation |
+| [6. Spatial rendering](#6-spatial-rendering) | World geometry, cameras and 3D experiments |
+| [7. Frontends and sessions](#7-frontends-and-sessions) | Modern menus, campaign entry, saves and editor previews |
+| [8. Devices and controls](#8-devices-and-controls) | Handhelds, touch, controllers and GPU capability checks |
+| [9. Verification](#9-verification) | Scenarios, replay, checkpoints and evidence of equivalence |
+| [10. Pilot programme](#10-pilot-programme) | Research groups, pilot scenarios and reference-only projects |
+| [11. Implementation plan](#11-implementation-plan) | Research, design review, first runnable build and acceptance tests |
+
+## 1. Architecture
+
+### Scope
+
+Use **hardware coupling** as the selection criterion. The main period of interest is roughly 1985–1996. A later game can qualify if it has the same constraints. A game written in C, C++ or Pascal can be just as dependent on a particular video layout, interrupt handler or audio device as an assembly title.
+
+Ask which parts would have to be replaced to run the game without its original hardware. If a substantial part of timing, drawing, sound, input or data access must be rebuilt, this framework is a good candidate. If the game already has a coherent portable engine and needs only a new platform backend, prefer maintaining that engine. The cost of the new dependency must be justified by work it removes.
+
+| Historical dependency to investigate | Preserve when it affects play | Native destination |
+|---|---|---|
+| DOS real or protected mode, segmented pointers and tables in executable data | Table contents, index limits, signed arithmetic and wraparound | Importer, typed structures and explicit game rules |
+| CGA, EGA, VGA, Mode X, VESA, Amiga bitplanes or Mega Drive VDP data | Palette changes, priority, masks, scroll boundaries and visible timing | Indexed or RGBA surfaces, palette tracks and GPU layers |
+| Retrace waits, PIT interrupts, vertical blank and polling loops | Logical frequency, input sampling, ordering and repeat behavior | Game clock, deadlines and recorded input polls |
+| PC speaker, AdLib, Sound Blaster and platform sound channels | Cue order, logical duration, interruptions and completion checks | Native audio sources, game-owned cue policy and stereo mixer |
+| Framebuffer reads used for gameplay | Exact collision or visibility decisions | CPU masks or explicit state independent of the displayed pixels |
+
+**Boundary.** Reference builds may retain machine models to establish evidence. The shipping framework must work without guest execution, a shared virtual PC, a simulated bus, register-level APIs or translated memory layouts. Isolate any necessary arithmetic quirks or timing exceptions inside the smallest tested game rule. A specialized decoder or audio synthesizer can reproduce a data format without emulating the host machine.
+
+**Out of scope.** Blood II, MDK, Assassin’s Creed and games with comparable engine requirements are excluded from both the research queue and the target architecture. Speedy Blupi and Duke Nukem Manhattan Project are limited sources of specific techniques. Their engine requirements cannot justify features here.
+
+### Technology and ownership
+
+Use C++20 and CMake with thin adapters for existing C. Use SDL3 for interactive platform services, GPU rendering on supported devices and stereo output. The engine is a dependency of each game. A game can adopt one library at a time and pin its own revision.
+
+**Dependency rule.** Device-independent data crosses each boundary. An importer may know how bytes were stored. Simulation may know what an object means. A renderer may know how to draw it. A mixer may know how to play its cue. No device handle, file path, historical memory address or decoder implementation belongs in gameplay state.
+
+```mermaid
+flowchart TD
+    A["Original data"] --> B["Game importer and decoders"]
+    B --> C["Game definitions"]
+    B --> D["Base presentation catalog"]
+    E["Optional replacement packs"] --> F["Presentation resolver"]
+    D --> F
+    C --> G["Game simulation"]
+    H["Live input or replay"] --> G
+    G --> I["Views and committed events"]
+    I --> J["Game presentation adapter"]
+    F --> J
+    J --> K["GPU renderer"]
+    J --> L["Stereo mixer"]
+    I --> M["Trace recorder"]
+```
+
+An actor may trigger a sound and change pose in the same step. The game emits a logical cue and publishes the new pose. Sound playback is an ordered event. The picture is a replaceable view. A skipped picture cannot suppress the sound, and repeating a picture cannot replay it.
+
+### Three build products
+
+1. **Reconstruction.** Preserve the matching build, documented uncertainties, extraction notes and reference harness. Pin the exact edition and revision used for each comparison.
+2. **Native game.** Import supported user data, execute named rules and publish views and events. Ship a separate executable per game with a pinned engine dependency.
+3. **Verification adapter.** Translate reference observations and native observations into the same declared units. Keep historical addresses, emulator integrations and state probes in development builds.
+
+For recovered C or C++, port one subsystem behind a testable boundary and retain useful algorithms. For assembly, document observable behavior and implement that behavior in ordinary native types. Preserve rounding, overflow, order and timing wherever tests show that they matter. Retire a machine-specific detail only after identifying its observable effect or recording the remaining uncertainty.
+
+### Dependency budget
+
+| Proposed target or product | Owns | Dependency rule |
+|---|---|---|
+| `def::core` | Logical timestamps, ordered input, event envelopes and small value types | Standard C++ only |
+| `def::assets` | Read-only sources, native media descriptors, catalog lookup and diagnostics | No SDL, GPU or audio device |
+| Game importer and optional codec libraries | Edition recognition, parsing, decoding, conversion and validation | Depend on data types and selected codecs. No dependency from core to an importer. |
+| `<game>_sim` | Rules, state, random streams, clocks, decisions about visibility that affect play | Consumes immutable game definitions and core. May wrap existing C. |
+| `<game>_view` | Read-only extraction, bindings, cameras, layer and cue choices | Consumes published data, emits portable drawing and sound requests |
+| `def::render` and `def::audio` | Drawing operations, render resources, voices and mixing | Independent modules. CPU tests and offline mixing can run without devices. |
+| `def::host` | SDL3 lifecycle, platform files, device input, output and overlay navigation | Linked by interactive programs |
+| `def::verify` | Scenario runner, comparison, reports and diagnostics | Development dependency only |
+
+Names describe responsibilities. Create a build target only when there is code and a consumer for it. Avoid empty module trees.
+
+The first headless build must work without SDL, a window system, GPU or audio device. Start with static libraries, a pinned CMake dependency and ordinary function calls. A single thread may advance and extract. Published data must remain valid if a different thread consumes it later.
+
+Keep scene types, actor storage, scripts, physics, save formats and level schemas local. Promote a helper when a second game can reuse it unchanged and a test describes its common behavior. A shared facility must earn its cost even in a small Vlak build.
+
+## 2. Native assets
+
+The game importer identifies an edition, validates required inputs and converts them into immutable definitions. Source material may include tables or scripts embedded in executable data. Record source identity, importer revision, logical key and conversion version in an import report. Keep file offsets and machine layouts inside the importer or reference tools.
+
+### Import path
+
+1. **Discover.** A title recognizes installations, editions and optional content. Open user files read-only. Expose bounded byte ranges or seekable streams to decoders. Treat folders and archives as interchangeable sources where useful.
+2. **Decode.** The importer chooses a decoder by format and context. A decoder reads a bounded input, validates it and returns owned CPU data or an error. Reusable functions accept explicit parameters, including dimensions, stride, bit order and sample rate when the source omits them.
+3. **Interpret.** The title gives decoded values meaning. A bitmap may provide visible art, a collision mask or both. Extract the authoritative mask once from the base data. A replacement image cannot redefine it.
+4. **Publish.** Freeze game definitions and assign a separate catalog of base art and sound. Keep source identity and conversion metadata available to tools. Headless initialization may skip purely visual and audible payloads.
+5. **Resolve.** Layer user-selected replacements over the base catalog. Resolve keys into typed native resources. Prepare textures, geometry and audio voices only where needed. A draw or play request must never reopen the original archive.
+6. **Retire.** Swap complete validated catalog generations at a safe boundary. In-flight draws and voices retain their referenced resources until released. Rebuild device objects after device loss without re-importing the world.
+
+| Domain | Example contents | Compatibility effect |
+|---|---|---|
+| Rules and simulation data | Collision masks, level topology, scripts, timing tables, gameplay animation events | Included in replay compatibility |
+| Presentation catalog | Indexed images, palette tracks, logical bounds, pivots, cues, meshes | Reported separately for image and sound comparisons |
+| Device cache | Texture atlases, GPU buffers, decoded samples | Disposable and rebuilt on demand |
+
+An animation that opens a collision window must expose that window in simulation data. A replacement animation may show a smoother movement while following the same logical markers. Likewise, a destructible mask belongs to game state even if the historical game sampled a visible image.
+
+### Where decoders live
+
+| Responsibility | Shared when useful | Stays in the game |
+|---|---|---|
+| Data access | A bounded reader, endian conversion and archive entry streams | File discovery, edition checks, names and expected sizes |
+| Compression | A codec with an explicit dialect and test vectors | Header interpretation, dictionary parameters and game-specific exceptions |
+| Image and animation | Indexed or RGBA surfaces, palette conversion, planar unpacking | Atlas meaning, pivots, animation events, layer order and actor bindings |
+| Sound | PCM conversion, a reusable sample decoder or a stream source | Bank layout, cue IDs, channel rules and logical durations |
+| World data | General parsing utilities | Tile meanings, scripts, physics tables, collision and level structure |
+
+Start a decoder beside its first real consumer. Promote it when an independently reusable format or a second game justifies it. Include a small redistributable fixture, expected values, malformed-input tests and a clear statement of supported variants. Similar filenames or compression labels do not establish format compatibility. Prefer a maintained dependency for complex standard formats when its license, footprint and target support fit.
+
+Use explicit registration or direct calls. Do not require dynamic plugins, a global registry, runtime type reflection or a generic scene format. A complex music or long audio source may retain immutable streaming data plus a native player. Normalize its playback contract without requiring every source to become a large predecoded buffer.
+
+### Data and identity
+
+| Example type | Required information | Lifetime |
+|---|---|---|
+| `ImageData` | Size, row stride, orientation, indexed pixels and palette reference or RGBA pixels, defined alpha handling | Immutable CPU resource |
+| `SpriteBinding` | Logical footprint, pivot, source region, palette policy and optional attachments | Catalog generation |
+| `AudioData` | Sample rate, channel layout, sample representation, frame count if known and validated loop points | Immutable sample buffer or stream descriptor |
+| `GameDefinitions` | Named title-specific values required to reproduce behavior | Entire session |
+| Resource handle | Typed index and generation, invalidation policy | Local to a process. Never persist it in a replay or save. |
+
+Use stable names such as `fixture.rotor` and `fixture.click` in manifests and diagnostics. Resolve short local handles outside hot loops. Keep instance identity separate from reusable asset identity. A portable replay records logical keys or their versioned mapping.
+
+Track a simulation fingerprint separately from the presentation catalog revision. Include gameplay-relevant data, timing, masks and rules in the former. Report cosmetic pack identity, decoder versions and backend settings for media comparisons. A pack that changes gameplay is a rules or content variant and needs explicit selection.
+
+### Replacement policy and errors
+
+A profile selects an ordered list of packs. Search from highest to lowest priority, then base. Resolve each key independently using its requested variant policy. A base-only request bypasses all overrides. For a model request, try the model tier across the selected packs, then HD, then base. Audio follows the selected pack order for the cue, independent of the art profile. A silent audio override must be explicit. Missing or invalid audio falls back to the base cue. Report the key, selected source, failed candidate and reason in the inspector.
+
+Validate counts, dimensions, offsets, decompressed size, sample alignment and loop bounds before allocation. Reject truncated inputs and unsafe archive paths. Bound allocations by both format and application limits. Failed reloads leave the previous working generation usable. Never modify the source installation.
+
+**Failure policy.** Missing required gameplay data stops startup with the expected edition and a list of failed checks. An invalid optional pack produces a diagnostic and falls back per visual. A developer inspector may show an explicit placeholder for unresolved art. A release must have a valid base representation for every required visual.
+
+**Cache policy.** Cache imported data by source identity, importer version and conversion options. A graphics-only change must leave the simulation fingerprint intact. Editor changes to rules or collision data create a new scenario identity.
+
+## 3. Simulation
+
+### Time belongs to the game
+
+The host converts elapsed time into a target on a game-declared integer timeline using an exact rational rate and a carried remainder. The game defines the meaning of each unit. A fixed-step game can use a tick counter. A multi-clock game can order timer, retrace and sequence deadlines internally. A replay may address a particular input poll even when elapsed time alone cannot identify it.
+
+The following operations describe responsibilities. They do not prescribe a virtual base class or a binary plugin interface.
+
+| Operation | Contract |
+|---|---|
+| `start(definitions, rules, initial_state)` | Establish a known session and publish its initial observation. Record all externally supplied seeds. |
+| `advance_to(target, inputs, sink)` | Commit eligible work in game order. Return the committed boundary, next wake condition and status. May emit zero or more views and events. |
+| `observe(selection)` | Read named fields at a declared phase without advancing the game. |
+| `extract(publication, view_options)` | Produce a game-specific drawing description. Repeated calls have no effect on simulation. |
+| `save()` and `restore(blob)` | Optional pair, enabled only after a continuation test passes. |
+| `apply_debug(command)` | Development-only operation at a declared phase. Record the command in the scenario. |
+
+**Partition invariant.** Given the same starting state and complete input schedule, advancing to T in one call or through arbitrary intermediate deadlines must produce the same committed observations and ordered events through T. Repeating the same deadline must not duplicate work. Tests compare at game boundaries, independent of host call count.
+
+**Atomic steps.** Some C routines finish a long wait inside a single call. An adapter may expose only completed steps and their elapsed duration. With recorded input it may stage a result and release it at its completion boundary. For live input, a routine that needs future polls must yield at those polls or use a game-specific resumable wrapper. It must never guess future input. Report unsupported mid-step inspection explicitly. A zero-duration loop must consume work, yield for input or trigger a diagnostic with the last completed boundary.
+
+**Example from Prehistorik 2.** Coincident timer, retrace and audio-block deadlines have a specific order, followed by game flow and input handling. Preserve that order in its adapter. Other titles choose their own tie rules. A host-wide rule that always applies new input first would change some replays.
+
+### Input and publication
+
+- The host timestamps device edges, routes them through an input context and records player, action, value and sequence. A game adapter defines poll identity, held state, repeat and simultaneous input policy. Record consumed polls for diagnostics.
+- The simulation reads no wall clock, display rate, physical controller or audio cursor. A game may use a logical viewport for activation or scrolling even when the displayed view is wider.
+- An immutable publication may be replaced by a newer one. A timed event must be consumed in sequence exactly once per committed run, even if every associated picture is skipped. Use a boundary and ordinal to distinguish identical events at the same instant.
+- On overload, reduce presentation work and retain elapsed simulation debt. If the application suspends, freeze the timeline, rebase the host clock on resume and reconcile held controls. Sleeping for ten minutes must never advance the game by ten minutes.
+- Speculative views are optional. Discard their effects, random state and sound requests. Only committed work may enter the event stream.
+
+## 4. Audio
+
+### Play by cue
+
+A gameplay programmer should be able to request `play(click)` or `play(click, options)`. The game supplies a cue ID and optional parameters. Its current simulation boundary supplies the timestamp and ordinal. The caller does not select a decoder, path, sample buffer, output channel or device. A game can also publish a domain event that its presentation adapter translates to a cue.
+
+```cpp
+// Illustrative calls inside a game-owned step. Names are provisional.
+audio.play(Cue::Click);
+audio.play(Cue::Impact, { .gain = 0.8f, .pan = -0.25f, .effect = Effect::Room });
+audio.start_loop(Voice::Motor, Cue::Motor);
+audio.update(Voice::Motor, { .pitch = 1.15f });
+audio.stop(Voice::Motor);
+```
+
+| Parameter | Proposed semantics |
+|---|---|
+| Gain and pan | Linear gain defaults to 1. Pan runs from −1 left through 0 center to +1 right. Define the pan law in the mixer. |
+| Pitch | Positive playback-rate ratio, default 1. Applies only to presentation. |
+| Bus and effects | Named bus and optional effect preset or send. A dry route works with all sources. Device DSP stays outside simulation. |
+| Voice identity | Stable game-supplied key for loops and updates. Internal mixer handles never enter the game. |
+| Priority and concurrency | Mixer limits audible voices. If priority changes gameplay, reproduce that decision separately in the game. |
+| Spatial source | Optional position and listener identity. Plain stereo remains useful without a 3D world. |
+
+The initial implementation needs only one-shot playback, gain, pan and a dry stereo output. Add loops, pitch, effects and streaming when a client exercises them. A disabled effect may fall back to dry playback with a diagnostic.
+
+Use time-stamped commands for one-shot sounds, loops, gain, pan and stops. A game may also supply a deterministic stream of audio blocks. Start with a 48 kHz stereo mix bus and convert to the device format at output. Keep mono sources centered unless the game supplies spatial information. Provide separate user controls for effects, music and interface cues.
+
+When gameplay waits for a sound, the session owns its logical completion time, including interruption and channel replacement. A longer replacement sample cannot extend a gameplay wait. Device callbacks drain prepared data and never call gameplay. A null output still advances logical audio. Track underruns separately from event mismatches. On seek, discard queued output, restore active loops and suppress historical one-shots during fast-forward.
+
+### One cue with two sources
+
+A game importer can map a bank entry to `fixture.click`. A replacement pack can supply an ordinary audio file for the same key. Both produce the same kind of mixer input. Keep the same event time, gain and pan. If a custom sample has a different duration, decide explicitly whether the presentation plays its tail, fades it or cuts it on a logical stop.
+
+```json
+{
+  "schema": 1,
+  "cue": "fixture.click",
+  "source": "audio/click.wav",
+  "bus": "effects",
+  "gain": 0.85,
+  "effect": "dry"
+}
+```
+
+Record the canonical cue before presentation lookup. The audio service resolves it, applies source defaults and per-event controls, mixes voices into buses and converts the output for the device. Perform file I/O, source preparation and heavy allocation outside real-time callbacks. An offline sink must permit tests of sample count, left and right energy, gain and ordering without opening a device.
+
+**Timing example.** Suppose a logical cue completes after three game updates. Run with a short sample, a long sample, muted playback and a null sink. All four runs must release the waiting game at the same third update. Their PCM output may differ. If historical timing depends on source metadata, import that metadata into game definitions before resolving replacements.
+
+## 5. Graphics
+
+### Independent choices
+
+| Axis | Options | Contract |
+|---|---|---|
+| Rules | Faithful, separately versioned enhanced rules | Determines replay compatibility |
+| Art | Base, HD sprite, model, mixed | Selects render resources by stable key |
+| Motion | Discrete, interpolated | Changes sampling between committed views |
+| Framing | Original viewport, scaled, wider where supported | Preserves the logical activation region under faithful rules |
+| Interface | Original flow, fully custom or hybrid frontend, system overlay | A shortcut that changes game flow must be recorded |
+
+An enhanced world renderer can run with faithful rules. A classic picture can also run with enhanced rules. A game advertises only the combinations it supports.
+
+### Stable visual bindings
+
+Three identities solve different problems. An **asset key** identifies reusable art. An **instance ID with generation** identifies one continuous object across publications. A **pose key and phase** identify what that object is doing. Never match moving objects by their position in a draw list. Adapters may emit static pieces with no motion identity. Those pieces draw discretely.
+
+The adapter groups pieces only when their shared identity and composition are known. Geometry, flip and palette alone cannot prove which asset to use. For Aladdin, the first useful change is a traceable binding at the publication source and an inspector listing unresolved pieces.
+
+### Minimal draw contract
+
+A submission may contain an ordered sprite, tile region, indexed layer, mesh instance, text or clip operation. A simple game need only emit a sprite key, logical position and layer. A richer game may supply source rectangle, pivot, transform, tint, palette, clipping, mask and blend mode. Keep a portable draw description available for inspection. GPU passes and batching are backend decisions.
+
+For example, `draw_sprite(rotor, position, layer)` can resolve to an indexed sprite, an HD texture or an orthographically rendered model. A title supplies a trustworthy binding and phase for animated replacements. The simulation neither branches on the selected art nor queries texture dimensions for gameplay.
+
+### Example pack entry
+
+This synthetic fixture uses a pivot measured from the top left of the logical canvas, with Y increasing downward. The mesh origin maps to that pivot. The JSON illustrates the contract and leaves the shipping container format open.
+
+```json
+{
+  "schema": 1,
+  "asset": "fixture.rotor",
+  "logicalSize": [32, 24],
+  "pivot": [16, 20],
+  "variants": {
+    "base": { "sprite": "rotor.indexed" },
+    "hd": { "sprite": "rotor-4x.png", "pixelsPerUnit": 4 },
+    "model": {
+      "mesh": "rotor.glb",
+      "logicalUnitsPerMeter": 16,
+      "projection": "orthographic",
+      "origin": "mount",
+      "poses": { "turn": "spin" },
+      "facing": "rotateY"
+    }
+  }
+}
+```
+
+1. Resolve the requested variant for the current pose and backend. For a requested model, fall back to HD and then base. For HD, fall back to base. Explicit base selection bypasses replacements. Log the first rejection reason per key.
+2. Validate source dimensions, pivot, units, orientation, required clips and material features. The example HD sprite occupies 128 × 96 texels and retains a 32 × 24 logical footprint. The game supplies the instance position, facing, pose phase and layer.
+3. Sample the model clip from game phase. Keep root motion out of gameplay. Resolve named attachments relative to the pivot and specify how facing affects each one. A missing required attachment invalidates that variant.
+4. For a model inside a 2D layer, render into a bounded transparent target with local depth, then composite at the original sort position. Apply the same mask, clipping and foreground ordering as for a sprite. Reuse targets. A model spanning several independently occluded layers needs an explicit split or a fallback.
+5. Apply visual changes at a publication boundary. Retain old resources until all dependent GPU submissions finish. Changing a pack or losing a graphics device must never restart the game.
+
+### Motion and classic rendering
+
+Use adjacent committed samples and a common presentation time for camera and actors. Interpolate only declared continuous quantities. Select discrete pose changes, palette cycles, layer changes and visibility at their declared boundary. Reset history at teleports, camera cuts, level loads, restores and instance reuse. Standard interpolation can add one publication interval of latency. Offer discrete presentation when responsiveness matters.
+
+Preserve indexed colors, palette changes, draw order, clipping and special operations such as XOR where visible. Batch only compatible work whose ordering is safe. A game may supply a classic CPU-composed layer during migration. The long-term GPU path consumes resources and draw operations directly. Historical framebuffer contents must never become a hidden input to the modern simulation.
+
+## 6. Spatial rendering
+
+**Deferred scope.** Start with 2D and keep the first build free of 3D dependencies. Early pseudo-3D roads, flat-shaded geometry, billboards, cockpit layers and optional mesh replacements are the intended limits of the first experiments. A racing game may generate projected strips directly. It does not have to construct a mesh world. Introduce a 3D pass only when a specific experiment needs it.
+
+Replacing a sprite with a mesh and rendering a spatial world are independent capabilities. A side-view game can use models without a world camera. A racing game can use a world camera while retaining billboard trees, painted scenery and a 2D dashboard.
+
+### Lessons from two existing projects
+
+| Evidence | Decision for Definitive Engine | Boundary to preserve |
+|---|---|---|
+| SkyRoads [published scene](https://github.com/missingno7/skyroads_definitive/blob/main/src/render/gpu/gameplay_scene.hpp) and [mesh builder](https://github.com/missingno7/skyroads_definitive/blob/main/src/render/gpu/scene_mesh.hpp) | Derive camera-independent static geometry from decoded level definitions. Build CPU upload data without a graphics context. | A road cell and its gameplay meaning stay in the game. A triangle is only a way to show it. |
+| SkyRoads [architecture](https://github.com/missingno7/skyroads_definitive/blob/main/docs/ARCHITECTURE.md) and [timing](https://github.com/missingno7/skyroads_definitive/blob/main/docs/TIMING.md) | Feed a classic view and an enhanced view from the same timeline. Compare their input consumption and state. | Quantization or a visual timing offset belongs to the view unless gameplay evidence says otherwise. |
+| Stunts [scene construction](https://github.com/missingno7/stunts_recon/blob/main/docs/native-ready/scene-construction.md) and [camera math](https://github.com/missingno7/stunts_recon/blob/main/docs/native-ready/cameras-and-interpolation.md) | Document coordinate conversion and rotation conventions at the game boundary. Publish separate camera and object transforms. | Keep historical fixed-point coordinates and angle conventions out of the common GPU interface. |
+| Stunts [rendering semantics](https://github.com/missingno7/stunts_recon/blob/main/docs/native-ready/rendering-semantics.md) | Give each view a projection, viewport and clip region. Compose cockpit and HUD independently. | Depth testing alone cannot express every historical ordering rule or windscreen mask. |
+| Stunts [determinism experiments](https://github.com/missingno7/stunts_recon/blob/main/docs/native-ready/determinism.md) | Repeat, suppress and vary presentation while comparing committed state. Include transitions and random streams in checkpoint tests. | The published 420-step experiments cover specific replays and phases. Extend proof separately to startup, results and other modes. |
+
+### Minimum interface for a world view
+
+The game adapter converts positions, rotations, winding and scale into a documented render space. For the prototype use a right-handed space with +X right, +Y up, camera forward along −Z and column vectors. The backend handles device-specific clip conventions. Test basis vectors and a known projected point before testing a complete scene.
+
+| Lifetime | Data supplied to the renderer |
+|---|---|
+| Per content revision | Meshes, materials, bounds, static instances, independently replaceable chunks |
+| Per publication | Dynamic instances, transforms, pose samples, visibility flags and discontinuities |
+| Per view | Camera transform, projection, near and far planes, clip region, aspect policy and layer selection |
+| Per submission | Resource references, opaque depth pass, explicitly ordered transparency, overlays and completion tracking |
+
+Build or upload static geometry only when a relevant content revision changes or resources are lost. Cull independently per view. A camera switch must never create or remove a simulated actor. A rear-view mirror may render a second view of the same publication. Keep the primary audio listener explicit. A diagnostic camera must never take it over implicitly.
+
+Interpolate transforms in render space, using the shortest valid rotation path and handling wraparound. Preserve any game-specific pivot or hierarchy. A camera cut snaps immediately. A camera that drives gameplay selection must be represented separately from a free presentation camera.
+
+### Two original test scenes
+
+**G1 · A model in a flat scene.** Place the synthetic rotor from section 5 behind a foreground fence. Move the camera, flip the rotor, reuse its slot, change the palette and disable the model mid-run. Run base, HD and model variants. Require identical simulation observations, cue sequence and logical anchor. Allow at most half a logical pixel of projected pivot error before final display scaling. The fence must occlude the same layer and a missing clip must select the documented fallback.
+
+**G2 · A spatial scene.** Generate a short curved strip of geometry, an overpass, two moving boxes and a dashboard mask. Switch between chase and cockpit views, add a mirror, then repeat with drawing disabled. Verify near-plane clipping, depth at the crossing, dashboard masking, camera cuts and continuous angle wrap. Count mesh builds and uploads. Moving the camera must cause zero static mesh rebuilds. All runs must consume identical gameplay inputs and produce identical state traces.
+
+Use stable asset and instance identities now. Treat G1 and G2 as optional experiments after the 2D path is proven. Neither experiment requires game assets, a production model pipeline or changes to SkyRoads or Stunts.
+
+## 7. Frontends and sessions
+
+**A game may ship with a completely new frontend and preserve only a defined span of the original gameplay.** A title screen, intro, level browser, pause screen, results screen and credits can each be replaced independently. Retaining an original menu is a product choice. The developer may still need a reference path through that menu to verify how play begins.
+
+| Decision per game | Examples | Owner |
+|---|---|---|
+| What the player sees | Original screens, bespoke frontend, a mixture, a system overlay | Product |
+| How play begins | Boot, campaign start, continue, direct challenge, replay or editor preview | Session adapter |
+| Which rules run | Faithful edition or a declared variant | Simulation |
+| What the player earns | Campaign progress, records, practice results or no writes | Game policy and profile store |
+| What has been verified | Boot path, campaign segment, individual mission or only a local regression | Verification adapter |
+
+These choices are independent. A new menu may start a verified campaign. An original-looking menu may still start an altered simulation.
+
+### Three patterns from existing projects
+
+**SkyRoads teaches session entry.** Its [session declaration](https://github.com/missingno7/skyroads_definitive/blob/main/src/shell/game_session.hpp) and [dispatch](https://github.com/missingno7/skyroads_definitive/blob/main/src/shell/game_session.cpp) support the original flow, launching a road or pack directly and watching a replay. They share gameplay adapters. The [architecture](https://github.com/missingno7/skyroads_definitive/blob/main/docs/ARCHITECTURE.md) also separates the UI from SDL and supports an offscreen UI gallery. Adopt the idea of several entry routes to one simulation. Keep road numbers, road packs and completion rules local.
+
+**SimAnt teaches how to replace UI that participates in gameplay.** Its [architecture](https://github.com/missingno7/simant_definitive/blob/main/docs/architecture.md) separates commands, queries and pending decisions. The simulation can resume at the saved phase after the player answers. The [Windows interface research](https://github.com/missingno7/simant_definitive/blob/main/docs/windows-interface.md) supplies a separate source of layout evidence. A desktop dialog, touch panel and unattended test can all answer the same decision.
+
+**Stunts shows where a shortcut can go wrong.** Its [determinism study](https://github.com/missingno7/stunts_recon/blob/main/docs/native-ready/determinism.md) reports random draws during intro, race entry and results. An unchanged race renderer tells us little about the next race's starting state. Check both sides of a run and the next start.
+
+### Draw the boundary screen by screen
+
+Classify a screen by its effects. If a single screen performs several jobs, split those jobs before replacing it.
+
+| Screen or interaction | Safe replacement approach | Evidence to collect |
+|---|---|---|
+| Language, window mode, bindings, sound levels | Host settings in a new frontend | Cancel and apply, recovery after invalid settings, no game input leakage |
+| Episode chooser or content library | Discover valid content and issue a launch request | Edition, content identity, selected profile, fresh session |
+| New game, difficulty, load slot | Ask the game to perform an initialization operation | World state, random streams, timers and first consumed input |
+| Campaign map, shop, travel or mission choice | Render a new view over game queries and submit an intent | Availability, cost, elapsed time, progression and rejected choices |
+| Pending gameplay decision | Present a request with eligible answers and an identity | Exactly one accepted answer at the correct phase |
+| Completion, scoring and next level | Let the game resolve the outcome before showing a results card | Rewards, unlocks, persisted result and the next entry state |
+
+For [DuckTales on Amiga](https://github.com/missingno7/tales_recon/blob/main/docs/game/game-flow.md), the office and map participate in the 30-day contest. Travel consumes time and returning to the office settles money. A modern map may change navigation and layout. The game must still determine legal destinations, elapsed days and settlement. For [Secret Agent](https://github.com/missingno7/sam_recon/blob/main/game/SAM.PAS), the island is playable campaign space. A mission grid can coexist as a practice mode.
+
+### Smallest useful contract
+
+The product opens a session and the game initializes its simulation through `start` from section 3. Use game-local types until two integrations justify a common representation. The shared code needs to route requests and record outcomes. It need not understand destinations, inventories or individual screens.
+
+| Operation | Responsibility |
+|---|---|
+| `catalog(profile)` | List installed content, available starts and known refusal reasons. Keep discovery separate from unlocking. |
+| `open_session(request)` | Validate edition, rules, start kind and payload. Produce a session or reject without modifying progress. |
+| `inspect()` | Expose read-only data for a menu, HUD or tool. Repeated queries must consume no random values. |
+| `submit(intent)` | Validate a game choice at a defined boundary. Return an accepted action or an explicit refusal. |
+| `advance_to(target)` | Reuse the existing time contract. A game may yield a pending decision or a completed outcome. |
+| `finish(outcome)` | Apply game-owned persistence policy once. Return to the caller with a typed result. |
+
+**Pending decisions.** Identify a request by session, decision ID and generation. If a decision suspends the simulation, repeated draws spend no game time. Accept one valid answer, invalidate the request and resume at the saved phase. Reject responses from an earlier session or restored branch. A timed choice has a game-owned deadline and expiry rule. Ordinary menus need no decision protocol.
+
+**Input handoff.** The frontend consumes its confirmation event. A held confirm button must not trigger the first jump or shot. Make intentional held-input carryover a recorded title-specific choice. Returning to the library must release gameplay capture and restore menu focus.
+
+**Persistence.** Campaign writes require a game-authorized result. Scope saves by title, edition, compatible content and profile. Scope records by rules and mode as well. Deduplicate results by run ID across retries. A replay, test or editor preview must not modify the active campaign. A practice leaderboard may use its own namespace.
+
+### Separate authoring tools
+
+A standalone editor can reuse the importer, validator and view adapter. Test a temporary content revision through the same simulation used in the released application. Preview mode records the edited data fingerprint and isolates saves and records. Keep project files, undo history, selection tools and export workflows outside the runtime. An editor may be written in a different language and invoke a native preview process.
+
+## 8. Devices and controls
+
+### Input routing
+
+- Map keyboard, gamepad and touch to named actions by player and context. Retain analog values and pointer coordinates where needed. Specify dead zones, repeat and quantization in the adapter that consumes them.
+- Use the inverse display transform for pointers, including letterboxing, rotation and safe areas. Keep touch controls configurable in screen space. A finger stays captured by its control until release or cancellation.
+- Give the overlay exclusive input while open. Suppress the closing button until release. Clear stale holds on focus loss or disconnect. A single-player pause freezes game time. A future network session will need an explicit pause policy.
+- Preserve at least one route back to the menu on every active device. Reserve essential navigation actions while remapping. If the first touch reveals hidden controls, consume that tap.
+- Distinguish relative movement, absolute coordinates and actions. For an analog or pointer-driven game, compare the state sampled by the title after its own filtering.
+
+### Hardware targets
+
+| Target | First useful measurement |
+|---|---|
+| Windows and Linux desktop | Headless parity, 60 and 120 Hz pacing, window resize and device recreation |
+| Steam Deck and Linux handhelds | Controller-only startup through exit, suspend and resume, readable overlay at native size |
+| Android phones and tablets | Touch-only navigation, backgrounding, route changes and GPU resource recreation |
+| Raspberry Pi 5 and selected PortMaster devices | Actual driver capabilities, memory use, packaging and controller mapping per device |
+| Older Android test device, including Galaxy Tab A6 | Record device variant, ABI and graphics capabilities. Measure the base 2D path before committing to a compatibility backend. |
+
+SDL3 is the proposed platform layer. Select the first graphics backend after a small device probe for indexed sampling, render targets, blending, depth, clipping and recovery. Keep GPU-only types private. A device may support classic and HD 2D while declining model or world passes. Show the effective mode and fallback reason.
+
+For a repeatable 60-second run, report device, build, resolution, refresh rate, p50/p95/p99 frame times, simulation time, GPU time when available, peak memory, uploads and audio underruns. Use 16.67 ms at 60 Hz and 8.33 ms at 120 Hz as frame budgets. Publish supported modes per measured device. Confirm those targets on hardware before advertising support.
+
+## 9. Verification
+
+### What can be compared
+
+Keep four verdicts for each scenario. **State** covers declared semantic fields. **Events** covers consumed input and ordered effects. **Picture** covers a selected rendering profile at named publications. **Audio** covers the chosen command or sample comparison. Report each as pass, fail, uncovered or intentionally different, with the comparison method and scope.
+
+**Gate policy.** Before running a scenario, declare the required channels, fields and interval. A required mismatch fails the gate. If any required observation is absent, mark the gate incomplete unless it already failed. A required channel passes only when every required observation agrees through the declared end. Optional differences and exclusions remain visible in the report. An enhancement may declare a different visual expectation before the run. It cannot retroactively waive a failed comparison.
+
+For example, consider a 75-update case with matching player state through update 75 and reference camera data ending at update 52. If both fields are required, report player agreement through 75, camera agreement through 52 and an incomplete case. Preserve the existing coverage when a new field is added to a later scenario version.
+
+A byte-matched historical build, a run against that build, a comparison with a verified translation and a regression against yesterday's port answer different questions. Record the reference kind, exact revision and covered boundaries. A matching build alone cannot certify a native session. An HD image difference is expected when comparing against base art and says nothing about simulation accuracy.
+
+### Three records with distinct guarantees
+
+| Record | Purpose | Required guarantee |
+|---|---|---|
+| View publication | Draw, inspect or interpolate | Immutable until released. May omit all invisible gameplay state. |
+| Observation | Compare selected behavior | Stable field names, units, boundary, phase and ordering. Declare absent fields. |
+| Checkpoint | Continue execution | Includes pending inputs, clocks, random streams, partially completed sequences, logical sound state and all other state that affects the future. |
+
+Restore a checkpoint in a fresh session and compare its remaining trace with an uninterrupted run. Reject incompatible schema or data versions. Until restoration passes, implement seeking by fast replay from a known start. Keep a user-facing save format independent of short-lived debugging checkpoints.
+
+### Scenario envelope
+
+Use a readable versioned manifest and ordered records for the first implementation. A game adapter declares the supported time bases. A replay uses one authoritative input source. If both action edges and sampled polls are recorded, use the other stream as a check.
+
+| Required field group | Contents |
+|---|---|
+| Identity | Schema, game, edition, simulation data fingerprint, rules version, adapter version, reference kind and revision |
+| Start | Boot, checkpoint, paired intervention or native-only setup, with seed or complete initial random state |
+| Inputs | Time or poll identifier, phase, ordinal, player, action and value. Preserve source-specific input bytes when needed. |
+| Interventions | Named command, arguments, exact boundary, affected side and sequence number |
+| Observations | Selected fields, units, comparison phases, expected events, optional captures and tolerances |
+| End | Explicit boundary, expected termination and a guard against stalled progress |
+| Run metadata | Build, architecture, presentation settings, pack identities and enabled devices |
+
+Reject a mismatch in required compatibility fields before playback. Rendering metadata can differ for state-only tests. Flag an unexpected early end, leftover input or extra event as a difference. Compare canonical field values in a stable order. Never compare raw native structs containing padding or pointers. Use exact equality for discrete rules. Any tolerance needs a named field, unit and reason.
+
+Include the launch kind, write policy and claimed comparison boundaries in every scenario. The simulation fingerprint gates playback. Presentation fingerprints identify the selected media and are required for an exact media regression.
+
+### Comparing different frontends
+
+Choose a **first shared boundary** and a **last shared boundary** for each route. Pin the content, rules, reference revision, profile and seed. Capture the reference state reached through normal navigation. Start the new route independently. Compare the first state before feeding the same gameplay input. Compare outcomes, persisted changes and the next entry as separate checks.
+
+| Claim | Minimum evidence |
+|---|---|
+| Original flow verified | Equivalent navigation effects and compared state from boot through the named endpoint |
+| Campaign entry verified | Equivalent initial campaign state, tested gameplay continuation and progress effects |
+| Gameplay segment verified | Explicit start conditions and matching observations over the declared segment |
+| Practice or preview regression | Repeatable native state and isolation checks. Historical equivalence remains open. |
+
+At each entry compare active content, normalized rules, progression, inventory, timers, live random streams, input latches and pending decisions where relevant. Report unavailable fields as uncovered. If a historical clock has a different origin, document the conversion and compare all deadlines relative to the chosen boundary. Preserve absolute time when it affects play.
+
+**Example failure.** Both frontends display the same island, but the menu confirmation is still held in one session. At the first gameplay poll the new path fires a shot. The report should identify the mismatched action at that poll, before the ammunition count diverges. A screenshot comparison at entry would miss the failure.
+
+### Developer workflow
+
+1. Open a scenario from the game overlay or a standalone tool. Pause at a logical boundary. Step by poll, update or publication where supported.
+2. Seek to a checkpoint or replay a prefix. Inspect actor identity, camera, collision geometry, timers, recent inputs, cue requests and unresolved visual keys.
+3. Apply a named intervention such as a room change. The game updates associated state, including active objects and camera. Record its exact timing. Fork the input stream without overwriting the original case.
+4. Save the case and run it without devices. Compare observations at matching boundaries. The test adapter must never overwrite native state to maintain agreement with the reference.
+5. On divergence, report the previous match, first differing boundary and phase, field path, expected and actual values, plus recent inputs and events. Keep a short reproducer and the full manifest. Mark later observations as downstream of the first difference.
+
+**Evidence limits.** A normal boot proves only the observed path. A tested checkpoint proves the continuation. A paired intervention permits comparison from that intervention onward. A native-only teleport is useful for exploration and regression testing. It establishes no reachability or historical equivalence.
+
+### Shared acceptance suite
+
+| ID | Exercise | Required result |
+|---|---|---|
+| V1 | Replay identical input headlessly, at 60 and 120 Hz, with irregular target intervals and repeated or skipped pictures | Identical canonical state and committed event sequence |
+| V2 | Change output to mute and null, repeat a sound-gated transition | Same logical completion and input polls |
+| V3 | Branch from a checked restore, or replay from boot if unsupported | Identical suffix before the first changed input. Report which method ran. |
+| V4 | Change one expected field and remove a different observation in separate fixtures | Correct first divergence in one case and explicit missing coverage in the other |
+| V5 | Open and close the overlay, disconnect a controller, suspend and resume, repeat using touch | No leaked confirmation, stuck action or accumulated sleep time |
+| V6 | Run the same case on x86-64 and ARM when a second target is available | Same canonical trace or a localized report before claiming cross-platform determinism |
+
+## 10. Pilot programme
+
+### Research groups
+
+The research list is broader than the integration list. Inspect available primary repositories first. Look for actual machine dependencies, existing native replacements, reusable code and evidence that can distinguish a regression from an intentional enhancement. Propose a narrower pilot order if the findings justify it.
+
+| Primary projects under `D:\Prog` | First question to investigate |
+|---|---|
+| `pre2_definitive`, `vlak_c` | What is the smallest runner that handles both multi-clock scheduling and a small timestamped trace? |
+| `aladdin_definitive`, `tales_recon` | Which historical console and Amiga presentation details influence simulation, input or audio completion? |
+| `sam_recon`, `duke1_recon`, `dave_recon` | Which episode, save and wait semantics can move out of DOS-facing code while retaining useful Pascal or C behavior? |
+| `overkill_recon`, `ugh_recon`, `lemmings_recon` | Where do drawing order, collision data and mutable terrain share storage? What can be separated first? |
+| `empires_reconstruction`, `kegg_recon`, `pop2_recon` | Which hardware assumptions survive in higher-level code? Identify one import, input or timing boundary per available title. |
+
+Use `skyroads_definitive`, `stunts_recon` and `gp_recon` to study early 3D, pseudo-3D and verification techniques. SkyRoads also provides a frontend example. Consider Test Drive II and III later if suitable evidence becomes available. Do not migrate these projects as part of this effort.
+
+Consult `simant_definitive` for commands and UI decisions, `openjazz` for replay evidence, `dukemp_recon` for handheld input and `blupi_recon` for presentation tests only. A reference-only project never becomes a required engine client or a build dependency.
+
+### Proposed integrations
+
+The numbers identify experiments. The local review changes their execution order.
+
+The five simulation pilots and the Secret Agent frontend experiment below are proposals. Begin with two contrasting cases and expand one question at a time. Review the order before making implementation commitments.
+
+Each primary pilot gets a buildable integration, a reproducible scenario and a named acceptance test. A pilot can pass before the entire title is playable. Start with Prehistorik 2 and bring in Vlak early to challenge assumptions about platform games.
+
+| Order | Pilot and existing evidence | Smallest useful integration | Pass condition |
+|---|---|---|---|
+| 1 | **Prehistorik 2** · [clock](https://github.com/missingno7/pre2_definitive/blob/main/src/runtime/game.hpp) and [reference tracer](https://github.com/missingno7/pre2_definitive/blob/main/verification/README.md) | Run ordinary movement, death and respawn, and a room transition through a shared runner. Keep the existing comparator as a control. | **P1** The two comparators agree on the outcomes and locate the same deliberately altered field. Changing presentation cadence preserves the semantic trace. |
+| 2 | **Vlak** · [timed trace suite](https://github.com/missingno7/vlak_c/blob/main/README.md) | Import one ordinary input script and one transition into the runner. Connect a native slice through the same interface. | **P2** Account for every selected timestamp, state observation and ordered event. Preserve the existing 47-case ASM/C suite as an independent control. |
+| 3 | **Aladdin** · [simulation coverage](https://github.com/missingno7/aladdin_definitive/blob/main/docs/implementation-status.md) and [scene pieces](https://github.com/missingno7/aladdin_definitive/blob/main/src/game/scene.hpp) | Pin the current replay set and exclusions. Inspect consecutive publications and map one actor piece to a stable media key. | **P3** Existing observations still agree. The inspector flags unbound pieces. Swapping the bound visual leaves the trace unchanged. |
+| 4 | **Dangerous Dave** · [C11 game boundary](https://github.com/missingno7/dave_recon/blob/main/port/README.md) and [fidelity criteria](https://github.com/missingno7/dave_recon/blob/main/docs/FIDELITY.md) | Wrap the C core. Exercise a normal step, a long scroll and a wait with repeated input reads. | **P4** Preserve poll order, elapsed retraces, ordered drawing and sound requests across zero, short and long steps. Pass without a C++ rewrite of the game. |
+| 5 | **DuckTales · The Quest for Gold** · [Amiga timing](https://github.com/missingno7/tales_recon/blob/main/docs/sdl3-port.md) and [game flow](https://github.com/missingno7/tales_recon/blob/main/docs/game/game-flow.md) | Capture an office-to-map transition and a separate wait for a sound to end. Bind two input contexts. | **P5** Match the selected poll frames, context changes and cue sequence with audio enabled, muted and absent. Record missing reference coverage explicitly. |
+
+The five primary pilots exercise different constraints. Vlak tests the cost of adopting the engine. Dave tests an existing C boundary. DuckTales tests assumptions about the source platform. Aladdin tests incomplete visual knowledge. Prehistorik 2 tests the whole path from evidence to interactive play.
+
+### Optional pilots
+
+Admit each when its specific question becomes the next implementation constraint. An optional pilot cannot delay P1–P5.
+
+| Candidate | Question | Experiment |
+|---|---|---|
+| [Overkill](https://github.com/missingno7/overkill_recon/blob/main/docs/host-port.md) | Can different raster sizes and high sprite counts coexist? | Switch presentation modes while replaying a busy scene. Compare layer order and audio commands and measure draw submissions. |
+| [UGH!](https://github.com/missingno7/ugh_recon/blob/main/native/compose_frame.c) | Can collision queries survive removal of video reads? | Derive a CPU collision field and compare its samples with the previous collision image. Replay two input streams with drawing disabled. |
+| [Lemmings](https://github.com/missingno7/lemmings_recon/blob/main/docs/completeness.md) | Can a changing terrain mask remain deterministic? | Once a reference slice is available, replay pointer edits, compare mask changes and refresh only dirty GPU regions. |
+
+### Secret Agent as a sixth pilot
+
+The [current SDL3 port](https://github.com/missingno7/sam_recon/blob/main/port/README.md) already finds complete episodes, handles single and multiple installations and supports direct episode selection. It generates C from Turbo Pascal and retains a PC compatibility layer. Use that build as an independent control. Keep the modern frontend free of emulated keys, addresses and Pascal storage layouts.
+
+The [startup sequence](https://github.com/missingno7/sam_recon/blob/main/game/SAM.PAS) processes the title, resets new-game state, handles pending restore and loads the island. The [UI unit](https://github.com/missingno7/sam_recon/blob/main/game/SAMUI.PAS) also owns snapshots and save operations. Removing this unit wholesale would discard gameplay responsibilities.
+
+| Proposed menu item | Meaning | Write policy |
+|---|---|---|
+| Continue | Resume a compatible campaign slot through the game loader | Campaign |
+| New campaign | Select an installed episode and start on the island | Campaign, with explicit confirmation before overwriting a slot |
+| Practice | Browse missions and enter with a named starting state | Isolated practice records |
+| Replays | Play a saved run and inspect its identity | Read-only campaign |
+| Options | Configure display, audio, input and accessibility | Host preferences |
+| Original experience | Optional access to a retained original flow, if available | Explicitly selected profile |
+| Test edited level | Tool-only launch with temporary content | Temporary storage |
+
+Keep **three state concepts** separate. The original death snapshot restores a game-defined subset. A campaign save follows a slot format and its loading rules. A deterministic checkpoint must reproduce every future decision and event. Sharing a serializer is justified only after equivalent continuation tests.
+
+#### Campaign acceptance cases
+
+The [existing suite](https://github.com/missingno7/sam_recon/blob/main/tests/port/lockstep/README.md) documents 18 strict episode/scenario pairs. It includes ordinary paths and routes reached through the built-in warp command. Retain the original suite and map its coverage to the new experiments. The current [port contract](https://github.com/missingno7/sam_recon/blob/main/docs/port.md) documents a sound-priority normalization and a gap in ending coverage.
+
+| ID | Experiment | Pass condition |
+|---|---|---|
+| S1 | Install one, several and one incomplete episode. Start A, then B, then A. | Available episodes agree with discovery. No transient state or unintended save data crosses sessions. |
+| S2 | Compare original New Game and the modern campaign start. | At the first controllable island boundary, declared state and the next consumed input agree. Replay the same walk and mission entrance. |
+| S3 | Save, move, restore, then die in a separate case. | Slot load and death restore each agree with their own reference path. |
+| S4 | Start a mission from practice, then return to the library. | The original campaign and records are unchanged. Report the exact starting state and whether a corresponding reference route exists. |
+| S5 | Launch an edited level from a temporary package, quit and relaunch the installed game. | Preview data, bindings and progress cannot leak into the normal profile. |
+
+Use [Secret Agent Editor](https://github.com/missingno7/secret_agent_editor/blob/main/README.md) for a separate authoring workflow and [OpenAgent](https://github.com/missingno7/openagent/blob/main/README.md) for ideas about collision inspection, teleporting and motion previews. Run the definitive simulation for playtesting. Keep experimental behavior outside the reference chain.
+
+### Targeted comparisons
+
+Select these checks only when the corresponding subsystem is under review. For a reference-only project, extract a lesson or test idea and verify it against a primary target. Keep the larger engine outside the dependency graph.
+
+| Role | Project and evidence | What to bring into the design | Small experiment |
+|---|---|---|---|
+| Primary | [Duke Nukum](https://github.com/missingno7/duke1_recon/blob/main/docs/sdl3-port.md) | Second independent example of a three-episode launcher and return to chooser | Compare its one-episode and multi-episode paths with S1. Share discovery results and return reasons. Keep file recognition local. |
+| Reference only | [Duke Nukem Manhattan Project](https://github.com/missingno7/dukemp_recon/blob/main/port/docs/CONTROLS.md) | Remapping must preserve a way back to the menu on every device. The first touch can reveal hidden controls. | Try removing the last menu binding, switch from gamepad to touch, and verify that the revealing tap triggers no action. |
+| Reference only | [Speedy Blupi](https://github.com/missingno7/blupi_recon/blob/main/port/README.md) | Interpolation endpoint and centered widescreen tests for both gameplay and editor views | Compare draw commands at interpolation fraction 1. Compare a centered crop at 16:9 with the classic picture and repeat in the editor at 21:9. |
+| Primary | [Prehistorik 2](https://github.com/missingno7/pre2_definitive/blob/main/docs/WIDESCREEN_SIMULATION.md) | A wider activation region changes which enemies act and can change pool capacity | Expose separate controls for display framing and simulation width. Require a different rules fingerprint only for the latter. |
+| Reference only | [OpenJazz](https://github.com/missingno7/openjazz/blob/fidelity/README.md) and [Jazz reconstruction](https://github.com/missingno7/jazz_recon/blob/main/README.md) | Explicit field coverage and random-state tracking for a modern codebase | Define separate comparison profiles for ordinary and bonus levels. Retain exclusions from the source evidence. Keep network validation separate. |
+| Primary | [Krypton Egg](https://github.com/missingno7/kegg_recon/blob/main/docs/port/native-mouse.md) | Relative mouse motion, absolute position and sampled history are distinct inputs | Compare a slow drag and a rapid reversal at the game-facing sample boundary. Declare touch assists separately. |
+| Optional | [CERVII](https://github.com/missingno7/cervii_recon/blob/main/src/MATCH.INC) | Six player slots make a compact local-multiplayer test | Configure several active slots, inject simultaneous turns and disconnect one pad. Verify player assignment, ordering and recorded replay. |
+| Later reference | [Stunts](https://github.com/missingno7/stunts_recon/blob/main/docs/native-ready/determinism.md) | Entry and results may alter random state outside the active race | Run two consecutive races with and without modern results. Compare live random state at both starts. |
+| Later reference | [SkyRoads](https://github.com/missingno7/skyroads_definitive/blob/main/docs/ARCHITECTURE.md) | Offscreen menu testing, game library, ghost and editor access | Render a menu gallery at narrow, wide and touch layouts. Run a ghost on a separate timeline and assert no change to the live run. |
+
+## 11. Implementation plan
+
+The working tree is `D:\Prog\definitive_engine` on Windows. The design source of truth is `docs/DEFINITIVE_ENGINE.md`. Keep builds relocatable. Write code, tests, documentation and commit messages in English. Discuss decisions with the owner in Czech.
+
+### Local review
+
+Read-only inspection under `D:/Prog`. Paths below are relative to the named checkout at the indicated HEAD. Sibling tests and historical comparison counts have **not** been rerun. No sibling is a build dependency. `overkill_recon` was absent, so the proposed raster and load tests remain unverified.
+
+| Checkout and revision | Observed path and local controls | Decision and smallest useful check |
+|---|---|---|
+| pre2_definitive e1fdcad | `src/runtime/scheduler.cpp` Scheduler::peek breaks ties timer, retrace, audio. `src/runtime/game.cpp` Game::advance completes the instant before key_event. `tests/runtime/determinism_test.cpp` splits chunks at keys. `src/assets/codec.cpp` distinguishes three SQZ dialects. | Keep scheduler, SQZ and simulation width local. Share ordered records. Compare coincident keys under different chunking. Widening activation changes pool sizes and rules identity. |
+| vlak_c 9e76b02, reference/upstream a1c70e8 | `host/TRACE.c` tick1 and deliver use 55 ms ticks and a 15-key queue. `dos/VLAK.C` TestTime updates sound each ms. sound_word can read the live score and train map. `tools/compare.py`, `tools/build_host.py` and `tools/gen_dos_data.py` use generated data. | Keep timing, wrapping and sound decisions local. Retain the 47 reported comparisons as a separate control. Check a transition with multiple same-time writes. First import a single tile via the layout in `dos/HW.C` hw_obr, outside the C build. |
+| aladdin_definitive de27dac | `src/assets/assets.cpp` Assets::load_level and `src/game/actor_terrain.cpp` use attributes for terrain. `src/game/scene.hpp` already has ActorPieceId, frame, generation and anchor. ScenePiece can lack tiles. `tests/scheduler.cpp` and `docs/implementation-status.md` describe separate verification scopes. | Reuse existing identity in an adapter. Test a pose change and missing art. The older seven-replay description is insufficient for the current campaign and its palette and field exclusions. |
+| tales_recon 53b92b1 | `src/map/map.c` calls play_sound and waits on audio_channel_0_stream. `port/main.c` platform_spin_frame advances time. `port/CMakeLists.txt` builds generated code with SDL. `tests/test_audio_stateful.py` covers driver evidence. | Rebuild a logical completion rule and compare office/map polls without output. Leave the Amiga model and translated driver in verification. |
+| sam_recon 30228ae | `port/launcher.c` episode_present checks files before dispatch. `game/SAM.PAS` initializes the island. `game/SAMUI.PAS` mixes saves with UI. `port/CMakeLists.txt` generates C. `tests/port/lockstep/README.md` records scope. | Keep slot load and death snapshot distinct. Compare the first island input and A–B–A sessions. Preserve sound normalization and ending exclusions. |
+| duke1_recon 9ba0d12 | `port/launcher.c` episode_files_present selects candidates for run_episode. `port/CMakeLists.txt` generates episodes. `port/tests/scene_selftest.c` compares the native picture with EGA. | Extract return routing only after testing one and many installations. A picture check cannot establish a fresh session. |
+| dave_recon 17f9682 | `port/game/game.c` game_step wraps input and sound_busy polls. `port/game/lifecycle.c` retains waits. `port/CMakeLists.txt` isolates buffer decoders and the test bridge. `port/tests/game_step.c` and `port/tests/sound_test.c` cover different layers. | Wrap C directly. Check poll order in zero and long steps separately from speaker scheduling. Avoid a general coroutine API. |
+| ugh_recon 1000dba | `native/bridge/player_physics_bridge.c` c_SamplePlayerCollisionPixels reads PIXEL_COLLISION for physics. `verif/player_physics_pixels.py` builds a comparison via `player_physics_build.py`. | Redesign as a game-owned CPU field. Compare sampled values with drawing suppressed before removing video reads. |
+| lemmings_recon d01ed42 | `poc/terrain/trace.c` tracks plane 3 changes and compare reads. `tests/test_terrain_command_vga.py` compares writes. `tools/hostbuild.py` builds the host. | Keep mutable ground in simulation. Check dig and build edits with rendering disabled. Defer a general terrain engine. |
+| empires_reconstruction 9f9adaf | `portable/resource/decode.c` sprite_decode_4bpp_planar uses a header lookup and an empty-count guard. `portable/tests/test_decode.c` supplies independent vectors. | Reuse the test technique. Verify zero dimensions and a known row. This format and Vlak SCR need distinct readers. Avoid the SDL and OPL dependencies of the full port. |
+| kegg_recon 3f53b59 | `src/mouse.c` update_mouse halves driver coordinates and computes four- and eight-sample averages. `port/tools/lockstep.py` indexes waits. `port/CMakeLists.txt` includes virtual hardware. | Keep filtering local. Compare fast reversals at the consuming poll before changing device mapping. |
+| pop2_recon 527792b | `tools/overlay_expand.py` expand verifies the output of a historical expander by digest. `tools/compiler.py` and `tests/test_overlay_group.py` concern binary reconstruction. | Defer. A known overlay digest is a useful offline check. A gameplay pilot needs a separate behavioral observation. |
+
+Targeted comparisons only. `simant_definitive` 98f46e7 `tests/engine/test_decisions.cpp` rejects stale answers and resumes a saved phase. `openjazz` 0305502 `src/jj1/level/jj1demolevel.cpp` supplies a demo seed while its README excludes bonus score and seed. Keep coverage per mode. `dukemp_recon` 6394427 `port/engine/touch.cpp` and `port/tests/controls.py` inform input handoff. Test that revealing controls consumes the tap. `blupi_recon` 0722e7e `port/tests/CMakeLists.txt` motivates an interpolation endpoint and centered crop check including the wide editor.
+
+Defer spatial work. `skyroads_definitive` 22d0ad6 `src/shell/game_session.cpp` run_game_session and `src/render/gpu/scene_mesh.hpp` build_scene_mesh suggest multiple entry routes and camera-independent uploads. `stunts_recon` c4adf64 `port/random.c` and `docs/native-ready/determinism.md` motivate comparing live seeds at two consecutive race starts. `gp_recon` d685a5c `src/cycles/graphics/track_renderer.asm` computes screen Y in a title-specific path. Verify projection independently before sharing any road code.
+
+**Ownership and cost.** The owner authorized reuse of their own contributions. The bounded span and big-endian word helpers in `include/definitive/bytes.hpp` adapt `aladdin_definitive` de27dac `src/core/bytes.cpp`. Pre2 LICENSE part 2 grants MIT terms for its own contributions, with exclusions including recovered rules and decoders under part 1. Its time units and output stage specialize in that title's oscillator ratios. OpenJazz carries GPL terms and is evidence only. No original game files, recovered tables, emulators or historical compilers enter this build. SDL3 is an optional system dependency under the zlib license. No distribution license is assigned here.
+
+**Order.** Prove the synthetic case, then the SDL host and Vlak SCR import. Try P2 before P1 to measure the cost of the smallest adapter. Run both before stabilizing time or comparison APIs. Move P4 ahead of P3 to challenge live polling early. Then address P3, S1–S2 and P5. Retain game-owned deadlines, named events and published values. Defer universal scheduling, session interfaces, general pack formats and decoder registration.
+
+### Phase 1. Read the projects before coding
+
+1. Read this document and applicable workspace instructions. Inspect the existing working tree, compiler, CMake, test tools and available dependencies. Preserve local changes. Keep sibling repositories read-only.
+2. Follow the [research groups](#10-pilot-programme). For each available primary project, follow at least one path from source data or input through the game to an observable result. Inspect the implementation, tests, build files and relevant documentation. Record unavailable repositories or untested claims explicitly.
+3. Inspect the reference projects selectively for the documented questions. Independent research may run in parallel. Keep the scope of each investigation explicit. Avoid copying code until its dependencies, ownership, license and expected behavior have been checked.
+4. For each important subsystem, record the repository, revision if available, file and symbol, observed behavior, coupling to hardware and the smallest test that would justify reuse. Prioritize input and clocks, decoders, asset identity, rendering, sound, replay, session entry and verification. Trace at least one case where drawing or audio affects game state.
+5. Present a compact evidence table in Czech. For each row choose **reuse**, **extract**, **redesign**, **keep local** or **defer**. Include the reason, cost and proposed test. If evidence is missing, label the conclusion provisional. Keep durable findings in this document in English.
+
+The review must precede implementation, including scaffolding. Stop expanding the inventory once the available primary projects have been reviewed and the first implementation choices are supported. Missing optional references do not require a separate approval.
+
+### Phase 2. Resolve consequential design choices
+
+Recommend the smallest architecture, pilot order and first implementation based on the findings. Check whether each proposed shared feature saves work for a second title. Identify conflicting evidence and differences between tested behavior and inferred behavior.
+
+Ask the owner focused questions when the answer materially changes behavior, scope, a public interface, licensing or a significant dependency. Include the alternatives, tradeoffs and a recommendation. Wait for the owner's answer before implementing the affected choice. Continue independent research in the meantime. Resolve routine, reversible details autonomously.
+
+If no material question remains, proceed directly. Otherwise proceed as soon as the answers arrive. Update this document in place with the selected approach and evidence. Keep one design file. No separate approval of a completed plan is required.
+
+### Phase 3. Implement and verify
+
+Start coding in the same working session after the review. The proposed first objective is an independently buildable C++20 library, a small headless example and CTest coverage. Use one original synthetic fixture to prove import, fixed-step simulation, independent image and sound replacement, and deterministic replay together. Build and run it before adding more abstractions.
+
+Keep the example independent of original game installations. If research identifies an existing suitable implementation, reuse it only within the verified scope and license terms. Keep game assets, large reference binaries and historical platform layers out of the engine repository.
+
+#### Suggested first tree
+
+| Location | First contents |
+|---|---|
+| `CMakeLists.txt` | A library target, a small executable and test registration |
+| `include/definitive/` and `src/` | Only public types and implementations exercised by the example |
+| `examples/asset_demo/` | Synthetic importer, tiny session and switchable presentation profiles |
+| `tests/` | In-memory fixtures, malformed data, timing, media and comparison checks |
+| `docs/DEFINITIVE_ENGINE.md` | This living specification |
+
+An initial library target is sufficient. Split its modules when build dependencies justify it. Avoid empty interfaces, custom dependency managers and a general plugin system.
+
+#### Demonstration scenario
+
+- Generate small, original test inputs. One source represents a fictional legacy format with an indexed picture and a short unsigned 8-bit mono sound effect. A second source supplies different true-color art and a different PCM sound for the same keys. Use simple, documented formats or an existing local decoder. A generated WAV and an uncompressed test image are sufficient. Keep fixture formats in the example.
+- Decode both sources into owned CPU representations. Verify a few known pixels and samples independently of the decoders. Preserve the same logical pivot and bounds even when the replacement image has more pixels.
+- Advance a marker on an integer timeline. At tick 2, accept an action, emit an activation event followed by a click at the same timestamp, and change pose. At tick 5, release the three-step logical wait. Repeat the action at tick 7 and run through tick 12. For the live-swap test, change the presentation profile at tick 3 while the first sample is still playing. Drive this change from the presentation harness and keep it outside the gameplay input log. Save the input schedule and canonical observations. Replay the same schedule in different time chunks.
+- Submit a small draw list to an offscreen CPU test sink and mix to a short in-memory stereo buffer. Record the chosen variants, several pixel and sample values, canonical state and committed cue order. Headless logic tests must also work with presentation fully disabled.
+- Run the matrix below. Deliberately perturb one observation to test the first-difference report. Keep tests automated and independent of installed games, network access, user settings and physical devices.
+
+| Case | Expected visual output | Expected sound output | Shared result |
+|---|---|---|---|
+| Base | Indexed fixture resolved to base pixels | Base sample | Baseline state and events |
+| Art only | Different pixels, same pivot | Base sample | Equal to baseline |
+| Sound only | Base pixels | Different samples | Equal to baseline |
+| Both | Replacement pixels | Replacement samples | Equal to baseline |
+| Missing or invalid optional entry | Fall back only for the affected key | Preserve any valid replacement | Equal to baseline, diagnostic present |
+| Change profile during playback | Next publication uses the new image | Existing voice finishes on its original buffer, next play uses the new source | Equal to baseline, no duplicated cue |
+| No presentation | No drawing | No output | Equal to baseline, logical wait completes |
+
+#### First acceptance gate
+
+| ID | Evidence required before reporting completion |
+|---|---|
+| A1 | A fresh configure, compile and CTest run passes without SDL, a GPU, an audio device or original game data. |
+| A2 | Tests accept known inputs and report truncated data, invalid dimensions, palette overflow, impossible sample lengths and missing required keys. |
+| A3 | The entire replacement matrix passes. Compare actual pixels and sample values or independently derived summaries as well as gameplay observations. |
+| A4 | One large advance, single steps and irregular partitions agree. Repeated presentation emits no extra cues. Same-time events keep their order. |
+| A5 | Gain and pan tests demonstrate different left and right output. Changing physical sample duration does not affect the three-step wait. |
+| A6 | A deliberately changed field reports the first differing boundary, field and both values. Missing required evidence yields an incomplete verdict. |
+| A7 | The example prints an understandable summary of each profile and returns a failing exit status on unexpected differences. |
+
+Illustrative Windows commands, assuming a suitable compiler environment and CMake generator. Adapt the configuration flags to the detected toolchain. Register the example matrix as a CTest test so it runs on single- and multi-configuration generators.
+
+```powershell
+Set-Location 'D:\Prog\definitive_engine'
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build --config Debug
+ctest --test-dir build -C Debug --output-on-failure
+```
+
+Report changed files, actual commands, test results, assumptions and unresolved issues. If a toolchain or dependency is missing, identify what was attempted and continue with any independent checks. Do not report unexecuted tests as passing.
+
+### Implementation record
+
+The root CMake project builds a static C++20 library, the synthetic asset demonstration, the Vlak SCR inspector and tests. A consuming game can pin this checkout as a submodule, call `add_subdirectory(path/to/definitive_engine)` and link `def::engine`. In that mode CMake skips all examples, tests and SDL discovery. There is no network bootstrap.
+
+#### Build and run
+
+Windows x64, CMake 3.31.6, Ninja 1.12.1, MinGW-w64 GCC 12.2.0. The first block only needs the C++ toolchain, CMake and Ninja. Here the Visual Studio distribution supplied CMake and Ninja. MinGW was already on PATH.
+
+```powershell
+$cm = 'C:/Program Files/Microsoft Visual Studio/2022/Community/Common7/IDE/CommonExtensions/Microsoft/CMake'
+$env:Path = "$cm/CMake/bin;$cm/Ninja;$env:Path"
+cmake -S . -B build-final -G Ninja -DCMAKE_BUILD_TYPE=Debug "-DCMAKE_CXX_FLAGS=-Wall -Wextra -Wpedantic -Werror"
+cmake --build build-final
+ctest --test-dir build-final --output-on-failure
+$demo = '.\build-final\examples\asset_demo\asset_demo.exe'
+& $demo
+& $demo --logic
+& $demo --trace > build-final/native.trace
+& $demo --replay build-final/native.trace
+```
+
+Use PowerShell 7 or another shell with plain text redirection for the trace. The fixture accepts only its versioned scenario. The first line pins the simulation data, seed policy, start, frequency, phase and end. Each input or poll carries tick, ordinal, player, action and value. The input lines drive replay. Polls, state and events are checked against the replay. A step carries tick, X in logical pixels and absolute release tick (zero when idle). The trace excludes cosmetic changes. A different required value fails, a missing boundary is incomplete and either gives a nonzero process status.
+
+The optional SDL3 target uses a system SDL3 package (3.2 or newer). SDL3 3.4.16 was tested locally. Set the SDK location for your system.
+
+```powershell
+$sdk = 'C:/tools/sdl3-3.4.16-mingw/SDL3-3.4.16/x86_64-w64-mingw32'
+cmake -S . -B build-sdl -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_FLAGS=-Wall -Wextra -Wpedantic -Werror" -DDEF_BUILD_SDL=ON "-DSDL3_DIR=$sdk/lib/cmake/SDL3"
+cmake --build build-sdl
+ctest --test-dir build-sdl --output-on-failure
+.\build-sdl\examples\asset_demo\asset_sdl.exe --smoke
+.\build-sdl\examples\asset_demo\asset_sdl.exe
+```
+
+In the interactive run, **A** switches art, **S** switches sound and **E** opens the layout editor. The buttons also accept mouse and touch. Drag either control on the frozen picture. Enter applies, R resets the draft and Escape cancels. Escape during playback exits. Changes last for the process. Each three-second cycle replays the same two presses. A switch of sound source takes effect at the next click. The default CTest smoke test uses dummy video/audio and the software renderer. The standalone smoke run opens a hidden window with system drivers, switches both sources on tick 3, checks the two hub pixels by readback and compares every submitted stereo frame and all 12 observations with the headless run.
+
+The second toolchain used the Visual Studio multi-configuration generator.
+
+```powershell
+cmake -S . -B build-vs -G "Visual Studio 17 2022" -A x64
+cmake --build build-vs --config Release --parallel 1
+ctest --test-dir build-vs -C Release --output-on-failure
+.\build-vs\examples\asset_demo\Release\asset_demo.exe --trace > build-vs/msvc.trace
+& $demo --replay build-vs/msvc.trace
+```
+
+#### What belongs in the engine
+
+| Working code | Boundary and current limits |
+|---|---|
+| [Core](../include/definitive/core.hpp) and [bounded reads](../include/definitive/bytes.hpp) | Tick and ordinal, typed input and event values, checked slices and big-endian words. The game owns clock semantics, poll timing and simultaneous decisions. |
+| [Media](../src/media.cpp) | Immutable resources by shared ownership. CPU draws in submission order, clips, samples nearest and accepts opaque or transparent pixels. The mixer plays 48 kHz mono float one-shots. Linear balance keeps center at full gain in each channel, attenuates the opposite channel toward each side and clamps the final sum. A playing voice owns its original sample. |
+| [Touch layout](../src/overlay.cpp) | Device-independent hit tests, one captured editor pointer, safe bounds, overlap prevention, reset, cancel and apply. The permanent navigation strip stays outside the editable area. [SDL example](../examples/asset_demo/sdl.cpp) owns labels, hotkeys, inverse display mapping, focus and pause. |
+| [Fixture](../examples/asset_demo/game.cpp), [import](../examples/asset_demo/assets.cpp) and [verification](../examples/asset_demo/scenario.cpp) | The marker, press policy, three-step wait, media keys, one optional pack and trace schema belong to the example. There is no general archive, resampler, save system or stable runner ABI. |
+
+Pre2 `src/app/overlay.hpp`, `touch_editor.hpp` and `touch_controls.hpp` separate model, drawing and host input but also encode specific settings, level selection, flight and strike rules. Share editing behavior first. Keep action availability, layouts and persistence policy with each product. A second client should test normalized anchors on rotation, scale and opacity edits, automatic release on focus change and preservation of a menu binding before extracting a settings service.
+
+#### Fixture formats and acceptance
+
+All fixture words are big-endian. The example creates the inputs in memory. Base art contains two 16-bit dimensions (16 by 16), an 8-bit palette count from 1 to 16, RGBA palette bytes and one index per pixel. HD art starts with 64 by 64 and carries RGBA bytes directly. Both use a 16 by 16 logical footprint and pivot (8,8). Sound begins with a 16-bit frame count and contains unsigned 8-bit mono or signed 16-bit mono at 48 kHz. Base and replacement last 18,000 and 42,000 frames. One game step lasts 12,000 frames. Entry type comes from the game binding. Exact sizes and cutout alpha are required.
+
+| Check on 29 December 2026 | Observed result |
+|---|---|
+| MinGW Debug without SDL and MSVC 19.44 Release without SDL | 9/9 each including A1–A7, layout and synthetic SCR tests. The first parallel MSBuild stalled after ZERO_CHECK. A clean single-worker build completed. Both Windows x64 traces had SHA-256 `ea2ca165ea108fd31c40f6370befffb5baef04c309b7d1dd799efafc9bdfdac6`. |
+| MinGW Release with SDL3 | 10/10 including the dummy driver test. A separate hidden run reported Windows, Direct3D 11 and WASAPI. Readback and submitted PCM passed. Physical sound quality, latency, touch hardware, suspend, controller support, ARM and other OS targets remain unverified. |
+| Replacement matrix and replay | Ten cases. Hub red changed from 255 to 56. The live swap kept the first right-channel onset at +0.25 and the next was −0.25. Activation preceded click at 2 and 7, releases occurred at 5 and 10, and X ended at 84. Injecting X=37 reported tick 4, post-step, expected 36. Removing tick 6 reported incomplete. A modified trace failed with status 1. |
+
+#### Vlak SCR importer
+
+[The importer](../examples/vlak_scr/scr.cpp) reads the upstream source variant only. Use `TITULEK.SCR` for the 256 by 16 title strip (2,048 bytes) and a tile filename for a 16 by 16 tile (128 bytes). Each plane contributes one bit to the palette index, plane 0 first and the leftmost pixel in the high bit. Source layouts follow `vlak_c/dos/HW.C` hw_obr and hw_tit. The CLI reports a source checksum, key and conversion version. SCR contains no palette. The conventional EGA preview colors are an assumption. A valid length alone cannot establish provenance.
+
+```powershell
+$src = 'D:/Prog/vlak_c/reference/upstream/SRC'
+$scr = '.\build-final\examples\vlak_scr\vlak_scr.exe'
+& $scr "$src/RUZNE/ZED.SCR"
+& $scr "$src/TITULEK.SCR"
+python -B tests/check_vlak.py $scr $src
+```
+
+The optional [independent Python check](../tests/check_vlak.py) expands bit strings and compares every index with the CLI. Local upstream a1c70e8 yielded 156 tiles plus one title strip, 44,032 matching indices. SHA-256 over sorted relative paths, each followed by a zero byte and the corresponding input bytes, was `8208c42a1ee54a59c08345b2f15bb234c35cf6eef9e0d62d216b4470a81261a4`. No original SCR files or decoded output are included. This establishes index decoding only. P2 still needs the native game slice and replay control.
+
+### Next milestones
+
+| Step | Useful result | Acceptance |
+|---|---|---|
+| 1. Interactive sample | Implemented with independent switches and a layout editor. | Automated checks above. Manual playback and physical touch remain open. |
+| 2. First data adapter | Vlak SCR tiles and title strip verified locally. | Synthetic tests run without the data. Promote a codec only after a compatible second consumer appears. |
+| 3. Prehistorik 2 and Vlak | Reuse the runner across two different clocks. Start with opt-in adapters in the engine workspace. | P1, P2, V1 and V4, with both existing comparators retained as controls. |
+| 4. Dangerous Dave | Exercise a C core, long steps and poll-based input. | P4 and V2. |
+| 5. Aladdin, Secret Agent and DuckTales | Bind a real visual, inspect unbound pieces, test campaign entry and check a sound wait. | P3, S1–S2, P5 and V2 before S3–S5. G1 is optional. |
+| 6. Portability and scope review | Compare desktop and handheld input, device recovery, checkpoints and traces. Publish coverage by game and device. | V3, V5 and V6 within the supported hardware matrix. Record missing coverage explicitly. |
+
+If integrating Vlak requires a renderer, a scene hierarchy or a universal game tick, simplify the interface. When two products can share input focus, entry validation, replay metadata and result isolation while keeping their own menus and campaign data, the first frontend milestone is complete.
+
+### Decisions deliberately left open
+
+- **3D production backend.** Run G2 before committing to a world renderer, material system, skeleton format or scene editor. A sample GLB entry does not mandate a shipping format.
+- **Online multiplayer.** Preserve player IDs, deterministic input order and replayable state. Require a concrete game, bounded restore time, cross-machine agreement and a policy for speculative effects before selecting lockstep or rollback.
+- **Racing titles.** Evaluate one historical target at a time. Grand Prix Circuit and The Cycles retain separate rules and evidence. Share a utility only after both independently demonstrate the same requirement.
+- **Engine growth.** Omit a mandatory ECS, scripting VM, runtime plugin ABI, shared physics model and integrated editor from the initial dependency graph. Revisit each with a working client and a measurable benefit.
+
+Before declaring a shared interface stable, demonstrate it in two independently maintained integrations and rerun their own tests. A playable slice can establish this evidence without a full game migration.
+
+### Evidence status
+
+The linked projects informed this design through source and documentation review. Existing comparison counts apply only to their documented revisions and scopes. Pin the source revision, edition and data fingerprint before treating a result as an engine release gate. The design itself certifies no game, backend or hardware target.
+
+### Codex kickoff prompt
+
+```text
+Work in D:\Prog\definitive_engine. Read docs/DEFINITIVE_ENGINE.md in full.
+
+Build a small native C++20 engine for older games whose rules and data are tightly coupled to historical hardware. Prioritize DOS, Amiga and early consoles. Preserve observable behavior while removing machine dependencies. Keep games independent and the runtime free of emulation.
+
+1. Research before coding. Follow the project groups in section 10. Inspect actual source, decoders, tests and build files under D:\Prog. Keep sibling repositories read-only. Start with pre2_definitive and vlak_c, then examine the other available primary projects. Use newer titles only for the specific questions listed. You may delegate independent research in parallel.
+
+2. Report your findings in Czech. For each important subsystem, cite local files and recommend what to reuse, extract, redesign, keep game-specific or defer. Check licensing and dependencies. Challenge the proposed architecture and pilot order where the evidence warrants it. Ask focused questions only for consequential unresolved decisions. Give options and a recommendation. Wait for answers before implementing affected choices.
+
+3. Once the review is complete and material questions are resolved, update the single design document and start implementation immediately. No separate approval of the plan is needed. Follow section 11. Build and run the headless asset demo and tests A1–A7, then continue with the interactive SDL3 example and the first real importer where feasible.
+
+Keep code, tests, documentation and commit messages in English. Communicate with me in Czech. Report actual build commands, test results and remaining gaps. Do not stop at an analysis or a directory skeleton.
+```

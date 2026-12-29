@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.20)
+project(definitive_engine VERSION 0.1.0 LANGUAGES CXX)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_library(definitive STATIC src/media.cpp src/overlay.cpp)
+add_library(def::engine ALIAS definitive)
+target_compile_features(definitive PUBLIC cxx_std_20)
+target_include_directories(definitive PUBLIC include)
+
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    include(CTest)
+    option(DEF_BUILD_SDL "Build the SDL3 asset demo" OFF)
+    add_subdirectory(examples/asset_demo)
+    add_subdirectory(examples/vlak_scr)
+    if(BUILD_TESTING)
+        add_subdirectory(tests)
+    endif()
+endif()

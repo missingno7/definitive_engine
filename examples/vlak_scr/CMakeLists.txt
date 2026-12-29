@@ -1,0 +1,5 @@
+add_library(vlak_import STATIC scr.cpp)
+target_include_directories(vlak_import PUBLIC .)
+target_link_libraries(vlak_import PUBLIC def::engine)
+add_executable(vlak_scr main.cpp)
+target_link_libraries(vlak_scr PRIVATE vlak_import)
