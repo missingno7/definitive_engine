@@ -32,6 +32,47 @@ int main() {
             SDL_DestroySurface(p);
             renderer.invalidate();
         }
+        std::vector<Color> colors{{0, 0, 0, 0}, {17, 0, 0}, {0, 18, 0}};
+        auto indexed = [&](int side, std::uint8_t index) {
+            std::vector<std::uint8_t> pixels(side * side, index);
+            pixels[0] = 0;
+            return std::make_shared<Image>(side, side, std::move(pixels), colors);
+        };
+        renderer.bind(7, {indexed(2, 1), 2, 2, 1, 1});
+        if (!renderer.replace(7, indexed(4, 2)))
+            return 5;
+        auto sample = [&](bool hd, std::span<const Color> palette, Color expected) {
+            SDL_SetRenderDrawColor(d.renderer(), 0, 0, 0, 255);
+            SDL_RenderClear(d.renderer());
+            renderer.draw(s, {0, 0, 80, 60}, {20, 10}, Filter::Nearest, hd, palette);
+            auto* p = SDL_RenderReadPixels(d.renderer(), nullptr);
+            if (!p)
+                return false;
+            Color a{}, b{};
+            bool ok = SDL_ReadSurfacePixel(p, 5, 6, &a.r, &a.g, &a.b, &a.a) &&
+                      SDL_ReadSurfacePixel(p, 12, 17, &b.r, &b.g, &b.b, &b.a);
+            SDL_DestroySurface(p);
+            return ok && a == Color{} && b == expected;
+        };
+        if (!sample(false, {}, colors[1]) || !sample(true, {}, colors[2]))
+            return 6;
+        std::array<Color, 3> live{{{255, 255, 255}, {40, 50, 60}, {70, 80, 90}}};
+        if (!sample(true, live, live[2]))
+            return 7;
+        // Change the same palette in place, keeping the HD texture bound.
+        std::swap(live[1], live[2]);
+        if (!sample(true, live, live[2]) || !sample(false, live, live[1]) || !sample(false, {}, colors[1]))
+            return 8;
+        if (!renderer.replace(7, image(4, 4, {0, 255, 0})))
+            return 9;
+        renderer.draw(s, {0, 0, 80, 60}, {20, 10}, Filter::Nearest, true, live);
+        try {
+            renderer.draw(s, {0, 0, 80, 60}, {20, 10}, Filter::Nearest, false, std::span(live).first(1));
+            return 10;
+        } catch (const std::invalid_argument&) {
+        }
+        if (!sample(false, live, live[1]))
+            return 11;
     }
     SDL_Quit();
 }

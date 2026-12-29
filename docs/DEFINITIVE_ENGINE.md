@@ -991,7 +991,7 @@ The common format is a set of C++ values. Importers translate file layouts into 
 
 - Pre2 uses bit replication. Its presenter chooses compatible scene pairs, computes per-entry times for look-ahead and discards predictions on cuts. The engine converts entries, blends them and builds the output table.
 - Dave imports one palette per mode for both classic output and scene art. The previous VGA path treated values up to 63 as full byte values. The corrected expansion uses `floor(c * 255 / 63)`, matching `dave_recon/tools/pixels.py` and the VGA data loaded by `src/HARDWARE.C`. CGA and EGA already have eight-bit channels. Index hashes alone missed this error. The level-one comparison now also checks the palette chunks of the nine available PNGs.
-- Range rotation has synthetic coverage. Static RGBA replacements do not inherit indexed palette animation automatically. A game with dynamic sprite palettes must identify the affected art before we choose a texture update policy.
+- A replacement can retain palette indices or supply independent colors. The rules choose a phase for palette animation. The renderer never infers index assignments from visually similar RGB colors.
 
 [Stereo output](../include/definitive/spatial.hpp) uses a source position, camera left and logical view width at the sound event. Positions clamp at the view edges. Interpolation, pillarboxing and output resolution have no effect. The mixer and generated PCM share linear balance. At the center both channels retain full amplitude. Dave and Vlak opt into 75% spread, so the far channel at the edge keeps one quarter of the signal. Both default to mono. Pre2 retains constant-power panning in enhanced audio.
 
@@ -1001,6 +1001,29 @@ The common format is a set of C++ values. Importers translate file layouts into 
 The Windows commands above passed 29/29 engine tests with SDL and 23/23 without SDL on each of MinGW and MSVC. Dave passed 17/17 with SDL, 10/10 headless and 9/9 with sibling reference sources disabled. The level-one checks still matched 944 tick heads and 943 VGA images. A 2,400-retrace run with `--interpolate --stereo` ended on the same indexed picture as the headless build. Queue depth p50/p95/p99 was 37/42/44 ms with no empty transitions or frames over 50 ms in this run. This measures queued data, excluding device latency. Pre2 passed 74/74 checks, 35 scenarios and 94 PNG comparisons. Vlak passed 3/3 with SDL and 2/2 headless, matching 54 traces and 567 captures.
 
 Raspberry Pi 5 passed 29/29 engine checks, 3/3 Vlak checks and eight selected Pre2 tests covering enhanced audio, HD tiles, models, the presenter, fades and prediction. The Pre2 selection took 209 seconds. The Windows cross-build with `cmake --build build-armv7 -j4` produced standalone palette, spatial, catalog and motion tests. All four passed on the ARMv7 tablet. Both updated APKs launched and retained their processes through app switching. No physical listening test or Android image comparison was performed.
+
+### Indexed sprites and HD artwork
+
+[Indexed sprite import](../src/catalog.cpp) retains the cropped index plane and optional per-pixel mask. [Image](../include/definitive/media.hpp) owns the source palette, so classic sampling works without a frame palette. A live palette changes RGB while preserving the original transparent entries and mask. Two pixels with the same index can have different coverage. The software drawing path and [SDL scene renderer](../include/definitive/sdl_scene.hpp) use the same sampling rule.
+
+The renderer compares palette values, including changes made in place. It marks a cached texture dirty when a changed entry occurs in the source image, then updates it at its next draw. An actor can change frames or leave the view without invalidating the shared art. Toggling HD switches the sampled image while retaining logical bounds and pivot. Painted images have no palette dependency.
+
+[Replacement dimensions](../include/definitive/tiles.hpp) require one integer factor from 2 through 8 on both axes, subject to a client's lower limit. TileArt validates the complete sheet and index range before replacing the previous binding. The game supplies its last visible tile address per logical pixel. A negative address retains the original pixel, protecting overlaid text, sprites and status bars.
+
+| Client | Local input | Rendering rule |
+|---|---|---|
+| Vlak | `tiles-hd.idx.bmp` then `tiles-hd.bmp` | 13 by 12 tiles at 2×–6×. Indexed texels use the 16 EGA entries. Painted tiles keep their embedded colors. The latest title or glyph writer wins in each 8 by 8 cell. |
+| Pre2 | Existing level-specific indexed sheets | 16 by 16 tiles at 2×–4×. The presenter supplies the displayed palette including intermediate fades. The original sprite blitter still owns mirroring, overreads and flashes. |
+| Dave | `hd/<mode>/<id>.idx.bmp` then `<id>.bmp` | Indexed sprites use transparent index zero. Painted art retains its magenta key. Missing or invalid alternatives fall back to the original. |
+
+The [indexed BMP loader](../include/definitive/sdl_bitmap.hpp) accepts SDL INDEX8 surfaces. Artists can use the embedded palette for previews. Only the index bytes reach the live game palette. Existing assets keep their previous meaning. The optional desktop sprite loader tries `.idx.bmp` then `.bmp`. The client supplies the file stem, palette and cutout keys.
+
+Verification used the Windows commands above. MinGW passed 30/30 engine tests with SDL and 24/24 headless. MSVC passed 24/24 headless. The SDL tests change a palette in place, toggle replacement density, restore the original colors and reject a malformed alternative without losing the painted fallback.
+
+- Dave passed 17/17 with SDL, 10/10 headless and 9/9 with sibling reference sources disabled. SDL readback checked two live colors on an indexed player replacement, compared its transparent edge with the same scene without the player, and verified all 64,000 original screen indices were unchanged.
+- Pre2 passed 74/74 checks, 35 scenarios and 94 reference PNGs. The 36-frame HD comparison by itself observed no palette steps. The separate `level_fades` lighting scenario checked four changes in the first 16 displayed entries against a 2× sheet made from level zero's original indices. Every enlarged pixel matched the corresponding original pixel. The second presenter retained its independent unmapped settings.
+- Vlak passed 3/3 SDL checks and 2/2 headless. Its 54 traces and 567 reference pictures matched. Synthetic sheets cover a palette change, an out-of-range index, text and animated title writes.
+- Raspberry Pi 5 passed 30/30 engine checks, 3/3 Vlak and eight selected Pre2 tests. The extended HD and lighting checks were rerun separately on the Pi. The ARMv7 tablet passed artwork, palette, bitmap, catalog and scene tests. Both APKs installed, launched and retained their processes through switching. The desktop loose-file fallback test ran on Windows. The tablet checks do not compare rendered pixels.
 
 ### Next milestones
 

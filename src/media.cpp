@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <definitive/media.hpp>
 #include <definitive/spatial.hpp>
@@ -25,26 +26,47 @@ Image::Image(int w, int h, std::vector<Color> rgba) : w_(w), h_(h), colors_(std:
     check_alpha(colors_);
 }
 
-Image::Image(int w, int h, std::vector<std::uint8_t> indices, std::vector<Color> palette)
-    : w_(w), h_(h), colors_(std::move(palette)), indices_(std::move(indices)) {
+Image::Image(int w, int h, std::vector<std::uint8_t> indices, std::vector<Color> palette,
+             std::vector<std::uint8_t> mask)
+    : w_(w), h_(h), colors_(std::move(palette)), indices_(std::move(indices)), mask_(std::move(mask)) {
     if (area(w, h) != indices_.size())
         throw std::invalid_argument("wrong index count");
     if (colors_.empty() || colors_.size() > 256)
         throw std::invalid_argument("invalid palette size");
-    for (auto i : indices_)
+    if (!mask_.empty() && mask_.size() != indices_.size())
+        throw std::invalid_argument("wrong mask length");
+    std::array<bool, 256> seen{};
+    for (auto i : indices_) {
         if (i >= colors_.size())
             throw std::invalid_argument("palette index overflow");
+        seen[i] = true;
+    }
+    for (std::size_t i = 0; i < colors_.size(); ++i)
+        if (seen[i])
+            used_.push_back(std::uint8_t(i));
     check_alpha(colors_);
 }
 
-Color Image::pixel(int x, int y) const {
+Color Image::pixel(int x, int y, std::span<const Color> palette) const {
     if (x < 0 || y < 0 || x >= w_ || y >= h_)
         throw std::out_of_range("pixel");
     auto i = std::size_t(y) * w_ + x;
-    return colors_[indices_.empty() ? i : indices_[i]];
+    if (indices_.empty())
+        return colors_[i];
+    auto index = indices_[i];
+    auto color = colors_[index];
+    if (!palette.empty()) {
+        if (index >= palette.size())
+            throw std::invalid_argument("sprite palette too small");
+        color = {palette[index].r, palette[index].g, palette[index].b, color.a};
+    }
+    if (!mask_.empty() && mask_[i])
+        color.a = 0;
+    return color;
 }
 
-void draw(std::span<Color> target, int width, int height, int scale, std::span<const Draw> list) {
+void draw(std::span<Color> target, int width, int height, int scale, std::span<const Draw> list,
+          std::span<const Color> palette) {
     if (area(width, height) != target.size() || scale < 1 || scale > 64)
         throw std::invalid_argument("invalid render target");
     for (const auto& [sprite, x, y] : list) {
@@ -60,7 +82,7 @@ void draw(std::span<Color> target, int width, int height, int scale, std::span<c
             int v = int((j - top) * image->height() / (h * scale));
             for (auto i = std::max<std::int64_t>(0, left); i < right; ++i) {
                 int u = int((i - left) * image->width() / (w * scale));
-                auto c = image->pixel(u, v);
+                auto c = image->pixel(u, v, palette);
                 if (c.a)
                     target[j * width + i] = c;
             }

@@ -1,13 +1,26 @@
 #pragma once
+#include "palette.hpp"
 #include <algorithm>
 #include <functional>
 #include <span>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace def {
-// Sheet coordinates are logical pixels, before replacement scaling.
+// Sprite and sheet replacements preserve logical dimensions on both axes.
+inline int replacement_scale(int logical_width, int logical_height, int w, int h, int max_scale = 8) {
+    if (logical_width <= 0 || logical_height <= 0 || w < 1 || h < 1 || w > 8192 || h > 8192)
+        return 0;
+    int n = w / logical_width;
+    return n >= 2 && n <= std::min(max_scale, 8) && w % logical_width == 0 &&
+                   h / logical_height == n && h % logical_height == 0
+               ? n
+               : 0;
+}
+
 // The caller identifies the last visible writer of each destination pixel.
 struct TileGrid {
     int columns, rows, side;
@@ -15,9 +28,7 @@ struct TileGrid {
         if (columns <= 0 || rows <= 0 || side <= 0 || w < 1 || h < 1 || w > 8192 || h > 8192 ||
             w / side < columns || h / side < rows)
             return 0;
-        int n = w / (columns * side);
-        return n >= 2 && n <= std::min(max_scale, 8) && w == columns * side * n && h == rows * side * n ? n
-                                                                                                        : 0;
+        return replacement_scale(columns * side, rows * side, w, h, max_scale);
     }
 };
 
@@ -91,5 +102,63 @@ private:
     TileGrid grid_{};
     int scale_ = 1;
     std::vector<Texel> sheet_;
+};
+
+// Indexed art follows the palette of the displayed frame. Painted sheets
+// keep their own colors. Invalid reloads preserve the previous binding.
+class TileArt {
+    using IndexedSheet = TileReplacement<std::uint8_t>;
+    using PaintedSheet = TileReplacement<Color>;
+    std::variant<IndexedSheet, PaintedSheet> sheet_;
+    std::size_t required_ = 0;
+
+public:
+    bool load_indexed(TileGrid grid, int max_scale, int w, int h, std::vector<std::uint8_t> indices,
+                      std::size_t palette_size) {
+        if (!palette_size || palette_size > 256 || indices.empty())
+            return false;
+        const auto count = std::size_t(*std::max_element(indices.begin(), indices.end())) + 1;
+        IndexedSheet sheet;
+        if (count > palette_size || !sheet.load(grid, max_scale, w, h, std::move(indices)))
+            return false;
+        sheet_ = std::move(sheet);
+        required_ = count;
+        return true;
+    }
+
+    bool load(TileGrid grid, int max_scale, int w, int h, std::vector<Color> colors) {
+        PaintedSheet sheet;
+        if (!sheet.load(grid, max_scale, w, h, std::move(colors)))
+            return false;
+        sheet_ = std::move(sheet);
+        required_ = 0;
+        return true;
+    }
+
+    int scale() const {
+        return std::visit([](const auto& sheet) { return sheet.scale(); }, sheet_);
+    }
+
+    template <class Pixel, class Map>
+    void render(int w, int h, const std::vector<Pixel>& original, Map map, std::span<const Pixel> palette,
+                std::vector<Pixel>& output) const {
+        if (const auto* indexed = std::get_if<IndexedSheet>(&sheet_)) {
+            if (palette.size() < required_)
+                throw std::invalid_argument("tile palette too small");
+            // Snapshot before output is resized, even if it holds the supplied palette.
+            std::array<Pixel, 256> colors;
+            std::copy_n(palette.begin(), required_, colors.begin());
+            indexed->render(w, h, original, map, [&](std::uint8_t i) { return colors[i]; }, output);
+        } else {
+            std::get<PaintedSheet>(sheet_).render(w, h, original, map, [](Color c) -> Pixel {
+                if constexpr (std::is_same_v<Pixel, Color>)
+                    return c;
+                else {
+                    static_assert(std::is_same_v<Pixel, std::uint32_t>);
+                    return xrgb(c);
+                }
+            }, output);
+        }
+    }
 };
 } // namespace def

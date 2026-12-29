@@ -51,20 +51,15 @@ Sprite indexed_sprite(const IndexedBitmap& image, int width, int height, std::sp
     };
     if (!fits(image) || (mask && !fits(*mask)) || palette.empty() || palette.size() > 256)
         throw std::invalid_argument("invalid indexed sprite");
-    std::vector<Color> pixels;
-    pixels.reserve(count);
+    std::vector<std::uint8_t> pixels(count), cutout(mask ? count : 0);
     for (int y = 0; y < height; ++y) {
-        for (int x = 0; x < width; ++x) {
-            auto index = image.at(x, y);
-            if (index >= palette.size())
-                throw std::invalid_argument("invalid sprite palette index");
-            auto color = palette[index];
-            if (mask && mask->at(x, y))
-                color.a = 0;
-            pixels.push_back(color);
-        }
+        std::copy_n(image.pixels.data() + y * image.width, width, pixels.data() + y * width);
+        if (mask)
+            std::copy_n(mask->pixels.data() + y * mask->width, width, cutout.data() + y * width);
     }
-    return {std::make_shared<Image>(width, height, std::move(pixels)), width, height, 0, 0};
+    auto art = std::make_shared<Image>(width, height, std::move(pixels),
+                                       std::vector<Color>(palette.begin(), palette.end()), std::move(cutout));
+    return {std::move(art), width, height, 0, 0};
 }
 
 void stamp(IndexSurface dst, int x, int y, const IndexedBitmap& image, IndexBlend blend,

@@ -14,16 +14,20 @@ struct Color {
 class Image {
 public:
     Image(int w, int h, std::vector<Color> rgba);
-    Image(int w, int h, std::vector<std::uint8_t> indices, std::vector<Color> palette);
+    Image(int w, int h, std::vector<std::uint8_t> indices, std::vector<Color> palette,
+          std::vector<std::uint8_t> mask = {});
     int width() const { return w_; }
     int height() const { return h_; }
-    Color pixel(int x, int y) const;
+    // A live palette overrides RGB only. A nonzero mask byte hides that
+    // pixel even if the same index is opaque elsewhere in the image.
+    Color pixel(int x, int y, std::span<const Color> palette = {}) const;
     std::span<const std::uint8_t> indices() const { return indices_; }
+    std::span<const std::uint8_t> used_indices() const { return used_; }
 
 private:
     int w_, h_;
     std::vector<Color> colors_;
-    std::vector<std::uint8_t> indices_;
+    std::vector<std::uint8_t> indices_, mask_, used_;
 };
 
 struct Sprite {
@@ -36,7 +40,8 @@ struct Draw {
 };
 
 // Write in submission order, clipping to the output rectangle.
-void draw(std::span<Color> target, int width, int height, int scale, std::span<const Draw> list);
+void draw(std::span<Color> target, int width, int height, int scale, std::span<const Draw> list,
+          std::span<const Color> palette = {});
 
 inline constexpr int sample_rate = 48000;
 using Sample = std::shared_ptr<const std::vector<float>>; // mono at sample_rate

@@ -3,7 +3,9 @@
 #include "media.hpp"
 #include "tiles.hpp"
 #include <SDL3/SDL.h>
+#include <filesystem>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace def::sdl {
@@ -52,5 +54,43 @@ inline std::shared_ptr<const Image> cutout_bitmap(const char* path, int width, i
         if (pixel.r == key.r && pixel.g == key.g && pixel.b == key.b)
             pixel.a = 0;
     return std::make_shared<Image>(source.width, source.height, std::move(source.pixels));
+}
+
+// The BMP's indices address the game's palette. Its embedded RGB values
+// are editor previews and never participate in the transparency test.
+inline std::shared_ptr<const Image> indexed_cutout_bitmap(const char* path, int width, int height,
+                                                         std::span<const Color> palette,
+                                                         std::optional<std::uint8_t> transparent = {}) {
+    if (palette.empty() || palette.size() > 256 || (transparent && *transparent >= palette.size()))
+        return {};
+    auto source = indexed_sheet(path, {width, height, 1}, 8);
+    if (!source.width || *std::max_element(source.pixels.begin(), source.pixels.end()) >= palette.size())
+        return {};
+    std::vector<Color> colors(palette.begin(), palette.end());
+    if (transparent)
+        colors[*transparent].a = 0;
+    return std::make_shared<Image>(source.width, source.height, std::move(source.pixels), std::move(colors));
+}
+
+// Loose desktop art packs use an explicit suffix so existing paletted BMPs
+// keep their painted colors. The client chooses the stem and cutout keys.
+inline std::shared_ptr<const Image> sprite_replacement(const std::filesystem::path& stem, const Sprite& base,
+                                                       std::span<const Color> palette,
+                                                       std::optional<std::uint8_t> transparent, Color key) {
+    for (bool indexed : {true, false}) {
+        auto file = stem;
+        file += indexed ? ".idx.bmp" : ".bmp";
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(file, ec))
+            continue;
+        auto utf8 = file.u8string();
+        auto path = reinterpret_cast<const char*>(utf8.c_str());
+        auto art = indexed ? indexed_cutout_bitmap(path, base.width, base.height, palette, transparent)
+                           : cutout_bitmap(path, base.width, base.height, key);
+        if (art)
+            return art;
+        SDL_Log("Ignoring invalid sprite replacement %s", path);
+    }
+    return {};
 }
 } // namespace def::sdl

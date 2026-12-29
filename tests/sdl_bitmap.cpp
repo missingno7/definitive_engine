@@ -25,7 +25,22 @@ int main() {
     auto wrong = indexed_sheet(path, {1, 2, 1}, 2);
     auto cutout = cutout_bitmap(path, 1, 1, {56, 23, 45});
     auto invalid = cutout_bitmap(path, 2, 1, {});
+    std::array<def::Color, 2> custom{{{255, 0, 0}, {0, 255, 255}}};
+    auto sprite = indexed_cutout_bitmap(path, 1, 1, custom, 0);
+    auto too_short = indexed_cutout_bitmap(path, 1, 1, std::span(custom).first(1));
+    auto invalid_key = indexed_cutout_bitmap(path, 1, 1, custom, 2);
+    const def::Sprite base{cutout, 1, 1, 0, 0};
+    const char* linked = "sheet-test.idx.bmp";
+    if (!SDL_SaveBMP(src.get(), linked))
+        return 9;
+    auto preferred = sprite_replacement("sheet-test", base, custom, 0, {56, 23, 45});
+    auto fallback = sprite_replacement("sheet-test", base, std::span(custom).first(1), 0, {56, 23, 45});
+    std::remove(linked);
     std::remove(path);
+    if (!preferred || !fallback || preferred->pixel(0, 1) != custom[1] ||
+        fallback->pixel(0, 1) != def::Color{3, 5, 7} ||
+        sprite_replacement("sheet-test", base, custom, 0, {}))
+        return 10;
     if (indexed.pixels != std::vector<std::uint8_t>{0, 1, 1, 0} || !wrong.pixels.empty())
         return 5;
     const def::Color a{56, 23, 45}, b{3, 5, 7};
@@ -33,4 +48,7 @@ int main() {
         return 6;
     if (invalid || !cutout || cutout->pixel(0, 0).a != 0 || cutout->pixel(0, 1) != b)
         return 7;
+    if (!sprite || too_short || invalid_key || sprite->indices().size() != 4 ||
+        sprite->pixel(0, 0).a || sprite->pixel(0, 1) != custom[1])
+        return 8;
 }

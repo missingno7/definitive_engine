@@ -2,10 +2,12 @@
 #include "overlay.hpp"
 #include "scene.hpp"
 #include "sdl_picture.hpp"
+#include "tiles.hpp"
+#include <bitset>
 #include <unordered_map>
 
 namespace def::sdl {
-// Cache immutable textures by asset, independently of actor identity. The
+// Cache textures by asset, independently of actor identity. The
 // viewport maps logical coordinates to physical pixels, including non-square
 // pixels. Caller owns the render target and any playfield clip rectangle.
 class SceneRenderer {
@@ -15,26 +17,51 @@ class SceneRenderer {
         std::unique_ptr<Picture> texture;
         bool showing_hd{};
         Filter filter{};
+        bool dirty{};
     };
     SDL_Renderer* renderer_;
     std::unordered_map<std::uint64_t, Entry> entries_;
+    std::vector<Color> palette_;
+
+    void set_palette(std::span<const Color> next) {
+        if (next.size() > 256)
+            throw std::invalid_argument("invalid scene palette");
+        if (std::equal(next.begin(), next.end(), palette_.begin(), palette_.end()))
+            return;
+        std::bitset<256> changed;
+        if (next.empty() != palette_.empty())
+            changed.set();
+        for (std::size_t i = 0; i < std::max(next.size(), palette_.size()); ++i)
+            if (i >= next.size() || i >= palette_.size() || next[i] != palette_[i])
+                changed.set(i);
+        for (auto& [id, e] : entries_) {
+            if (!e.texture)
+                continue;
+            auto indices = (e.showing_hd ? e.hd : e.original.image)->used_indices();
+            if (std::any_of(indices.begin(), indices.end(), [&](auto i) { return changed[i]; }))
+                e.dirty = true;
+        }
+        palette_.assign(next.begin(), next.end());
+    }
 
     SDL_Texture* texture(Entry& e, bool enhanced, Filter filter) {
         const bool hd = enhanced && bool(e.hd);
-        if (!e.texture || hd != e.showing_hd || filter != e.filter) {
+        if (!e.texture || e.dirty || hd != e.showing_hd || filter != e.filter) {
             const auto& image = *(hd ? e.hd : e.original.image);
             std::vector<Color> colors;
             colors.reserve(std::size_t(image.width()) * image.height());
             for (int y = 0; y < image.height(); ++y)
                 for (int x = 0; x < image.width(); ++x)
-                    colors.push_back(image.pixel(x, y));
-            auto picture = std::make_unique<Picture>(renderer_);
-            picture->upload(image.width(), image.height(), colors, scaler(filter), hd);
-            if (!SDL_SetTextureBlendMode(picture->get(), SDL_BLENDMODE_BLEND))
+                    colors.push_back(image.pixel(x, y, palette_));
+            e.dirty = true;
+            if (!e.texture)
+                e.texture = std::make_unique<Picture>(renderer_);
+            e.texture->upload(image.width(), image.height(), colors, scaler(filter), hd);
+            if (!SDL_SetTextureBlendMode(e.texture->get(), SDL_BLENDMODE_BLEND))
                 throw std::runtime_error(SDL_GetError());
-            e.texture = std::move(picture);
             e.showing_hd = hd;
             e.filter = filter;
+            e.dirty = false;
         }
         return e.texture->get();
     }
@@ -52,9 +79,7 @@ public:
         if (it == entries_.end() || !art)
             return false;
         auto& e = it->second;
-        int n = art->width() / e.original.width;
-        if (n < 2 || n > 8 || art->width() != std::int64_t(n) * e.original.width ||
-            art->height() != std::int64_t(n) * e.original.height)
+        if (!replacement_scale(e.original.width, e.original.height, art->width(), art->height()))
             return false;
         e.hd = std::move(art);
         e.texture.reset();
@@ -65,9 +90,11 @@ public:
             entry.texture.reset();
     }
 
-    void draw(const SceneSample& scene, Box viewport, LogicalSize canvas, Filter filter, bool hd) {
+    void draw(const SceneSample& scene, Box viewport, LogicalSize canvas, Filter filter, bool hd,
+              std::span<const Color> palette = {}) {
         if (!(canvas.width > 0 && canvas.height > 0) || viewport.w <= 0 || viewport.h <= 0)
             throw std::invalid_argument("invalid scene viewport");
+        set_palette(palette);
         const auto sx = viewport.w / canvas.width, sy = viewport.h / canvas.height;
         for (const auto& item : scene.objects) {
             auto& e = entries_.at(item.asset);
