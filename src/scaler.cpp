@@ -48,6 +48,7 @@ constexpr std::array modes{Scaler{"Nearest", 1, Sampling::nearest}, Scaler{"Line
                            Scaler{"Contour 3x", 3, Sampling::nearest, contour}};
 } // namespace
 std::span<const Scaler> scalers() { return modes; }
+const Scaler& scaler(Filter filter) { return modes.at(static_cast<std::size_t>(filter)); }
 std::span<const Color> prepare(const Scaler& s, int w, int h, std::span<const Color> pixels,
                                std::vector<Color>& scratch) {
     if (w < 1 || h < 1 || s.factor < 1 || s.factor > 8 || w > 8192 / s.factor || h > 8192 / s.factor ||

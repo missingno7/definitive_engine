@@ -95,6 +95,41 @@ void Overlay::fill(Box b, Color c, int radius) {
         }
     }
 }
+void Overlay::paint(int w, int h, std::span<const UiDraw> items) {
+    if (w <= 0 || h <= 0)
+        throw std::invalid_argument("invalid overlay size");
+    update();
+    const double sx = double(output_.w) / w, sy = double(output_.h) / h;
+    for (const auto& item : items) {
+        auto b = item.bounds;
+        int x = int(std::lround(b.x * sx)), y = int(std::lround(b.y * sy));
+        Box dst{x, y, int(std::lround((double(b.x) + b.w) * sx)) - x,
+                int(std::lround((double(b.y) + b.h) * sy)) - y};
+        auto pixel = item.argb;
+        Color c{Uint8(pixel >> 16), Uint8(pixel >> 8), Uint8(pixel), Uint8(pixel >> 24)};
+        switch (item.kind) {
+        case UiDraw::Kind::fill:
+            fill(dst, c);
+            break;
+        case UiDraw::Kind::text:
+            text(dst, item.label, dst.h, c, static_cast<Align>(item.align));
+            break;
+        case UiDraw::Kind::ring: {
+            double outer = std::min(dst.w, dst.h) / 2.0;
+            double inner = std::max(0.0, outer - item.thickness * std::min(sx, sy));
+            int cx = x + dst.w / 2, cy = y + dst.h / 2;
+            for (int j = -int(outer); j < int(outer); ++j) {
+                double d = (j + 0.5) * (j + 0.5);
+                auto extent = [d](double r) { return int(std::sqrt(std::max(0.0, r * r - d)) + 0.5); };
+                int a = extent(outer), z = extent(inner);
+                fill({cx - a, cy + j, a - z, 1}, c);
+                fill({cx + z, cy + j, a - z, 1}, c);
+            }
+            break;
+        }
+        }
+    }
+}
 Box Overlay::text(Box b, std::string_view label, int size, Color c, Align align) {
     if (label.empty() || b.w < 1 || b.h < 1)
         return {};

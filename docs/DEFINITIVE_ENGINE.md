@@ -828,13 +828,23 @@ With the external game and filter changes, MinGW Debug and MSVC Release each pas
 
 Both ARM systems completed the 51-scene live replay with 2,747 presses, 910,146 commands and score 28,120. Real finger input, controller hardware, acoustic output and sustained filter performance remain unmeasured.
 
+### Two games on the same host interfaces
+
+[ReplayFrames](../include/definitive/replay.hpp) splits a presentation frame at the deadlines supplied by each game. Vlak services ordered campaign inputs, including ties. Prehistorik 2 keeps its millisecond service points and rational clocks. Neither game advances simulation by counting rendered frames.
+
+The external Prehistorik 2 adapter ran 35 scenarios against the unmodified native runner at e1fdcad and the existing C reference tracer. At 60 Hz the native traces matched byte for byte. Movement, respawn, a bonus warp and a level transition also matched at 120 Hz and irregular intervals. The C comparison retains its existing exclusions. Both comparators located a changed `player.PlayerX` at tick 0:7. Removing the observation instead produced `incomplete` in the [shared comparator](../tools/observations.py). This covers P1 and V4 with pinned reference timing.
+
+Both games use [menu navigation](../include/definitive/menu.hpp), output-resolution text and shapes, the four filters and [tile expansion](../include/definitive/tiles.hpp). The game selects visible cells and owns input bindings, layout, persistence and art formats. Prehistorik 2 preserves sprite and HUD coverage while replacing indexed map pixels. Vlak supplies RGBA tiles and retains the original title glyphs. The engine has no dependency on either checkout.
+
+Windows passed 12 headless tests with each compiler and 13 with SDL enabled under MinGW. On Raspberry Pi 5 the four 120 Hz traces matched Windows after newline normalization. Both hosts passed the 36-frame tile test. The Android ARMv7 build reached the first level with touch controls. The Pi audio queue reached 349 ms in a short run. End-to-end latency and sustained performance still need measurement.
+
 ### Next milestones
 
 | Step | Useful result | Acceptance |
 |---|---|---|
 | 1. Interactive sample | Implemented with independent switches and a layout editor. | Automated checks above. Manual playback and physical touch remain open. |
 | 2. First data adapter | Vlak SCR tiles and title strip verified locally. | Synthetic tests run without the data. Promote a codec only after a compatible second consumer appears. |
-| 3. Prehistorik 2 and Vlak | Vlak now exercises P2 and V1 externally. Integrate the second clock with Prehistorik 2. | P1, cross-game reuse and V4 remain open. Retain both existing comparators. |
+| 3. Prehistorik 2 and Vlak | Both games use the host interfaces above. | P1, P2, V1 and V4 exercised externally. Keep the existing comparators as controls. |
 | 4. Dangerous Dave | Exercise a C core, long steps and poll-based input. | P4 and V2. |
 | 5. Aladdin, Secret Agent and DuckTales | Bind a real visual, inspect unbound pieces, test campaign entry and check a sound wait. | P3, S1–S2, P5 and V2 before S3–S5. G1 is optional. |
 | 6. Portability and scope review | Compare desktop and handheld input, device recovery, checkpoints and traces. Publish coverage by game and device. | V3, V5 and V6 within the supported hardware matrix. Record missing coverage explicitly. |

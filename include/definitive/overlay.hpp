@@ -14,6 +14,19 @@ struct Box {
     bool operator==(const Box&) const = default;
 };
 
+// Draw in the same design space as the hit boxes. The backend projects
+// geometry and rasterizes text at output size, independently of game art.
+struct UiDraw {
+    enum class Kind { fill, ring, text };
+    Kind kind;
+    Box bounds;
+    std::uint32_t argb;
+    std::string label{};
+    float thickness = 0;
+    enum class Align { left, center, right };
+    Align align = Align::center;
+};
+
 // Fit a game picture inside an output rectangle, preserving its display aspect.
 Box fit(Box output, int aspect_width, int aspect_height);
 
