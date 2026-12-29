@@ -13,6 +13,9 @@ struct Box {
     bool operator==(const Box&) const = default;
 };
 
+// Fit a game picture inside an output rectangle, preserving its display aspect.
+Box fit(Box output, int aspect_width, int aspect_height);
+
 // Control indices belong to the caller. Supply a fixed logical safe area
 // that excludes permanent navigation. The host converts device coordinates.
 class TouchLayout {
@@ -31,6 +34,13 @@ public:
     // Positions only. A host owns the settings path and layout identity.
     std::string save() const;
     bool restore(std::string_view positions);
+    // Map saved centers to the available screen area. Preserve each control's
+    // aspect ratio and use the same physical bounds for rendering and input.
+    void project(Box area, double max_scale);
+    Box screen(std::size_t index) const;
+    std::optional<std::size_t> screen_hit(int x, int y) const;
+    bool screen_grab(std::uint64_t id, int x, int y);
+    void screen_move(std::uint64_t id, int x, int y);
 
 private:
     struct Drag {
@@ -40,6 +50,8 @@ private:
     };
     bool fits(std::size_t index, Box candidate) const;
     Box safe_;
+    Box area_;
+    double scale_ = 1;
     std::vector<Box> defaults_, committed_, draft_;
     bool editing_ = false;
     std::optional<Drag> drag_;

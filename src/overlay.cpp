@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <definitive/overlay.hpp>
 #include <sstream>
 #include <stdexcept>
@@ -15,13 +16,73 @@ bool Box::contains(int px, int py) const {
     return x <= px && px < right(*this) && y <= py && py < bottom(*this);
 }
 
+Box fit(Box out, int w, int h) {
+    if (out.w <= 0 || out.h <= 0 || w <= 0 || h <= 0 || right(out) > INT32_MAX || bottom(out) > INT32_MAX)
+        throw std::invalid_argument("invalid display dimensions");
+    int width = int(std::min<Wide>(out.w, (Wide(out.h) * w + h / 2) / h));
+    int height = int(std::min<Wide>(out.h, (Wide(out.w) * h + w / 2) / w));
+    width = std::max(1, width);
+    height = std::max(1, height);
+    return {out.x + (out.w - width) / 2, out.y + (out.h - height) / 2, width, height};
+}
+
 TouchLayout::TouchLayout(Box safe, std::vector<Box> controls)
-    : safe_(safe), defaults_(std::move(controls)), committed_(defaults_) {
+    : safe_(safe), area_(safe), defaults_(std::move(controls)), committed_(defaults_) {
     if (safe.w <= 0 || safe.h <= 0 || right(safe) > INT32_MAX || bottom(safe) > INT32_MAX)
         throw std::invalid_argument("invalid safe area");
     for (std::size_t i = 0; i < defaults_.size(); ++i)
         if (!fits(i, defaults_[i]))
             throw std::invalid_argument("invalid control layout");
+}
+void TouchLayout::project(Box area, double max_scale) {
+    if (area.w <= 0 || area.h <= 0 || right(area) > INT32_MAX || bottom(area) > INT32_MAX ||
+        !std::isfinite(max_scale) || max_scale <= 0)
+        throw std::invalid_argument("invalid control projection");
+    double s = std::min({max_scale, double(area.w) / safe_.w, double(area.h) / safe_.h});
+    if (area != area_ || s != scale_)
+        lost();
+    area_ = area;
+    scale_ = s;
+}
+Box TouchLayout::screen(std::size_t index) const {
+    if (index >= boxes().size())
+        throw std::out_of_range("control index");
+    auto b = boxes()[index];
+    auto axis = [&](int origin, int available, int offset, int units, int extent) {
+        double center = (offset + extent * 0.5) * available / units;
+        double half = extent * scale_ * 0.5;
+        int first = int(std::round(center - half));
+        int last = int(std::round(center + half));
+        return std::pair{origin + first, last - first};
+    };
+    auto [x, w] = axis(area_.x, area_.w, b.x - safe_.x, safe_.w, b.w);
+    auto [y, h] = axis(area_.y, area_.h, b.y - safe_.y, safe_.h, b.h);
+    return {x, y, w, h};
+}
+std::optional<std::size_t> TouchLayout::screen_hit(int x, int y) const {
+    for (std::size_t i = 0; i < boxes().size(); ++i)
+        if (screen(i).contains(x, y))
+            return i;
+    return {};
+}
+namespace {
+int relative(int p, int start, int pixels, int units) {
+    auto value = std::round((double(p) - start) * units / pixels);
+    return int(std::clamp(value, 0.0, double(units - 1)));
+}
+} // namespace
+bool TouchLayout::screen_grab(std::uint64_t id, int x, int y) {
+    auto i = screen_hit(x, y);
+    if (!editing_ || drag_ || !i)
+        return false;
+    auto b = boxes()[*i];
+    drag_ = Drag{id, *i, relative(x, area_.x, area_.w, safe_.w) - (b.x - safe_.x),
+                 relative(y, area_.y, area_.h, safe_.h) - (b.y - safe_.y)};
+    return true;
+}
+void TouchLayout::screen_move(std::uint64_t id, int x, int y) {
+    move(id, safe_.x + relative(x, area_.x, area_.w, safe_.w),
+         safe_.y + relative(y, area_.y, area_.h, safe_.h));
 }
 
 bool TouchLayout::fits(std::size_t index, Box b) const {

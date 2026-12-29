@@ -36,6 +36,21 @@ int main() {
     layout.finish(true);
     check(layout.boxes()[0] == start);
     check(layout.restore(saved) && layout.hit(50, 60) == 0);
+    check(def::fit({0, 0, 1920, 1080}, 4, 3) == def::Box{240, 0, 1440, 1080});
+    check(def::fit({0, 0, 960, 720}, 320, 200) == def::Box{0, 60, 960, 600});
+    layout.project({10, 50, 1000, 400}, 3);
+    check(layout.screen(1) == def::Box{880, 370, 60, 60});
+    check(layout.screen_hit(880, 370) == 1 && !layout.screen_hit(940, 370));
+    layout.begin();
+    check(layout.screen_grab(9, 910, 400));
+    layout.screen_move(9, 910, 150);
+    check(layout.screen(1) == def::Box{880, 120, 60, 60});
+    layout.project({0, 0, 400, 800}, 5);
+    auto portrait = layout.screen(1);
+    layout.screen_move(9, 250, 450);
+    check(layout.screen(1) == portrait && portrait.w == 80 && portrait.h == 80);
+    layout.finish(false);
+    check(layout.save() == saved);
     try {
         def::TouchLayout bad({0, 0, 100, 100}, {start, start});
     } catch (const std::invalid_argument&) {

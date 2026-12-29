@@ -3,6 +3,7 @@
 #include <SDL3/SDL_main.h>
 #include <algorithm>
 #include <definitive/overlay.hpp>
+#include <definitive/sdl_overlay.hpp>
 #include <definitive/sdl_pointer.hpp>
 #include <iostream>
 #include <memory>
@@ -36,12 +37,29 @@ auto upload(SDL_Renderer* renderer, const def::Image& image) {
     return texture;
 }
 
-constexpr Box edit{366, 6, 104, 28}, done{394, 6, 76, 28}, cancel{306, 6, 80, 28}, reset{218, 6, 80, 28};
 constexpr Color aqua{99, 240, 217}, ink{9, 16, 30}, muted{142, 164, 203}, panel{35, 51, 80},
     gold{255, 188, 48};
 constexpr int ox = 48, oy = 44;
 
 struct Controls {
+    Box edit{}, done{}, cancel{}, reset{}, safe{};
+    double size = 1;
+    int px(int n) const { return int(std::round(n * size)); }
+    void resize(def::sdl::Overlay& canvas) {
+        canvas.update();
+        safe = canvas.safe();
+        size = std::min(safe.w / 480., safe.h / 270.);
+        auto action = [&](int w, int offset) {
+            return Box{safe.x + safe.w - px(offset + w), safe.y + px(6), px(w), px(28)};
+        };
+        edit = action(104, 10);
+        done = action(76, 10);
+        cancel = action(80, 94);
+        reset = action(80, 182);
+        layout.project(
+            {safe.x + px(8), safe.y + px(40), std::max(1, safe.w - px(16)), std::max(1, safe.h - px(46))},
+            size);
+    }
     Profile profile;
     def::TouchLayout layout{{8, 40, 464, 224}, {{48, 224, 184, 34}, {248, 224, 184, 34}}};
     bool quit = false;
@@ -57,10 +75,10 @@ struct Controls {
             else if (reset.contains(x, y))
                 layout.reset();
             else
-                layout.grab(id, x, y);
+                layout.screen_grab(id, x, y);
         } else if (edit.contains(x, y))
             layout.begin();
-        else if (auto index = layout.hit(x, y)) {
+        else if (auto index = layout.screen_hit(x, y)) {
             if (*index == 0)
                 profile.art = !profile.art;
             else
@@ -110,7 +128,7 @@ struct Controls {
                 if (p->phase == def::sdl::Phase::down && focused)
                     down(p->id, p->x, p->y);
                 else if (p->phase == def::sdl::Phase::move)
-                    layout.move(p->id, p->x, p->y);
+                    layout.screen_move(p->id, p->x, p->y);
                 else
                     layout.release(p->id);
             }
@@ -120,6 +138,7 @@ struct Controls {
 
 struct Canvas {
     SDL_Renderer* r;
+    def::sdl::Overlay ui;
     void color(Color c) { check(SDL_SetRenderDrawColor(r, c.r, c.g, c.b, c.a)); }
     void fill(Box b, Color c) {
         color(c);
@@ -130,11 +149,8 @@ struct Canvas {
         color(c);
         check(SDL_RenderDebugText(r, float(x), float(y), text.c_str()));
     }
-    void button(Box b, const std::string& text, bool on = false) {
-        fill(b, on ? aqua : panel);
-        label(b.x + b.w / 2 - int(text.size()) * 4, b.y + b.h / 2 - 4, text, on ? ink : Color{226, 238, 255});
-    }
     void render(const Controls& controls, State state, const Media& media, SDL_Texture* texture) {
+        check(SDL_SetRenderLogicalPresentation(r, 480, 270, SDL_LOGICAL_PRESENTATION_LETTERBOX));
         color(ink);
         check(SDL_RenderClear(r));
         fill({ox, oy, width * scale, height * scale}, background);
@@ -152,20 +168,29 @@ struct Canvas {
         SDL_FRect dest{float(ox + (draw.x - s.pivot_x) * scale), float(oy + (draw.y - s.pivot_y) * scale),
                        float(s.width * scale), float(s.height * scale)};
         check(SDL_RenderTexture(r, texture, nullptr, &dest));
+        check(SDL_SetRenderLogicalPresentation(r, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED));
+        auto px = [&](int n) { return controls.px(n); };
+        auto button = [&](Box b, const std::string& text, bool on = false) {
+            ui.fill(b, on ? aqua : panel, px(5));
+            ui.text(b, text, px(13), on ? ink : Color{226, 238, 255});
+        };
+        Box line{controls.safe.x + px(12), controls.safe.y, controls.safe.w - px(284), px(40)};
         if (controls.layout.editing()) {
-            fill({8, 40, 464, 224}, {9, 16, 30, 190});
-            label(12, 16, "DRAG CONTROLS  /  PAUSED", gold);
-            button(done, "APPLY", true);
-            button(cancel, "CANCEL");
-            button(reset, "RESET");
+            ui.fill(ui.output(), {9, 16, 30, 190});
+            ui.text(line, "DRAG CONTROLS  /  PAUSED", px(12), gold, def::sdl::Align::left);
+            button(controls.done, "APPLY", true);
+            button(controls.cancel, "CANCEL");
+            button(controls.reset, "RESET");
         } else {
-            label(12, 16, "DEFINITIVE", aqua);
-            label(112, 16, "ASSET DEMO   /   STEP " + std::to_string(state.tick) + " OF 12", muted);
-            button(edit, "[E] LAYOUT");
+            ui.text(line, "DEFINITIVE", px(14), aqua, def::sdl::Align::left);
+            line.x += px(90);
+            ui.text(line, "ASSET DEMO   /   STEP " + std::to_string(state.tick) + " OF 12", px(12), muted,
+                    def::sdl::Align::left);
+            button(controls.edit, "[E] LAYOUT");
         }
-        auto boxes = controls.layout.boxes();
-        button(boxes[0], controls.profile.art ? "[A] ART   HD" : "[A] ART   BASE", controls.profile.art);
-        button(boxes[1], controls.profile.sound ? "[S] SOUND   PCM16" : "[S] SOUND   U8",
+        button(controls.layout.screen(0), controls.profile.art ? "[A] ART   HD" : "[A] ART   BASE",
+               controls.profile.art);
+        button(controls.layout.screen(1), controls.profile.sound ? "[S] SOUND   PCM16" : "[S] SOUND   U8",
                controls.profile.sound);
     }
 
@@ -181,10 +206,10 @@ struct Canvas {
 
 int start(bool smoke) {
     auto window = own<SDL_DestroyWindow>(SDL_CreateWindow(
-        "Definitive Engine | Asset demo", 960, 540, SDL_WINDOW_RESIZABLE | (smoke ? SDL_WINDOW_HIDDEN : 0)));
+        "Definitive Engine | Asset demo", 960, 540,
+        SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE | (smoke ? SDL_WINDOW_HIDDEN : 0)));
     auto renderer = own<SDL_DestroyRenderer>(SDL_CreateRenderer(window.get(), nullptr));
     auto r = renderer.get();
-    check(SDL_SetRenderLogicalPresentation(r, 480, 270, SDL_LOGICAL_PRESENTATION_LETTERBOX));
     check(SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND));
     SDL_AudioSpec spec{SDL_AUDIO_F32, 2, def::sample_rate};
     auto stream = own<SDL_DestroyAudioStream>(
@@ -199,16 +224,19 @@ int start(bool smoke) {
     if (smoke)
         expected = present(reference, base, &hd);
     Controls controls;
+    Canvas canvas{r, def::sdl::Overlay(r)};
+    controls.resize(canvas.ui);
     if (smoke) {
         controls.key(SDLK_E);
-        controls.down(1, 60, 240);
-        controls.layout.move(1, 20, 110);
+        auto b = controls.layout.screen(0);
+        controls.down(1, b.x + 4, b.y + 4);
+        controls.layout.screen_move(1, 20, 110);
+        require(controls.layout.screen(0) != b, "drag did not move");
         controls.key(SDLK_A);
         require(controls.paused() && !controls.profile.art, "overlay leaked a shortcut");
         controls.key(SDLK_ESCAPE);
         require(!controls.paused() && controls.layout.hit(60, 240) == 0, "cancel failed");
     }
-    Canvas canvas{r};
     def::Mixer mixer;
     std::vector<def::Stereo> audio(frames_per_tick);
     static_assert(sizeof(def::Stereo) == sizeof(float) * 2);
@@ -222,8 +250,11 @@ int start(bool smoke) {
     bool checked_base = false, checked_hd = false;
     while (!controls.quit) {
         SDL_Event e;
-        while (SDL_PollEvent(&e))
+        while (SDL_PollEvent(&e)) {
+            if (e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || e.type == SDL_EVENT_WINDOW_SAFE_AREA_CHANGED)
+                controls.resize(canvas.ui);
             controls.event(r, e);
+        }
         auto now = SDL_GetTicksNS();
         if (running && !controls.paused())
             debt += now - previous;

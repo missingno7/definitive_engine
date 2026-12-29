@@ -1,0 +1,114 @@
+#include <SDL3_ttf/SDL_ttf.h>
+#include <algorithm>
+#include <cmath>
+#include <definitive/sdl_overlay.hpp>
+#include <map>
+#include <stdexcept>
+
+namespace def::sdl {
+namespace {
+void require(bool ok) {
+    if (!ok)
+        throw std::runtime_error(SDL_GetError());
+}
+template <auto destroy, class T> auto own(T* handle) {
+    require(handle != nullptr);
+    return std::unique_ptr<T, decltype(destroy)>(handle, destroy);
+}
+struct Library {
+    Library() { require(TTF_Init()); }
+    ~Library() { TTF_Quit(); }
+};
+} // namespace
+struct Overlay::Cache {
+    Library library;
+    std::string path;
+    std::map<int, std::unique_ptr<TTF_Font, decltype(&TTF_CloseFont)>> fonts;
+    std::map<std::pair<int, std::string>, std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)>> labels;
+
+    SDL_Texture* label(SDL_Renderer* renderer, int size, std::string_view str) {
+        auto key = std::pair{size, std::string(str)};
+        if (auto it = labels.find(key); it != labels.end())
+            return it->second.get();
+        if (labels.size() >= 192)
+            labels.clear();
+        if (!fonts.contains(size)) {
+            if (fonts.size() >= 12)
+                fonts.clear();
+            fonts.emplace(size, own<TTF_CloseFont>(TTF_OpenFont(path.c_str(), float(size))));
+        }
+        auto surface = own<SDL_DestroySurface>(
+            TTF_RenderText_Blended(fonts.at(size).get(), str.data(), str.size(), {255, 255, 255, 255}));
+        auto texture = own<SDL_DestroyTexture>(SDL_CreateTextureFromSurface(renderer, surface.get()));
+        return labels.emplace(std::move(key), std::move(texture)).first->second.get();
+    }
+};
+Overlay::Overlay(SDL_Renderer* renderer, std::string path)
+    : renderer_(renderer), cache_(std::make_unique<Cache>()) {
+    if (path.empty()) {
+        auto base = SDL_GetBasePath();
+        require(base != nullptr);
+        path = std::string(base) + "BarlowCondensed-SemiBold.ttf";
+    }
+    cache_->path = std::move(path);
+    update();
+}
+Overlay::~Overlay() = default;
+void Overlay::update() {
+    int w, h;
+    require(SDL_GetRenderOutputSize(renderer_, &w, &h));
+    SDL_Rect rect;
+    require(SDL_GetRenderSafeArea(renderer_, &rect));
+    output_ = {0, 0, std::max(1, w), std::max(1, h)};
+    safe_ = rect.w > 0 && rect.h > 0 ? Box{rect.x, rect.y, rect.w, rect.h} : output_;
+    auto window = SDL_GetRenderWindow(renderer_);
+    density_ = window ? SDL_GetWindowDisplayScale(window) : 1.f;
+    if (!(density_ > 0))
+        density_ = 1;
+}
+void Overlay::fill(Box b, Color c, int radius) {
+    if (b.w < 1 || b.h < 1)
+        return;
+    radius = std::clamp(radius, 0, std::min(b.w, b.h) / 2);
+    auto draw = [&](int x, int y, int w, int h, Uint8 alpha) {
+        if (w <= 0 || h <= 0 || !alpha)
+            return;
+        require(SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, alpha));
+        SDL_FRect rect{float(x), float(y), float(w), float(h)};
+        require(SDL_RenderFillRect(renderer_, &rect));
+    };
+    draw(b.x, b.y + radius, b.w, b.h - 2 * radius, c.a);
+    for (int row = 0; row < radius; ++row) {
+        double y = radius - row - 0.5;
+        double inset = radius - std::sqrt(double(radius) * radius - y * y);
+        int edge = int(inset);
+        auto alpha = Uint8(std::round(c.a * (1 - (inset - edge))));
+        for (int top : {b.y + row, b.y + b.h - 1 - row}) {
+            draw(b.x + edge + 1, top, b.w - 2 * edge - 2, 1, c.a);
+            draw(b.x + edge, top, 1, 1, alpha);
+            draw(b.x + b.w - edge - 1, top, 1, 1, alpha);
+        }
+    }
+}
+Box Overlay::text(Box b, std::string_view label, int size, Color c, Align align) {
+    if (label.empty() || b.w < 1 || b.h < 1)
+        return {};
+    int pixels = std::clamp(size, 1, 1024);
+    auto image = cache_->label(renderer_, pixels, label);
+    // Re-rasterize at the final size instead of stretching a low-res texture.
+    while ((image->w > b.w || image->h > b.h) && pixels > 1) {
+        pixels = std::max(1, int(pixels * std::min(double(b.w) / image->w, double(b.h) / image->h)));
+        image = cache_->label(renderer_, pixels, label);
+    }
+    if (image->w > b.w || image->h > b.h)
+        return {};
+    int extra = b.w - image->w;
+    int x = b.x + (align == Align::left ? 0 : align == Align::center ? extra / 2 : extra);
+    int y = b.y + (b.h - image->h) / 2;
+    SDL_FRect dest{float(x), float(y), float(image->w), float(image->h)};
+    require(SDL_SetTextureColorMod(image, c.r, c.g, c.b));
+    require(SDL_SetTextureAlphaMod(image, c.a));
+    require(SDL_RenderTexture(renderer_, image, nullptr, &dest));
+    return {x, y, image->w, image->h};
+}
+} // namespace def::sdl

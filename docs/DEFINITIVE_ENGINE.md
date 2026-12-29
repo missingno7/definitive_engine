@@ -402,7 +402,8 @@ A standalone editor can reuse the importer, validator and view adapter. Test a t
 ### Input routing
 
 - Map keyboard, gamepad and touch to named actions by player and context. Retain analog values and pointer coordinates where needed. Specify dead zones, repeat and quantization in the adapter that consumes them.
-- Use the inverse display transform for pointers, including letterboxing, rotation and safe areas. Keep touch controls configurable in screen space. A finger stays captured by its control until release or cancellation.
+- Keep original text, HUD and artwork on the game surface. Fit that picture to the output at the requested display aspect. Draw host menus, touch controls and the virtual keyboard afterwards at native output resolution. Use the display scale and safe area for layout. A game aspect change must preserve the overlay geometry.
+- Convert pointers to output pixels for host controls, including space outside the game picture. Use the inverse game transform only for interactions inside that picture. A finger stays captured by its control until release or cancellation.
 - Give the overlay exclusive input while open. Suppress the closing button until release. Clear stale holds on focus loss or disconnect. A single-player pause freezes game time. A future network session will need an explicit pause policy.
 - Preserve at least one route back to the menu on every active device. Reserve essential navigation actions while remapping. If the first touch reveals hidden controls, consume that tap.
 - Distinguish relative movement, absolute coordinates and actions. For an analog or pointer-driven game, compare the state sampled by the title after its own filtering.
@@ -722,11 +723,12 @@ $demo = '.\build-final\examples\asset_demo\asset_demo.exe'
 
 Use PowerShell 7 or another shell with plain text redirection for the trace. The fixture accepts only its versioned scenario. The first line pins the simulation data, seed policy, start, frequency, phase and end. Each input or poll carries tick, ordinal, player, action and value. The input lines drive replay. Polls, state and events are checked against the replay. A step carries tick, X in logical pixels and absolute release tick (zero when idle). The trace excludes cosmetic changes. A different required value fails, a missing boundary is incomplete and either gives a nonzero process status.
 
-The optional SDL3 target uses a system SDL3 package (3.2 or newer). SDL3 3.4.16 was tested locally. Set the SDK location for your system.
+The optional SDL3 target uses SDL3 and SDL3_ttf. The local build used SDL3 3.4.16 and SDL3_ttf 3.2.2. Set both SDK locations for your system.
 
 ```powershell
 $sdk = 'C:/tools/sdl3-3.4.16-mingw/SDL3-3.4.16/x86_64-w64-mingw32'
-cmake -S . -B build-sdl -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_FLAGS=-Wall -Wextra -Wpedantic -Werror" -DDEF_BUILD_SDL=ON "-DSDL3_DIR=$sdk/lib/cmake/SDL3"
+$ttf = 'C:/tools/sdl3_ttf-3.2.2/mingw/SDL3_ttf-3.2.2/x86_64-w64-mingw32/lib/cmake/SDL3_ttf'
+cmake -S . -B build-sdl -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_FLAGS=-Wall -Wextra -Wpedantic -Werror" -DDEF_BUILD_SDL=ON "-DSDL3_DIR=$sdk/lib/cmake/SDL3" "-DSDL3_ttf_DIR=$ttf"
 cmake --build build-sdl
 ctest --test-dir build-sdl --output-on-failure
 .\build-sdl\examples\asset_demo\asset_sdl.exe --smoke
@@ -757,7 +759,15 @@ ctest --test-dir build-vs -C Release --output-on-failure
 | [Pulse](../src/pulse.cpp) | Integrates a square wave over each 48 kHz sample. A new frequency resets phase. Games schedule effects, select frequencies and handle silence. |
 | [Fixture](../examples/asset_demo/game.cpp), [import](../examples/asset_demo/assets.cpp) and [verification](../examples/asset_demo/scenario.cpp) | The marker, press policy, three-step wait, media keys, one optional pack and trace schema belong to the example. There is no general archive, resampler, save system or stable runner ABI. |
 
-Pre2 `src/app/overlay.hpp`, `touch_editor.hpp` and `touch_controls.hpp` separate model, drawing and host input but also encode specific settings, level selection, flight and strike rules. Share editing behavior first. Keep action availability, layouts and persistence policy with each product. A second client should test normalized anchors on rotation, scale and opacity edits, automatic release on focus change and preservation of a menu binding before extracting a settings service.
+#### Native window overlays
+
+The SDL example and Vlak opt in through [def_overlay](../cmake/Overlay.cmake). Use the default renderer scale and viewport for the [overlay](../include/definitive/sdl_overlay.hpp) and for pointer conversion. Call `update()` after resize or a display change. Text is rasterized at its output pixel size and cached per renderer. The host chooses the panel geometry, language, colors and actions. The headless library remains independent of SDL, SDL3_ttf and the font.
+
+`TouchLayout::project` maps each saved center into the usable control area, scales extents uniformly and cancels an active drag when that transform changes. Drawing and input share the same rounded pixel bounds through `screen`, `screen_hit`, `screen_grab` and `screen_move`. The original layout-v1 format survives changes in window dimensions, DPI and game display aspect. Safe navigation stays outside the editable region.
+
+The default face is Barlow Condensed SemiBold by the Barlow Project Authors, bundled unchanged with its [SIL Open Font License 1.1](../assets/fonts/OFL.txt). The local Google Fonts snapshot is 97b86ff6f36da243cc5de16185f9e82eebec2970, file SHA-256 `7b619d14bc2327509a9ef32b0890f709626f7ecc9ff61191c2a4314c5499d2d9`. SDL3_ttf is a separate zlib-licensed package. The tested Windows DLL includes FreeType and HarfBuzz.
+
+Pre2 `src/app/overlay.hpp`, `touch_editor.hpp` and `touch_controls.hpp` separate model, drawing and host input but also encode specific settings, level selection, flight and strike rules. Keep action availability, layouts and persistence policy with each product. Per-button scale and opacity editing remain open.
 
 #### Fixture formats and acceptance
 
