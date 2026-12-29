@@ -1,0 +1,55 @@
+#include <definitive/bindings.hpp>
+#include <definitive/sdl_gamepads.hpp>
+
+#include <array>
+#include <cstdlib>
+#include <iostream>
+
+namespace {
+void require(bool ok, const char* message) {
+    if (!ok) {
+        std::cerr << message << '\n';
+        std::exit(1);
+    }
+}
+} // namespace
+
+int main() {
+    def::HeldKeys<int, 3, 5, 2> held;
+    int actions = 0;
+    auto add = [&](int k) { actions += k; };
+    auto remove = [&](int k) { actions -= k; };
+    held.press(0, {1, 2}, add);
+    held.press(1, {2, 0}, add);
+    held.press(0, {3, 4}, add);
+    require(actions == 3 && held[0][1] == 2, "repeat preserves the original context");
+    held.release(0, remove);
+    require(actions == 2, "second source still holds action");
+    held.release(1, remove);
+    held.release(1, remove);
+    require(actions == 0, "last release only");
+    using Table = std::array<std::array<int, 2>, 3>;
+    constexpr int none = -1;
+    Table keys{{{{1, 2}}, {{3, 4}}, {{5, 6}}}};
+    require(def::action_for(keys, 4, none) == 1 && !def::action_for(keys, none, none), "action lookup");
+    require(def::rebind(keys, 1, 0, 2, none), "existing binding moves to edited slot");
+    require((keys == Table{{{{1, 3}}, {{2, 4}}, {{5, 6}}}}), "rebind swaps uniquely");
+    require(def::rebind(keys, 1, 1, none, none), "binding can be cleared");
+    require(keys[1][1] == none, "clear writes none");
+    const Table before = keys;
+    require(!def::rebind(keys, 3, 0, 9, none), "bad action rejected");
+    require(!def::rebind(keys, 0, 2, 9, none), "bad slot rejected");
+    require(keys == before, "invalid edits are transactional");
+
+    Table buttons{{{{10, 13}}, {{11, none}}, {{12, none}}}};
+    Table only_one{{{{10, none}}, {{11, none}}, {{12, none}}}};
+    require(!def::rebind(only_one, 0, 0, none, none, 0), "required action cannot be emptied");
+    require(only_one[0][0] == 10, "rejected clear changes nothing");
+    require(def::rebind(buttons, 1, 1, 10, none, 0), "rebind preserves required action");
+    require(buttons[0][0] == none && buttons[0][1] == 13 && buttons[1][1] == 10,
+            "required action remains populated");
+
+    def::sdl::Gamepads<> pads;
+    require(def::sdl::Gamepads<>::capacity() == 4 && pads.slot(123456) == -1,
+            "gamepad registry reports capacity and unknown devices");
+}

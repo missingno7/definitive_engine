@@ -3,6 +3,7 @@
 #include <SDL3/SDL_main.h>
 #include <algorithm>
 #include <definitive/overlay.hpp>
+#include <definitive/sdl_audio_output.hpp>
 #include <definitive/sdl_overlay.hpp>
 #include <definitive/sdl_picture.hpp>
 #include <definitive/sdl_pointer.hpp>
@@ -212,9 +213,8 @@ int start(bool smoke) {
     auto renderer = own<SDL_DestroyRenderer>(SDL_CreateRenderer(window.get(), nullptr));
     auto r = renderer.get();
     check(SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND));
-    SDL_AudioSpec spec{SDL_AUDIO_F32, 2, def::sample_rate};
-    auto stream = own<SDL_DestroyAudioStream>(
-        SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr));
+    def::sdl::AudioOutput stream({def::sample_rate, 2, true});
+    check(stream.available());
     std::cout << "video=" << SDL_GetCurrentVideoDriver() << " renderer=" << SDL_GetRendererName(r)
               << " audio=" << SDL_GetCurrentAudioDriver() << '\n';
     auto base = import_base(generate(false));
@@ -262,7 +262,7 @@ int start(bool smoke) {
             debt += now - previous;
         previous = now;
         if (running && controls.paused()) {
-            check(SDL_PauseAudioStreamDevice(stream.get()));
+            stream.pause(true);
             running = false;
         }
         while (!controls.paused() && debt >= period) {
@@ -286,8 +286,7 @@ int start(bool smoke) {
                 require(std::equal(audio.begin(), audio.end(),
                                    expected.pcm.begin() + (tick - 1) * frames_per_tick),
                         "stereo output mismatch");
-            check(
-                SDL_PutAudioStreamData(stream.get(), audio.data(), int(audio.size() * sizeof(def::Stereo))));
+            check(stream.queue(audio));
             if (tick == end_tick) {
                 auto result = compare(reference, observed);
                 require(result.verdict == Verdict::pass, result.detail);
@@ -299,7 +298,7 @@ int start(bool smoke) {
                 break;
         }
         if (!running && !controls.paused()) {
-            check(SDL_ResumeAudioStreamDevice(stream.get()));
+            stream.pause(false);
             running = true;
         }
         const bool art = controls.profile.art;

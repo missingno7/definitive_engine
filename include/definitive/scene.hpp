@@ -1,0 +1,212 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace def {
+
+// Slot plus generation keeps a reused render slot from matching the object it replaced.
+struct VisualId {
+    std::uint32_t slot = 0;
+    std::uint64_t generation = 0;
+    bool operator==(const VisualId&) const = default;
+};
+
+struct VisualIdHash {
+    std::size_t operator()(VisualId id) const noexcept {
+        const auto mixed = id.generation ^ (static_cast<std::uint64_t>(id.slot) + 0x9e3779b97f4a7c15ull +
+                                            (id.generation << 6) + (id.generation >> 2));
+        return static_cast<std::size_t>(mixed);
+    }
+};
+
+struct Point2 {
+    double x = 0;
+    double y = 0;
+    bool operator==(const Point2&) const = default;
+};
+
+struct LogicalSize {
+    double width = 0;
+    double height = 0;
+    bool operator==(const LogicalSize&) const = default;
+};
+
+// The handle identifies art supplied by a game. logical_size defines its game-space bounds.
+// texture_size describes texels only and can grow without moving or resizing the object.
+struct ArtVariant {
+    std::uint64_t asset = 0;
+    std::uint64_t handle = 0;
+    LogicalSize logical_size;
+    std::uint32_t texture_width = 0;
+    std::uint32_t texture_height = 0;
+};
+
+// Prefer the largest integral-resolution variant no larger than requested. If all variants are
+// larger, return the smallest available one. Invalid or differently bounded variants are ignored.
+inline const ArtVariant* select_art(std::span<const ArtVariant> variants, std::uint64_t asset,
+                                    LogicalSize logical_size, std::uint32_t requested_scale) {
+    if (!requested_scale || logical_size.width <= 0 || logical_size.height <= 0)
+        return nullptr;
+    const ArtVariant* best_below = nullptr;
+    const ArtVariant* smallest = nullptr;
+    std::uint32_t below_scale = 0, smallest_scale = 0;
+    for (const auto& variant : variants) {
+        if (variant.asset != asset || variant.logical_size != logical_size || !variant.texture_width ||
+            !variant.texture_height)
+            continue;
+        const double sx = variant.texture_width / logical_size.width;
+        const double sy = variant.texture_height / logical_size.height;
+        if (sx < 1 || sx != sy || std::floor(sx) != sx || sx > std::numeric_limits<std::uint32_t>::max())
+            continue;
+        const auto scale = static_cast<std::uint32_t>(sx);
+        if (!smallest || scale < smallest_scale) {
+            smallest = &variant;
+            smallest_scale = scale;
+        }
+        if (scale <= requested_scale && (!best_below || scale > below_scale)) {
+            best_below = &variant;
+            below_scale = scale;
+        }
+    }
+    return best_below ? best_below : smallest;
+}
+
+struct VisualObject {
+    VisualId id;
+    std::uint64_t asset = 0;
+    LogicalSize size;
+    // World position when unattached. Local offset from parent when attached.
+    Point2 position;
+    std::optional<VisualId> parent;
+    bool discontinuity = false;
+};
+
+// Construct snapshots at game-owned publication points. A snapshot owns its records and exposes
+// them read-only so presentation sampling cannot change simulation state or prior publications.
+class SceneSnapshot {
+public:
+    SceneSnapshot(std::uint64_t epoch, Point2 camera, std::vector<VisualObject> objects,
+                  bool discontinuity = false)
+        : epoch_(epoch), camera_(camera), objects_(std::move(objects)), discontinuity_(discontinuity) {
+        if (!finite(camera_))
+            throw std::invalid_argument("invalid scene camera");
+        std::unordered_map<VisualId, std::size_t, VisualIdHash> index;
+        index.reserve(objects_.size());
+        for (std::size_t i = 0; i < objects_.size(); ++i) {
+            const auto& object = objects_[i];
+            if (!finite(object.position) || !std::isfinite(object.size.width) ||
+                !std::isfinite(object.size.height) || object.size.width < 0 || object.size.height < 0)
+                throw std::invalid_argument("invalid visual object");
+            if (!index.emplace(object.id, i).second)
+                throw std::invalid_argument("duplicate visual identity");
+        }
+        for (const auto& object : objects_)
+            if (object.parent && !index.contains(*object.parent))
+                throw std::invalid_argument("missing attachment parent");
+        std::vector<unsigned char> marks(objects_.size());
+        for (std::size_t i = 0; i < objects_.size(); ++i)
+            visit(i, index, marks);
+    }
+
+    std::uint64_t epoch() const { return epoch_; }
+    Point2 camera() const { return camera_; }
+    std::span<const VisualObject> objects() const { return objects_; }
+    bool discontinuity() const { return discontinuity_; }
+
+private:
+    static bool finite(Point2 p) { return std::isfinite(p.x) && std::isfinite(p.y); }
+    void visit(std::size_t i, const std::unordered_map<VisualId, std::size_t, VisualIdHash>& index,
+               std::vector<unsigned char>& marks) const {
+        if (marks[i] == 2)
+            return;
+        if (marks[i] == 1)
+            throw std::invalid_argument("cyclic visual attachment");
+        marks[i] = 1;
+        if (objects_[i].parent)
+            visit(index.at(*objects_[i].parent), index, marks);
+        marks[i] = 2;
+    }
+    std::uint64_t epoch_;
+    Point2 camera_;
+    std::vector<VisualObject> objects_;
+    bool discontinuity_;
+};
+
+struct PresentedObject {
+    VisualId id;
+    std::uint64_t asset = 0;
+    LogicalSize size;
+    Point2 position; // resolved world-space position, including attachment offsets
+};
+
+struct SceneSample {
+    std::uint64_t epoch = 0;
+    Point2 camera;
+    std::vector<PresentedObject> objects;
+};
+
+// Sample only objects present at the newer publication. Identity, epoch, parent changes and
+// explicit cuts prevent interpolation. Asset selection and drawing remain with the client.
+inline SceneSample sample_scene(const SceneSnapshot& previous, const SceneSnapshot& current, double alpha) {
+    if (!std::isfinite(alpha))
+        throw std::invalid_argument("invalid interpolation fraction");
+    alpha = std::clamp(alpha, 0.0, 1.0);
+    const bool cut = previous.epoch() != current.epoch() || current.discontinuity();
+    const auto mix = [alpha](double a, double b) { return a + (b - a) * alpha; };
+    SceneSample out{current.epoch(),
+                    cut ? current.camera()
+                        : Point2{mix(previous.camera().x, current.camera().x),
+                                 mix(previous.camera().y, current.camera().y)},
+                    {}};
+    std::unordered_map<VisualId, const VisualObject*, VisualIdHash> before;
+    before.reserve(previous.objects().size());
+    for (const auto& object : previous.objects())
+        before.emplace(object.id, &object);
+    std::unordered_map<VisualId, std::size_t, VisualIdHash> current_index;
+    current_index.reserve(current.objects().size());
+    for (std::size_t i = 0; i < current.objects().size(); ++i)
+        current_index.emplace(current.objects()[i].id, i);
+    std::vector<Point2> local;
+    local.reserve(current.objects().size());
+    for (const auto& object : current.objects()) {
+        Point2 p = object.position;
+        if (!cut && !object.discontinuity) {
+            const auto it = before.find(object.id);
+            if (it != before.end() && it->second->parent == object.parent)
+                p = {mix(it->second->position.x, p.x), mix(it->second->position.y, p.y)};
+        }
+        local.push_back(p);
+    }
+    out.objects.reserve(current.objects().size());
+    std::vector<Point2> resolved(current.objects().size());
+    std::vector<unsigned char> done(current.objects().size());
+    auto resolve = [&](auto&& self, std::size_t i) -> Point2 {
+        if (done[i])
+            return resolved[i];
+        Point2 p = local[i];
+        if (current.objects()[i].parent) {
+            const auto parent = current_index.at(*current.objects()[i].parent);
+            const Point2 base = self(self, parent);
+            p.x += base.x;
+            p.y += base.y;
+        }
+        done[i] = 1;
+        return resolved[i] = p;
+    };
+    for (std::size_t i = 0; i < current.objects().size(); ++i) {
+        const auto& object = current.objects()[i];
+        out.objects.push_back({object.id, object.asset, object.size, resolve(resolve, i)});
+    }
+    return out;
+}
+
+} // namespace def

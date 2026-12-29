@@ -7,6 +7,8 @@
 #include <utility>
 #include <vector>
 
+#include <definitive/touch.hpp>
+
 namespace def {
 struct Box {
     int x, y, w, h;
@@ -44,7 +46,7 @@ public:
     bool grab(std::uint64_t id, int x, int y);
     void move(std::uint64_t id, int x, int y);
     void release(std::uint64_t id);
-    void lost() { drag_.reset(); }
+    void lost() { drag_.reset(); capture_.cancel(); }
     // Hosts reserve essential navigation outside the editable controls.
     int opacity() const { return (editing_ ? draft_style_ : style_).opacity; }
     int percent(std::size_t i) const { return (editing_ ? draft_style_ : style_).items.at(i).size; }
@@ -66,7 +68,6 @@ public:
 
 private:
     struct Drag {
-        std::uint64_t id;
         std::size_t index;
         int dx, dy;
     };
@@ -86,5 +87,6 @@ private:
     std::vector<Box> defaults_, committed_, draft_;
     bool editing_ = false;
     std::optional<Drag> drag_;
+    PointerCapture capture_;
 };
 } // namespace def

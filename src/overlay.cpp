@@ -74,10 +74,10 @@ int relative(int p, int start, int pixels, int units) {
 } // namespace
 bool TouchLayout::screen_grab(std::uint64_t id, int x, int y) {
     auto i = screen_hit(x, y);
-    if (!editing_ || drag_ || !i)
+    if (!editing_ || capture_.active() || !i || !capture_.acquire(id))
         return false;
     auto b = boxes()[*i];
-    drag_ = Drag{id, *i, relative(x, area_.x, area_.w, safe_.w) - (b.x - safe_.x),
+    drag_ = Drag{*i, relative(x, area_.x, area_.w, safe_.w) - (b.x - safe_.x),
                  relative(y, area_.y, area_.h, safe_.h) - (b.y - safe_.y)};
     return true;
 }
@@ -133,17 +133,17 @@ void TouchLayout::finish(bool apply) {
 }
 
 bool TouchLayout::grab(std::uint64_t id, int x, int y) {
-    if (!editing_ || drag_)
+    if (!editing_ || capture_.active())
         return false;
     auto i = hit(x, y);
-    if (!i)
+    if (!i || !capture_.acquire(id))
         return false;
-    drag_ = Drag{id, *i, x - draft_[*i].x, y - draft_[*i].y};
+    drag_ = Drag{*i, x - draft_[*i].x, y - draft_[*i].y};
     return true;
 }
 
 void TouchLayout::move(std::uint64_t id, int x, int y) {
-    if (!drag_ || drag_->id != id)
+    if (!drag_ || !capture_.owns(id))
         return;
     auto b = draft_[drag_->index];
     b.x = int(std::clamp<Wide>(Wide(x) - drag_->dx, safe_.x, right(safe_) - b.w));
@@ -153,7 +153,7 @@ void TouchLayout::move(std::uint64_t id, int x, int y) {
 }
 
 void TouchLayout::release(std::uint64_t id) {
-    if (drag_ && drag_->id == id)
+    if (drag_ && capture_.release(id))
         lost();
 }
 void TouchLayout::set_opacity(int value) {

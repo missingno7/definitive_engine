@@ -1,0 +1,40 @@
+#include <definitive/sdl_host.hpp>
+
+struct Device {
+    bool asleep{};
+    void suspend(bool value) { asleep = value; }
+};
+
+int main() {
+    using namespace def::sdl;
+    if (app_event(SDL_EVENT_WINDOW_CLOSE_REQUESTED) != AppEvent::quit ||
+        app_event(SDL_EVENT_WINDOW_FOCUS_LOST) != AppEvent::focus_lost ||
+        app_event(SDL_EVENT_RENDER_TARGETS_RESET) != AppEvent::reset)
+        return 6;
+    if (!SDL_Init(SDL_INIT_VIDEO))
+        return 1;
+    {
+        def::sdl::Display display("test", 320, 200, 80, 50, true, SDL_WINDOW_HIDDEN);
+        if (display.vsync())
+            return 2;
+        Device device;
+        def::sdl::Lifecycle life(device);
+        SDL_Event event{};
+        event.type = SDL_EVENT_WILL_ENTER_BACKGROUND;
+        if (!SDL_PushEvent(&event) || !life.suspended() || !device.asleep)
+            return 3;
+        event.type = SDL_EVENT_DID_ENTER_FOREGROUND;
+        if (!SDL_PushEvent(&event) || life.suspended() || device.asleep || !life.take_resume() ||
+            life.take_resume())
+            return 4;
+        def::Diagnostics stats;
+        stats.enabled = true;
+        int frames = 0;
+        def::sdl::run(
+            display, life, stats, [](const auto&) {}, [&] { ++frames; }, [&] { return frames == 2; });
+        if (stats.events < 2 || stats[def::Phase::frame].samples != 1)
+            return 5;
+    }
+    SDL_Quit();
+    return 0;
+}

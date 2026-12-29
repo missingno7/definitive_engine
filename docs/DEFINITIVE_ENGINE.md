@@ -836,7 +836,63 @@ The external Prehistorik 2 adapter ran 35 scenarios against the unmodified nativ
 
 Both games use [menu navigation](../include/definitive/menu.hpp), output-resolution text and shapes, the four filters and [tile expansion](../include/definitive/tiles.hpp). The game selects visible cells and owns input bindings, layout, persistence and art formats. Prehistorik 2 preserves sprite and HUD coverage while replacing indexed map pixels. Vlak supplies RGBA tiles and retains the original title glyphs. The engine has no dependency on either checkout.
 
-Windows passed 12 headless tests with each compiler and 13 with SDL enabled under MinGW. On Raspberry Pi 5 the four 120 Hz traces matched Windows after newline normalization. Both hosts passed the 36-frame tile test. The Android ARMv7 build reached the first level with touch controls. The Pi audio queue reached 349 ms in a short run. End-to-end latency and sustained performance still need measurement.
+The first Pi run exposed a 349 ms SDL audio queue. The investigation and subsequent two-client changes follow.
+
+### Host and ownership audit
+
+| Responsibility | Shared implementation | What remains in the clients |
+|---|---|---|
+| Frame service | [run_host](../include/definitive/host.hpp) polls while suspended, skips suspended time, measures work and applies pacing. | Pre2 `src/shell/app_loop.cpp` dispatches batches in its existing order and supplies fixed capture steps. Vlak `src/main.cpp` advances to event timestamps, then to the frame boundary. |
+| Optional SDL host | [Display, Lifecycle and run](../include/definitive/sdl_host.hpp) own the renderer, window, presentation pacing, immediate mobile audio gate, SDL event drain and common event classification. | Both games choose startup hints and handle focus changes. Pre2 releases held inputs. Vlak also pauses simulation. Platform entry points, app identifiers, preference roots and packaging stay local. |
+| Actions and pointers | [Bindings](../include/definitive/bindings.hpp) handle row lookup, swaps and retaining a chord until its last source releases. [Gamepads](../include/definitive/sdl_gamepads.hpp) own SDL handles. [PointerCapture](../include/definitive/touch.hpp) keeps a second finger from completing a drag. | Pre2 `src/app/controls.cpp` chooses code-entry, screen and play mappings. Its stick, circle packing and gestures depend on the hero and layout. Vlak has fixed bindings, discrete presses and a rectangular TouchLayout. Neither needs the other's editor or menus. |
+| Persistence | [Text file storage](../src/settings_file.cpp) bounds reads and replaces a completed sibling temporary file. Vita and Switch require removing the old entry first. No crash-durability guarantee. | Pre2 settings and progress retain their JSON schemas and migration rules. Vlak retains the two text files. |
+| Optional sound output | [SDL output](../src/sdl_audio_output.cpp) accepts interleaved float, signed 16-bit and engine Stereo buffers. [Queue control](../include/definitive/audio_queue.hpp) computes silence budgets and drift correction. | Vlak schedules the speaker and primes 30 ms at 48 kHz. Pre2 supplies original overlapping PCM blocks or enhanced tracker events. Its mixers decide where silence can be removed. The asset demo submits Mixer output through the same device. |
+
+Use `def_audio(target)` after finding SDL3. SDL3_ttf and the bundled font are needed only by the optional overlay. The headless target has no SDL, font, JSON library or game dependency. Both applications still build as separate projects. Game-specific resources remain outside the engine. [Attribution](../NOTICE.txt) covers the portions adapted from the MIT-licensed platform and application layers.
+
+Physical lines include comments and blanks. For each scope count `.cpp`, `.hpp` and `.h` files at the baseline revision with `git ls-tree` and `git show`, then repeat at the integrated revision. SDL sites count matches of `\bSDL_[A-Za-z0-9_]+\s*\(` in the same files, including test paths. Counts measure ownership, not executable size.
+
+| Scope | Baseline | Lines before → after | SDL call sites before → after |
+|---|---|---:|---:|
+| Pre2 `src/platform` | a011ea3 | 2,944 → 2,723 | 146 → 104 |
+| Pre2 `src/app` | a011ea3 | 6,064 → 5,924 | 0 → 0 |
+| Pre2 combined `src/app`, `src/platform`, `src/shell`, `src/core/replace_file.hpp` | a011ea3 | 10,461 → 10,102 | 146 → 104 |
+| Vlak `src/main.cpp` and `src/presentation.cpp` | 640e547 | 1,082 → 1,077 | 75 → 61 |
+| Engine `include/definitive` and `src` | 241bf0c | 1,299 → 2,505 | 27 → 76 |
+
+The combined codebase grew. The engine now contains new instrumentation, tests and optional presentation functionality. Vlak lost most of its device code but gained report hooks and retained the smoke harness. Keep new abstractions tied to observed differences in client behavior. The remaining duplicate build setup for Android fonts is a packaging concern.
+
+### Pi 5 audio measurements
+
+Debian 12 ARM64, SDL 3.4.16, KMSDRM, GLES2, PulseAudio, 48 kHz stereo. Run level 0 with scripted touch, widescreen interpolation and the pixel-art filter. The original 75-second runs peaked at 343.5 ms (original) and 349.0 ms (enhanced) during the first ten seconds. Both reached 51–60 ms by the final five seconds. Separate runs reproduced the spike with dummy video, dummy audio and both dummy drivers.
+
+In an instrumented temporary build of SDL, `src/audio/SDL_audio.c` spent 316.34 ms initializing the playback thread. The realtime portal check from `src/core/linux/SDL_threadprio.c` spent 300.45 ms in the blocking D-Bus query in `SDL_dbus.c`. The unmodified library first drained queued frames around 320 ms into the loop. Logical time tracked wall time. The first present took another 86–89 ms of frame time, so the first push already contained more than a normal block. A readiness probe alone reduced the two maxima to 113 and 134 ms.
+
+Both clients now request a one-frame silence probe before starting their clocks, with a 500 ms timeout. A timeout is reported and startup proceeds. This trades startup time for responsiveness during play. The steady runs spent 329 and 327 ms in the probe. For Pre2, PCM beyond one nominal 20 ms period reduces the initial 60 ms silence budget. No produced audio is removed at startup. The steady controller retains the two-second averaging interval and ±1,000 ppm trim limit. The released builds use unmodified SDL.
+
+| 90 seconds per mode at 59.9 fps | Median | p95 | p99 | Maximum | Empty pumps | Pump gaps over 50 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Original | 51.2 ms | 61.5 ms | 63.7 ms | 65.1 ms | 0 | 1 |
+| Enhanced | 54.4 ms | 69.0 ms | 71.6 ms | 73.2 ms | 0 | 1 |
+
+Depth is SDL input frames before each nonempty push after the initial fill. It excludes downstream buffering and acoustic latency. Each long gap occurred on the first frame. Neither run cleared the stream or removed silent frames. In separate 15-second traces before the fix, the queue settled within 30–90 ms after 8.98 and 9.33 seconds. Both corrected runs stayed in that band. A temporary test build delayed the main thread 140 ms after present 360. Both 18-second runs recorded one empty pump after a 157 ms gap, refilled in that pump and returned to the band at the next observation 26–27 ms later. Pre2's existing 100 ms simulation clamp still applied.
+
+### Optional presentation and diagnostics
+
+[Scene snapshots](../include/definitive/scene.hpp) store read-only logical positions and sizes, camera, epoch, stable slot and generation, and local offsets relative to parent identities. Sampling preserves current publication order. A changed generation, attachment, explicit teleport or scene cut prevents blending incompatible poses. Sprite and background variants use an asset key and matching logical bounds. Texture density is independent of geometry. A future model renderer could consume the same sampled identity and pose. No model backend or replacement pack is included.
+
+Both games retain the verified framebuffer path. Pre2 `src/app/game_session.cpp` asks `src/runtime/game.cpp` to predict on a copy of the state and scheduler for up to three timer ticks. Speculative audio is discarded. `src/render/motion.cpp` handles margin handoffs, the spawner exception, the 256-pixel teleport test, the player's attached overlay and screen-space exclusions. Aladdin's `src/app/presentation.cpp` groups animation pieces by actor anchor. These examples justify keeping prediction and identity policy in the game. The generic sampler is tested independently and does not replace either renderer.
+
+Set `DEF_DEBUG=1` for the live timing bar. Set `DEF_REPORT` to a separate writable file for each run. [Diagnostics](../src/diagnostics.cpp) records event counts, stalls, replay service points, audio startup, empty transitions, and timings for input, simulation, audio, render, queue and replay. Millisecond percentile buckets round down and saturate at 512. Maxima retain nanoseconds. Render includes present waits. Queue is sampled depth. Vlak can advance during input dispatch, so stage durations can overlap. Use [audio_report.py](../tools/audio_report.py) for exact per-push percentiles and recovery. The recovery timestamp is the first sample after the last excursion, with at least one second of subsequent observations. Zero means no excursion.
+
+```sh
+DEF_REPORT=host.json PRE2_AUDIO_TRACE=audio.csv SDL_VIDEO_DRIVER=kmsdrm SDL_RENDER_DRIVER=opengles2 \
+  ./build/src/shell/pre2_engine --data "$PWD/Pre2/gamedata" --level 0 --no-settings-file --touch \
+  --mode widescreen --interpolate --selftest 90 --audio enhanced --filter pixel-art
+python3 definitive_engine/tools/audio_report.py --rate 48000 audio.csv
+```
+
+Windows passed 16/16 headless tests with MinGW and MSVC, 20/20 with SDL under MinGW, 74/74 Pre2 checks and 3/3 Vlak checks. Pre2 passed 35 scenarios and eight screen comparisons within tolerance (at most four outliers in 640,200 pixels). Vlak matched 54 traces and 567 captures. On Pi, 20/20 engine, 5/5 selected Pre2 and 3/3 Vlak checks passed. All four 120 Hz replay traces matched Windows after newline normalization. The Pi menu readback matched all 3,686,400 pixels. SDL still logged a CRTC restore warning, with identical `kmsprint` output before and after. On Android ARMv7 both apps retained their process through backgrounding. The Pre2 settings screenshot matched across an app switch and a touch selected the Window tab afterwards.
 
 ### Next milestones
 
@@ -845,7 +901,7 @@ Windows passed 12 headless tests with each compiler and 13 with SDL enabled unde
 | 1. Interactive sample | Implemented with independent switches and a layout editor. | Automated checks above. Manual playback and physical touch remain open. |
 | 2. First data adapter | Vlak SCR tiles and title strip verified locally. | Synthetic tests run without the data. Promote a codec only after a compatible second consumer appears. |
 | 3. Prehistorik 2 and Vlak | Both games use the host interfaces above. | P1, P2, V1 and V4 exercised externally. Keep the existing comparators as controls. |
-| 4. Dangerous Dave | Exercise a C core, long steps and poll-based input. | P4 and V2. |
+| 4. Two-client follow-up | Keep measuring suspend, input and audio under device changes. | Defer a third full integration. Dangerous Dave remains a later P4 and V2 candidate. |
 | 5. Aladdin, Secret Agent and DuckTales | Bind a real visual, inspect unbound pieces, test campaign entry and check a sound wait. | P3, S1–S2, P5 and V2 before S3–S5. G1 is optional. |
 | 6. Portability and scope review | Compare desktop and handheld input, device recovery, checkpoints and traces. Publish coverage by game and device. | V3, V5 and V6 within the supported hardware matrix. Record missing coverage explicitly. |
 

@@ -2,10 +2,17 @@ cmake_minimum_required(VERSION 3.20)
 project(definitive_engine VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_library(definitive STATIC src/media.cpp src/overlay.cpp src/planar.cpp src/indexed.cpp src/pulse.cpp src/scaler.cpp)
+add_library(definitive STATIC src/media.cpp src/overlay.cpp src/planar.cpp src/indexed.cpp src/pulse.cpp
+    src/scaler.cpp src/diagnostics.cpp src/settings_file.cpp)
 add_library(def::engine ALIAS definitive)
 target_compile_features(definitive PUBLIC cxx_std_20)
 target_include_directories(definitive PUBLIC include)
+
+# SDL is resolved in the consuming directory (including Android prefab).
+function(def_audio target)
+    target_sources(${target} PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/src/sdl_audio_output.cpp")
+    target_link_libraries(${target} PRIVATE def::engine SDL3::SDL3)
+endfunction()
 
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     include(CTest)

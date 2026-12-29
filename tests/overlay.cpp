@@ -6,6 +6,14 @@ int main() {
         if (!ok)
             throw std::runtime_error("layout invariant");
     };
+    def::PointerCapture capture;
+    check(!capture.active() && !capture.owns(1));
+    check(capture.acquire(0) && capture.active() && capture.owns(0));
+    check(!capture.acquire(1) && !capture.owns(1) && !capture.release(1));
+    check(capture.owns(0));
+    capture.cancel();
+    check(!capture.active() && !capture.release(0));
+    check(capture.acquire(1) && capture.release(1) && !capture.active());
     def::Box start{0, 80, 20, 20};
     def::TouchLayout layout({0, 20, 100, 80}, {start, {80, 80, 20, 20}});
     check(layout.hit(19, 80) == 0 && !layout.hit(20, 80) && !layout.grab(1, 0, 80));

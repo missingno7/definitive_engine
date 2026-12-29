@@ -8,6 +8,7 @@ if(DEF_BUILD_SDL)
     add_executable(asset_sdl sdl.cpp)
     target_link_libraries(asset_sdl PRIVATE fixture)
     def_overlay(asset_sdl)
+    def_audio(asset_sdl)
     if(BUILD_TESTING)
         add_test(NAME SDL_smoke COMMAND asset_sdl --smoke)
         set_tests_properties(SDL_smoke PROPERTIES TIMEOUT 15

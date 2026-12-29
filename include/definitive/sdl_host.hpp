@@ -1,0 +1,122 @@
+#pragma once
+#include "host.hpp"
+#include "sdl_picture.hpp"
+#include <atomic>
+
+namespace def::sdl {
+enum class AppEvent { other, quit, focus_lost, focus_gained, suspended, resumed, reset };
+inline AppEvent app_event(Uint32 type) {
+    switch (type) {
+    case SDL_EVENT_QUIT:
+    case SDL_EVENT_TERMINATING:
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+        return AppEvent::quit;
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+        return AppEvent::focus_lost;
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+        return AppEvent::focus_gained;
+    case SDL_EVENT_WILL_ENTER_BACKGROUND:
+        return AppEvent::suspended;
+    case SDL_EVENT_DID_ENTER_FOREGROUND:
+        return AppEvent::resumed;
+    case SDL_EVENT_RENDER_DEVICE_RESET:
+    case SDL_EVENT_RENDER_TARGETS_RESET:
+        return AppEvent::reset;
+    default:
+        return AppEvent::other;
+    }
+}
+class Display {
+    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window_{nullptr, SDL_DestroyWindow};
+    std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer_{nullptr, SDL_DestroyRenderer};
+    bool vsync_ = false;
+
+public:
+    Display(const char* title, int w, int h, int min_w, int min_h, bool vsync, SDL_WindowFlags flags = 0) {
+        window_.reset(
+            SDL_CreateWindow(title, w, h, flags | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY));
+        if (!window_)
+            throw std::runtime_error(SDL_GetError());
+        SDL_SetWindowMinimumSize(window(), min_w, min_h);
+        SDL_SetWindowFullscreenMode(window(), nullptr);
+        renderer_.reset(SDL_CreateRenderer(window(), nullptr));
+        if (!renderer_)
+            throw std::runtime_error(SDL_GetError());
+        set_vsync(vsync);
+    }
+    SDL_Window* window() const { return window_.get(); }
+    SDL_Renderer* renderer() const { return renderer_.get(); }
+    bool vsync() const { return vsync_; }
+    void set_vsync(bool on) {
+        vsync_ = SDL_SetRenderVSync(renderer(), on ? 1 : 0) && on;
+        const char* driver = SDL_GetCurrentVideoDriver();
+        if (driver && (SDL_strcmp(driver, "dummy") == 0 || SDL_strcmp(driver, "offscreen") == 0))
+            vsync_ = false;
+        if (!vsync_)
+            SDL_ClearError();
+    }
+    static bool fullscreen(SDL_Window* window, bool on) {
+        if (on)
+            configure_display(window);
+        return SDL_SetWindowFullscreen(window, on);
+    }
+};
+
+// A mobile app can be frozen before the next poll. Only notify the audio
+// device and update atomics here. The game receives ordered events via poll.
+class Lifecycle {
+    std::atomic<bool> asleep_{};
+    std::atomic<bool> resumed_{};
+    void* device_{};
+    void (*suspend_)(void*, bool){};
+    static bool SDLCALL watch(void* context, SDL_Event* e) {
+        auto& self = *static_cast<Lifecycle*>(context);
+        if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND || e->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+            const bool background = e->type == SDL_EVENT_WILL_ENTER_BACKGROUND;
+            if (background)
+                self.asleep_ = true;
+            self.suspend_(self.device_, background);
+            if (!background) {
+                self.resumed_ = true;
+                self.asleep_ = false;
+            }
+        }
+        return true;
+    }
+
+public:
+    template <class Device>
+    explicit Lifecycle(Device& device)
+        : device_(&device), suspend_([](void* d, bool on) { static_cast<Device*>(d)->suspend(on); }) {
+        if (!SDL_AddEventWatch(watch, this))
+            throw std::runtime_error(SDL_GetError());
+    }
+    Lifecycle(const Lifecycle&) = delete;
+    ~Lifecycle() { SDL_RemoveEventWatch(watch, this); }
+    bool suspended() const { return asleep_.load(); }
+    bool take_resume() { return resumed_.exchange(false); }
+};
+
+template <class Dispatch> void poll(Diagnostics& stats, Dispatch dispatch) {
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) {
+        if (stats.enabled)
+            ++stats.events;
+        dispatch(e);
+    }
+}
+
+template <class Event, class Frame, class Done>
+void run(Display& display, Lifecycle& life, Diagnostics& stats, Event event, Frame frame, Done done) {
+    run_host(
+        stats, SDL_GetTicksNS, SDL_DelayNS,
+        [&] {
+            poll(stats, event);
+            return !done();
+        },
+        [&] { return life.suspended(); }, [&](auto) { frame(); }, done,
+        [&] { return Pace{display.vsync()}; });
+    if (!stats.save())
+        SDL_Log("Could not write DEF_REPORT");
+}
+} // namespace def::sdl

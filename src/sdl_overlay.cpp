@@ -1,11 +1,26 @@
 #include <SDL3_ttf/SDL_ttf.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <definitive/sdl_overlay.hpp>
 #include <map>
 #include <stdexcept>
 
 namespace def::sdl {
+void Overlay::debug(const Diagnostics& stats) {
+    if (!stats.overlay)
+        return;
+    update();
+    const int px = std::clamp(safe_.w / 55, 14, 26);
+    auto ms = [&](Phase phase) { return static_cast<double>(stats[phase].last_ns) / 1e6; };
+    char line[192];
+    std::snprintf(line, sizeof line, "Frame %.1f   Sim %.1f   Render %.1f   Audio %.1f   Queue %.1f ms",
+                  ms(Phase::frame), ms(Phase::simulation), ms(Phase::render), ms(Phase::audio),
+                  ms(Phase::queue));
+    Box bar{safe_.x, safe_.y, safe_.w, px * 2};
+    fill(bar, {12, 16, 24, 220});
+    text(bar, line, px, {235, 245, 255, 255});
+}
 namespace {
 void require(bool ok) {
     if (!ok)

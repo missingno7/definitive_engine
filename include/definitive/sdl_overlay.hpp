@@ -1,5 +1,6 @@
 #pragma once
 #include "media.hpp"
+#include "diagnostics.hpp"
 #include "overlay.hpp"
 #include <SDL3/SDL.h>
 #include <string>
@@ -15,6 +16,7 @@ public:
     ~Overlay();
     void update();
     void invalidate();
+    void debug(const Diagnostics& stats);
     Box output() const { return output_; }
     Box safe() const { return safe_; }
     float density() const { return density_; }
