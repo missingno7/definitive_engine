@@ -18,6 +18,13 @@ int main() {
     std::array<std::uint8_t, 4> low{0x80, 0xff, 0x40, 0x55}, high{0x40, 0x80, 0x80, 0xaa};
     const ByteView split[]{low, high};
     auto picture = planar_bitmap(split, 9, 2, 2);
+    const std::array<std::uint8_t, 12> rows{0x80, 0xff, 9, 0x40, 0x80, 7,
+                                            0x40, 0x55, 6, 0x80, 0xaa, 8};
+    if (row_planar_bitmap(rows, 9, 2, 2, 3).pixels != picture.pixels ||
+        !rejects([&] { row_planar_bitmap(ByteView(rows).first(11), 9, 2, 2, 3); }) ||
+        !rejects([&] { row_planar_bitmap(rows, 9, 2, 2, 1); }) ||
+        !rejects([&] { row_planar_bitmap(rows, 9, 2, 9, 3); }))
+        return 10;
     if (picture.width != 9 || picture.height != 2 || picture.at(0, 0) != 1 || picture.at(1, 0) != 2 ||
         picture.at(8, 0) != 3 || picture.at(0, 1) != 2 || picture.at(8, 1) != 2)
         return 1;

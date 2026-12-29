@@ -8,6 +8,9 @@ std::vector<std::uint8_t> unpack_planes(ByteView data, int width, int height, in
 // For images split across input files. Each plane has stride * height bytes.
 IndexedBitmap planar_bitmap(std::span<const ByteView> planes, int width, int height, int stride);
 IndexedBitmap planar_bitmap(ByteView data, int width, int height, int planes, int stride);
+// Each scanline contains one row from each plane, in bit order.
+// The stride includes padding for one plane, not the entire scanline.
+IndexedBitmap row_planar_bitmap(ByteView data, int width, int height, int planes, int stride);
 
 void unpack_planes_into(ByteView data, int width, int height, int planes, int stride,
                         std::span<std::uint8_t> pixels);

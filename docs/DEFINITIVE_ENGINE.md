@@ -598,7 +598,7 @@ The working tree is `D:\Prog\definitive_engine` on Windows. The design source of
 
 ### Local review
 
-Read-only inspection under `D:/Prog`. Paths below are relative to the named checkout at the indicated HEAD. Sibling tests and historical comparison counts have **not** been rerun. No sibling is a build dependency. `overkill_recon` was absent, so the proposed raster and load tests remain unverified.
+Read-only inspection under `D:/Prog`. Paths below are relative to the named checkout at the indicated HEAD. Sibling tests and historical comparison counts have **not** been rerun for this initial audit. No sibling is a build dependency. The later Overkill pilot used a checkout outside this directory.
 
 | Checkout and revision | Observed path and local controls | Decision and smallest useful check |
 |---|---|---|
@@ -1025,6 +1025,25 @@ Verification used the Windows commands above. MinGW passed 30/30 engine tests wi
 - Vlak passed 3/3 SDL checks and 2/2 headless. Its 54 traces and 567 reference pictures matched. Synthetic sheets cover a palette change, an out-of-range index, text and animated title writes.
 - Raspberry Pi 5 passed 30/30 engine checks, 3/3 Vlak and eight selected Pre2 tests. The extended HD and lighting checks were rerun separately on the Pi. The ARMv7 tablet passed artwork, palette, bitmap, catalog and scene tests. Both APKs installed, launched and retained their processes through switching. The desktop loose-file fallback test ran on Windows. The tablet checks do not compare rendered pixels.
 
+### Overkill scene pilot on Windows
+
+The independent client in `D:/Prog/overkill_engine` exercises the scene renderer with observations from `D:/Games/DOS/dos_recosystem/overkill_recon` at `c3ffc1f`. An offline tool instruments a temporary copy of the native host. The viewer reads ordered records, four unpacked sprite banks, a CGA color table and indexed backgrounds. The packaged viewer contains no reference sprite dumps, expected frames or reference host.
+
+The [planar decoder](../include/definitive/planar.hpp) now accepts scanlines that store a row from each bit plane in succession. Plane zero supplies the low bit. Each plane row can have independent padding at the right using a common stride. The engine already decodes contiguous planes and split files. Bank headers, slot addressing, the transparent source index 5, flash behavior and the CGA lookup table belong to this client.
+
+The reference loads the same resources in `c/levels.c` before `host/graphics_decode.c` selects an adapter. Tandy packs pairs of pixels after decompression. EGA can exchange indices 6 and 12 on selected images. Both use the same source artwork. The viewer defaults to one 16-color presentation using the EGA palette and star pass. CGA uses the same source sprites with a four-color mapping. All three adapter outputs remain independent comparison targets. The two 16-color targets share one replacement directory.
+
+| Comparison | Result |
+|---|---|
+| Common banks 1X1, 2X2, 2X2C and MANEXPL | All 525 images and 133,440 indices matched the separate `overkill_gui/overkill/resources.py` decoder. A test checks the combined digest and cutout semantics. |
+| One 208×192 combat sequence | Each adapter had 16 frames, 16 distinct sprite IDs and 310 draws. Source masks, source indices, draw order and final playfield composition matched the reference for each adapter. |
+| EGA versus Tandy | The terrain matched before drawing stars. Stars introduced 79–80 different pixels per frame, of which 74–79 remained visible after drawing sprites. Entry 6 was (195,146,16) versus (170,85,0) and unused in the observed output. The exporter checks this particular sequence. |
+| SDL readback at 2× | All 192 outputs matched software composition across three modes, two palettes and original or synthetic 2× sprites. The packaged viewer passed another 128 comparisons with only 16-color and CGA data. |
+
+From the client directory, run `python -B tools/export_scene.py D:/Games/DOS/dos_recosystem/overkill_recon` with the prepared reference build, then configure the client as described in its README. `cmake --build build-sdl -j5` and `ctest --test-dir build-sdl --output-on-failure --no-tests=error` passed 10/10 tests. With `-DOK_SDL=OFF` the same commands using `build-core` passed 6/6. The engine rerun passed 30/30 MinGW SDL tests and 24/24 headless with each of MinGW and MSVC.
+
+The pilot replays the sprite pass over captured terrain and stars. It excludes the HUD, final bank transfer, level banks, later remaps, game simulation and sound. Sprite interpolation uses observed slots and breaks on gaps, changed artwork or large jumps. The next comparison needs actual spawn generations, level data, star placement and sound events from the game. Keep adapter memory layout confined to offline verification.
+
 ### Next milestones
 
 | Step | Useful result | Acceptance |
@@ -1033,7 +1052,7 @@ Verification used the Windows commands above. MinGW passed 30/30 engine tests wi
 | 2. First data adapter | Vlak SCR tiles and title strip verified locally. | Synthetic tests run without the data. Promote a codec only after a compatible second consumer appears. |
 | 3. Prehistorik 2 and Vlak | Both games use the host interfaces above. | P1, P2, V1 and V4 exercised externally. Keep the existing comparators as controls. |
 | 4. Dangerous Dave 1 | Independent C11 rules, verified classic rendering and an optional scene with HD sprites. | Extend DOS comparisons to later levels, overlaps, sound waits and repeated title entries. |
-| 5. Overkill feasibility check | Replay one busy combat sequence across CGA, EGA and Tandy using the [native port](https://github.com/missingno7/overkill_recon/blob/main/docs/host-port.md) as a control. | Compare layer order, actor counts, palette changes and sound events against checkpoints. Keep segmented storage and video services out of the engine. |
+| 5. Overkill | One combat sequence verified against three outputs of the [native port](https://github.com/missingno7/overkill_recon/blob/main/docs/host-port.md). | Replace captured backgrounds with game-owned level and star commands. Compare live state, palette events and sound at checkpoints. |
 | 6. Aladdin, Secret Agent and DuckTales | Bind a real visual, inspect unbound pieces, test campaign entry and check a sound wait. | P3, S1–S2, P5 and V2 before S3–S5. G1 is optional. |
 | 7. Portability and scope review | Compare desktop and handheld input, device recovery, checkpoints and traces. Publish coverage by game and device. | V3, V5 and V6 within the supported hardware matrix. Record missing coverage explicitly. |
 

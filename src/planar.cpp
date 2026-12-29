@@ -62,4 +62,16 @@ IndexedBitmap planar_bitmap(ByteView data, int width, int height, int planes, in
 std::vector<std::uint8_t> unpack_planes(ByteView data, int width, int height, int planes, int stride) {
     return planar_bitmap(data, width, height, planes, stride).pixels;
 }
+
+IndexedBitmap row_planar_bitmap(ByteView data, int width, int height, int planes, int stride) {
+    const auto size = plane_size(width, height, planes, stride);
+    if (data.size() != size * planes)
+        throw std::invalid_argument("incorrect row-planar data length");
+    std::array<ByteView, 8> views;
+    for (int bit = 0; bit < planes; ++bit)
+        views[bit] = data.subspan(bit * stride);
+    IndexedBitmap image{width, height, std::vector<std::uint8_t>(width * height)};
+    decode(std::span(views).first(planes), width, height, planes * stride, image.pixels);
+    return image;
+}
 } // namespace def
