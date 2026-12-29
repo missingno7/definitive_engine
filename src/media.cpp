@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <definitive/media.hpp>
+#include <definitive/spatial.hpp>
 #include <stdexcept>
 #include <utility>
 
@@ -68,11 +69,10 @@ void draw(std::span<Color> target, int width, int height, int scale, std::span<c
 }
 
 void Mixer::play(Sample mono, float gain, float pan) {
-    if (!mono || mono->empty() || !std::isfinite(gain) || gain < 0 || !std::isfinite(pan) ||
-        std::abs(pan) > 1)
+    if (!mono || mono->empty() || !std::isfinite(gain) || gain < 0)
         throw std::invalid_argument("invalid voice");
-    // Linear balance. Center sends unity gain to both channels.
-    voices_.push_back({std::move(mono), gain * std::min(1.f, 1 - pan), gain * std::min(1.f, 1 + pan)});
+    const auto balance = linear_balance(pan);
+    voices_.push_back({std::move(mono), gain * balance.left, gain * balance.right});
 }
 
 void Mixer::mix(std::span<Stereo> output) {

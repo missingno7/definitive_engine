@@ -983,6 +983,25 @@ ctest --test-dir ../dave_engine/build-independent --output-on-failure --no-tests
 
 Omit `DAVE_LEVEL1` when the external capture is unavailable. Omit `DAVE_DATA` for asset-free checks. The reference has no separate top-level license for redistribution. The game, commercial data and all captures stay outside this repository.
 
+### Shared palette effects and sound positions
+
+The common format is a set of C++ values. Importers translate file layouts into images, indices, palettes and samples. A client identifies an asset and publishes where and when to use it. It still owns draw order, cuts, movement durations, sound priority and any wait that changes game state. A renderer can choose different art for the same logical bounds. Neither a changed texture size nor a faster display advances the rules.
+
+[Palette operations](../include/definitive/palette.hpp) keep the index plane independent of the displayed colors. Convert six-bit channels using the convention of the reference. Expand before blending, round once per channel and keep cutout alpha discrete. To animate a range, copy the base palette and rotate a subspan by the signed phase at the requested game time. Sampling the same time twice must give the same result.
+
+- Pre2 uses bit replication. Its presenter chooses compatible scene pairs, computes per-entry times for look-ahead and discards predictions on cuts. The engine converts entries, blends them and builds the output table.
+- Dave imports one palette per mode for both classic output and scene art. The previous VGA path treated values up to 63 as full byte values. The corrected expansion uses `floor(c * 255 / 63)`, matching `dave_recon/tools/pixels.py` and the VGA data loaded by `src/HARDWARE.C`. CGA and EGA already have eight-bit channels. Index hashes alone missed this error. The level-one comparison now also checks the palette chunks of the nine available PNGs.
+- Range rotation has synthetic coverage. Static RGBA replacements do not inherit indexed palette animation automatically. A game with dynamic sprite palettes must identify the affected art before we choose a texture update policy.
+
+[Stereo output](../include/definitive/spatial.hpp) uses a source position, camera left and logical view width at the sound event. Positions clamp at the view edges. Interpolation, pillarboxing and output resolution have no effect. The mixer and generated PCM share linear balance. At the center both channels retain full amplitude. Dave and Vlak opt into 75% spread, so the far channel at the edge keeps one quarter of the signal. Both default to mono. Pre2 retains constant-power panning in enhanced audio.
+
+- Vlak locates movement and pickup tones at the destination and crash tones at the train head. Fanfares stay centered. Select **Sound** with Tab or start with `--stereo`.
+- Dave carries the source alongside the request. The speaker changes the audible location when it starts the accepted tone. A rejected request cannot move the playing sound. Tests exercise delayed starts, interruption and resume, then compare 4,200 retraces with stereo enabled and disabled for identical rules state, indices and source PCM. Use F12 or `--stereo`.
+
+The Windows commands above passed 29/29 engine tests with SDL and 23/23 without SDL on each of MinGW and MSVC. Dave passed 17/17 with SDL, 10/10 headless and 9/9 with sibling reference sources disabled. The level-one checks still matched 944 tick heads and 943 VGA images. A 2,400-retrace run with `--interpolate --stereo` ended on the same indexed picture as the headless build. Queue depth p50/p95/p99 was 37/42/44 ms with no empty transitions or frames over 50 ms in this run. This measures queued data, excluding device latency. Pre2 passed 74/74 checks, 35 scenarios and 94 PNG comparisons. Vlak passed 3/3 with SDL and 2/2 headless, matching 54 traces and 567 captures.
+
+Raspberry Pi 5 passed 29/29 engine checks, 3/3 Vlak checks and eight selected Pre2 tests covering enhanced audio, HD tiles, models, the presenter, fades and prediction. The Pre2 selection took 209 seconds. The Windows cross-build with `cmake --build build-armv7 -j4` produced standalone palette, spatial, catalog and motion tests. All four passed on the ARMv7 tablet. Both updated APKs launched and retained their processes through app switching. No physical listening test or Android image comparison was performed.
+
 ### Next milestones
 
 | Step | Useful result | Acceptance |
@@ -991,8 +1010,9 @@ Omit `DAVE_LEVEL1` when the external capture is unavailable. Omit `DAVE_DATA` fo
 | 2. First data adapter | Vlak SCR tiles and title strip verified locally. | Synthetic tests run without the data. Promote a codec only after a compatible second consumer appears. |
 | 3. Prehistorik 2 and Vlak | Both games use the host interfaces above. | P1, P2, V1 and V4 exercised externally. Keep the existing comparators as controls. |
 | 4. Dangerous Dave 1 | Independent C11 rules, verified classic rendering and an optional scene with HD sprites. | Extend DOS comparisons to later levels, overlaps, sound waits and repeated title entries. |
-| 5. Aladdin, Secret Agent and DuckTales | Bind a real visual, inspect unbound pieces, test campaign entry and check a sound wait. | P3, S1–S2, P5 and V2 before S3–S5. G1 is optional. |
-| 6. Portability and scope review | Compare desktop and handheld input, device recovery, checkpoints and traces. Publish coverage by game and device. | V3, V5 and V6 within the supported hardware matrix. Record missing coverage explicitly. |
+| 5. Overkill feasibility check | Replay one busy combat sequence across CGA, EGA and Tandy using the [native port](https://github.com/missingno7/overkill_recon/blob/main/docs/host-port.md) as a control. | Compare layer order, actor counts, palette changes and sound events against checkpoints. Keep segmented storage and video services out of the engine. |
+| 6. Aladdin, Secret Agent and DuckTales | Bind a real visual, inspect unbound pieces, test campaign entry and check a sound wait. | P3, S1–S2, P5 and V2 before S3–S5. G1 is optional. |
+| 7. Portability and scope review | Compare desktop and handheld input, device recovery, checkpoints and traces. Publish coverage by game and device. | V3, V5 and V6 within the supported hardware matrix. Record missing coverage explicitly. |
 
 If integrating Vlak requires a renderer, a scene hierarchy or a universal game tick, simplify the interface. When two products can share input focus, entry validation, replay metadata and result isolation while keeping their own menus and campaign data, the first frontend milestone is complete.
 
