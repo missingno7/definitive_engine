@@ -2,6 +2,8 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace def {
@@ -26,6 +28,9 @@ public:
     void move(std::uint64_t id, int x, int y);
     void release(std::uint64_t id);
     void lost() { drag_.reset(); }
+    // Positions only. A host owns the settings path and layout identity.
+    std::string save() const;
+    bool restore(std::string_view positions);
 
 private:
     struct Drag {

@@ -28,10 +28,14 @@ int main() {
     layout.release(1);
     layout.finish(true);
     check(layout.hit(50, 60) == 0);
+    const auto saved = layout.save();
+    check(!layout.restore("layout-v1 10 5 0 0") && !layout.restore("layout-v1 25 25 25 25"));
+    check(!layout.restore("layout-v1 1 1") && layout.save() == saved);
     layout.begin();
     layout.reset();
     layout.finish(true);
     check(layout.boxes()[0] == start);
+    check(layout.restore(saved) && layout.hit(50, 60) == 0);
     try {
         def::TouchLayout bad({0, 0, 100, 100}, {start, start});
     } catch (const std::invalid_argument&) {

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <definitive/overlay.hpp>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -87,5 +88,37 @@ void TouchLayout::move(std::uint64_t id, int x, int y) {
 void TouchLayout::release(std::uint64_t id) {
     if (drag_ && drag_->id == id)
         lost();
+}
+std::string TouchLayout::save() const {
+    std::string result = "layout-v1";
+    for (auto b : committed_) {
+        result.push_back(' ');
+        result += std::to_string(b.x);
+        result.push_back(' ');
+        result += std::to_string(b.y);
+    }
+    return result;
+}
+
+bool TouchLayout::restore(std::string_view positions) {
+    if (editing_ || positions.size() > 32 + 32 * defaults_.size())
+        return false;
+    std::istringstream input{std::string(positions)};
+    std::string schema;
+    if (!(input >> schema) || schema != "layout-v1")
+        return false;
+    auto proposed = defaults_;
+    for (auto& b : proposed)
+        if (!(input >> b.x >> b.y))
+            return false;
+    if (input >> schema)
+        return false;
+    try {
+        TouchLayout checked(safe_, std::move(proposed));
+        committed_ = std::move(checked.committed_);
+        return true;
+    } catch (const std::invalid_argument&) {
+        return false;
+    }
 }
 } // namespace def

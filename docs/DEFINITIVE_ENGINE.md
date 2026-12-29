@@ -8,7 +8,7 @@ Definitive Engine is a small native framework for modern editions of games whose
 
 **First implementation proof.** Run the same short simulation with original-style and replacement media. Swap the image and sound independently, together and during playback. Pixels and samples should change while the consumed input, state and ordered events remain identical.
 
-**Status.** A1–A7, an optional SDL3 example and the first Vlak SCR importer are executable. Targets and gates beyond the implementation record remain proposals. “Must” applies within the named milestone.
+**Status.** A1–A7, an optional SDL3 example and the Vlak SCR importer are executable. The separate Vlak integration exercises a full campaign. Targets and gates beyond the implementation record remain proposals. “Must” applies within the named milestone.
 
 | Section | Contents |
 |---|---|
@@ -751,7 +751,10 @@ ctest --test-dir build-vs -C Release --output-on-failure
 |---|---|
 | [Core](../include/definitive/core.hpp) and [bounded reads](../include/definitive/bytes.hpp) | Tick and ordinal, typed input and event values, checked slices and big-endian words. The game owns clock semantics, poll timing and simultaneous decisions. |
 | [Media](../src/media.cpp) | Immutable resources by shared ownership. CPU draws in submission order, clips, samples nearest and accepts opaque or transparent pixels. The mixer plays 48 kHz mono float one-shots. Linear balance keeps center at full gain in each channel, attenuates the opposite channel toward each side and clamps the final sum. A playing voice owns its original sample. |
-| [Touch layout](../src/overlay.cpp) | Device-independent hit tests, one captured editor pointer, safe bounds, overlap prevention, reset, cancel and apply. The permanent navigation strip stays outside the editable area. [SDL example](../examples/asset_demo/sdl.cpp) owns labels, hotkeys, inverse display mapping, focus and pause. |
+| [Touch layout](../src/overlay.cpp) | Device-independent hit tests, one captured editor pointer, safe bounds, overlap prevention, reset, cancel and apply. Restore validates all positions before committing. The [SDL pointer adapter](../include/definitive/sdl_pointer.hpp) converts mouse and finger coordinates and suppresses duplicate events. Hosts own navigation, labels, hotkeys, file storage, focus and pause. |
+| [Clock](../include/definitive/clock.hpp) | Accumulates nanoseconds at a rational rate with integer remainder. Each game chooses its units, advances to deadlines and decides whether to pause. |
+| [Plane expansion](../src/planar.cpp) and [indexed drawing](../src/indexed.cpp) | One to eight consecutive MSB-first planes with row padding, least significant plane first. Persistent byte indices, checked rectangular copies, opaque and XOR glyphs, explicit palette resolution. Both the SCR inspector and the separate game use the same decoder. |
+| [Pulse](../src/pulse.cpp) | Integrates a square wave over each 48 kHz sample. A new frequency resets phase. Games schedule effects, select frequencies and handle silence. |
 | [Fixture](../examples/asset_demo/game.cpp), [import](../examples/asset_demo/assets.cpp) and [verification](../examples/asset_demo/scenario.cpp) | The marker, press policy, three-step wait, media keys, one optional pack and trace schema belong to the example. There is no general archive, resampler, save system or stable runner ABI. |
 
 Pre2 `src/app/overlay.hpp`, `touch_editor.hpp` and `touch_controls.hpp` separate model, drawing and host input but also encode specific settings, level selection, flight and strike rules. Share editing behavior first. Keep action availability, layouts and persistence policy with each product. A second client should test normalized anchors on rotation, scale and opacity edits, automatic release on focus change and preservation of a menu binding before extracting a settings service.
@@ -778,7 +781,15 @@ $scr = '.\build-final\examples\vlak_scr\vlak_scr.exe'
 python -B tests/check_vlak.py $scr $src
 ```
 
-The optional [independent Python check](../tests/check_vlak.py) expands bit strings and compares every index with the CLI. Local upstream a1c70e8 yielded 156 tiles plus one title strip, 44,032 matching indices. SHA-256 over sorted relative paths, each followed by a zero byte and the corresponding input bytes, was `8208c42a1ee54a59c08345b2f15bb234c35cf6eef9e0d62d216b4470a81261a4`. No original SCR files or decoded output are included. This establishes index decoding only. P2 still needs the native game slice and replay control.
+The optional [independent Python check](../tests/check_vlak.py) expands bit strings and compares every index with the CLI. Local upstream a1c70e8 yielded 156 tiles plus one title strip, 44,032 matching indices. SHA-256 over sorted relative paths, each followed by a zero byte and the corresponding input bytes, was `8208c42a1ee54a59c08345b2f15bb234c35cf6eef9e0d62d216b4470a81261a4`. No original SCR files or decoded output are included.
+
+#### First external game
+
+The sibling `vlak_definitive` project links `def::engine` and owns the 51 scenes, rules, time policies, input queue, sound sequences, menus and comparison tools. It imports the supplied `vlak_c/dos/VLAKDATA.C` at build time. The engine includes no campaign or original art. The first 128 glyphs in [font8.inc](../src/font8.inc) come from `pre2_definitive/src/app/vga_font8x8.hpp` at e1fdcad. The source identifies the fntcol16.zip font as public domain via SeaBIOS `vgasrc/vgafonts.c` at f93d9a49f7f1e6a90d1831fc415424d38681ea4e. The solid block is generated.
+
+P2 uses the existing 55 ms verification clock and compares ordered binary events and the final state against both the instrumented ASM and DOS C controls. The 47 original cases, six campaign segments and one uninterrupted run all matched. The last case used larger input buffers in temporary copies of the test drivers. The live game uses millisecond deadlines at 1,193,182 / 65,536 ticks per second with scene setup delays. V1 replay compared all published commands and final game state at 60 Hz, 120 Hz and irregular intervals including repeated deadlines. Two independent capture scripts matched all 567 indexed frames at observed step boundaries. Physical display timing and speaker response remain unmeasured.
+
+With the external game changes, MinGW Debug and MSVC Release each pass 10/10 headless checks. MinGW Release with SDL passes 11/11. [Native tests](../tests/native.cpp) cover fractional rates, padded planes, indexed drawing and pulse phase. The shared clock and stamps leave game-specific replay formats in their own test tools. Use the second game to decide how much more of the runner can be shared.
 
 ### Next milestones
 
@@ -786,7 +797,7 @@ The optional [independent Python check](../tests/check_vlak.py) expands bit stri
 |---|---|---|
 | 1. Interactive sample | Implemented with independent switches and a layout editor. | Automated checks above. Manual playback and physical touch remain open. |
 | 2. First data adapter | Vlak SCR tiles and title strip verified locally. | Synthetic tests run without the data. Promote a codec only after a compatible second consumer appears. |
-| 3. Prehistorik 2 and Vlak | Reuse the runner across two different clocks. Start with opt-in adapters in the engine workspace. | P1, P2, V1 and V4, with both existing comparators retained as controls. |
+| 3. Prehistorik 2 and Vlak | Vlak now exercises P2 and V1 externally. Integrate the second clock with Prehistorik 2. | P1, cross-game reuse and V4 remain open. Retain both existing comparators. |
 | 4. Dangerous Dave | Exercise a C core, long steps and poll-based input. | P4 and V2. |
 | 5. Aladdin, Secret Agent and DuckTales | Bind a real visual, inspect unbound pieces, test campaign entry and check a sound wait. | P3, S1–S2, P5 and V2 before S3–S5. G1 is optional. |
 | 6. Portability and scope review | Compare desktop and handheld input, device recovery, checkpoints and traces. Publish coverage by game and device. | V3, V5 and V6 within the supported hardware matrix. Record missing coverage explicitly. |

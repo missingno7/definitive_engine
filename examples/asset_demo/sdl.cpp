@@ -3,6 +3,7 @@
 #include <SDL3/SDL_main.h>
 #include <algorithm>
 #include <definitive/overlay.hpp>
+#include <definitive/sdl_pointer.hpp>
 #include <iostream>
 #include <memory>
 #include <string_view>
@@ -104,39 +105,15 @@ struct Controls {
             if (!e.key.repeat && focused)
                 key(e.key.key);
             break;
-        case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        case SDL_EVENT_MOUSE_BUTTON_UP:
-            if (e.button.which == SDL_TOUCH_MOUSEID || e.button.button != SDL_BUTTON_LEFT)
-                break;
-            check(SDL_ConvertEventToRenderCoordinates(renderer, &e));
-            if (e.type == SDL_EVENT_MOUSE_BUTTON_UP)
-                layout.release(0);
-            else if (focused)
-                down(0, int(e.button.x), int(e.button.y));
-            break;
-        case SDL_EVENT_MOUSE_MOTION:
-            if (e.motion.which == SDL_TOUCH_MOUSEID)
-                break;
-            check(SDL_ConvertEventToRenderCoordinates(renderer, &e));
-            layout.move(0, int(e.motion.x), int(e.motion.y));
-            break;
-        case SDL_EVENT_FINGER_DOWN:
-        case SDL_EVENT_FINGER_UP:
-        case SDL_EVENT_FINGER_CANCELED:
-        case SDL_EVENT_FINGER_MOTION: {
-            if (e.tfinger.touchID == SDL_MOUSE_TOUCHID)
-                break;
-            check(SDL_ConvertEventToRenderCoordinates(renderer, &e));
-            int x = int(e.tfinger.x), y = int(e.tfinger.y);
-            auto id = e.tfinger.fingerID;
-            if (e.type == SDL_EVENT_FINGER_DOWN && focused)
-                down(id, x, y);
-            else if (e.type == SDL_EVENT_FINGER_MOTION)
-                layout.move(id, x, y);
-            else
-                layout.release(id);
-            break;
-        }
+        default:
+            if (auto p = def::sdl::pointer(renderer, e)) {
+                if (p->phase == def::sdl::Phase::down && focused)
+                    down(p->id, p->x, p->y);
+                else if (p->phase == def::sdl::Phase::move)
+                    layout.move(p->id, p->x, p->y);
+                else
+                    layout.release(p->id);
+            }
         }
     }
 };
