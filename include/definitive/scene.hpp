@@ -216,30 +216,17 @@ struct SceneSample {
     std::vector<PresentedObject> objects;
 };
 
-// Sample only objects present at the newer publication. Identity, epoch, parent changes and
-// explicit cuts prevent interpolation. Asset selection and drawing remain with the client.
-inline SceneSample sample_scene(const SceneSnapshot& previous, const SceneSnapshot& current, double alpha) {
-    const PoseSampler sampler = sample_pose(previous.camera(), current.camera(), alpha, 0,
-                                            previous.epoch() != current.epoch() || current.discontinuity());
-    SceneSample out{current.epoch(), sampler.camera, {}};
-    std::vector<Point2> local;
-    local.reserve(current.objects().size());
-    for (const auto& object : current.objects()) {
-        Point2 p = object.position;
-        if (!sampler.cut && !object.discontinuity) {
-            const auto* from = previous.find(object.id);
-            if (from && from->parent == object.parent)
-                p = sample_position(from->position, p, sampler.alpha);
-        }
-        local.push_back(p);
-    }
+namespace detail {
+template <class Position>
+SceneSample resolve_scene(const SceneSnapshot& current, Point2 camera, Position position) {
+    SceneSample out{current.epoch(), camera, {}};
     out.objects.reserve(current.objects().size());
     std::vector<Point2> resolved(current.objects().size());
     std::vector<unsigned char> done(current.objects().size());
     auto resolve = [&](auto&& self, std::size_t i) -> Point2 {
         if (done[i])
             return resolved[i];
-        Point2 p = local[i];
+        Point2 p = position(current.objects()[i]);
         if (current.objects()[i].parent) {
             const auto* parent_object = current.find(*current.objects()[i].parent);
             const auto parent = static_cast<std::size_t>(parent_object - current.objects().data());
@@ -255,6 +242,22 @@ inline SceneSample sample_scene(const SceneSnapshot& previous, const SceneSnapsh
         out.objects.push_back({object.id, object.asset, object.size, resolve(resolve, i)});
     }
     return out;
+}
+} // namespace detail
+
+// Sample only objects present at the newer publication. Identity, epoch, parent changes and
+// explicit cuts prevent interpolation. Asset selection and drawing remain with the client.
+inline SceneSample sample_scene(const SceneSnapshot& previous, const SceneSnapshot& current, double alpha) {
+    const PoseSampler sampler = sample_pose(previous.camera(), current.camera(), alpha, 0,
+                                            previous.epoch() != current.epoch() || current.discontinuity());
+    return detail::resolve_scene(current, sampler.camera, [&](const VisualObject& object) {
+        if (!sampler.cut && !object.discontinuity) {
+            const auto* from = previous.find(object.id);
+            if (from && from->parent == object.parent)
+                return sample_position(from->position, object.position, sampler.alpha);
+        }
+        return object.position;
+    });
 }
 
 } // namespace def

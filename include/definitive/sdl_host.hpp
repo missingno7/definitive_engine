@@ -27,10 +27,24 @@ inline AppEvent app_event(Uint32 type) {
         return AppEvent::other;
     }
 }
+namespace detail {
+// Measure only the blocking present call. A slow simulation, compilation of a
+// new texture or a single window resize must not change the pacing policy.
+struct PresentWaits {
+    unsigned consecutive{};
+    bool stalled(Uint64 ns) {
+        consecutive = ns >= 100'000'000 ? consecutive + 1 : 0;
+        return consecutive == 3;
+    }
+};
+} // namespace detail
+
 class Display {
     std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window_{nullptr, SDL_DestroyWindow};
     std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer_{nullptr, SDL_DestroyRenderer};
     bool vsync_ = false;
+    bool monitor_waits_ = false;
+    detail::PresentWaits waits_;
 
 public:
     Display(const char* title, int w, int h, int min_w, int min_h, bool vsync, SDL_WindowFlags flags = 0) {
@@ -49,12 +63,34 @@ public:
     SDL_Renderer* renderer() const { return renderer_.get(); }
     bool vsync() const { return vsync_; }
     void set_vsync(bool on) {
+        waits_ = {};
         vsync_ = SDL_SetRenderVSync(renderer(), on ? 1 : 0) && on;
         const char* driver = SDL_GetCurrentVideoDriver();
         if (driver && (SDL_strcmp(driver, "dummy") == 0 || SDL_strcmp(driver, "offscreen") == 0))
             vsync_ = false;
         if (!vsync_)
             SDL_ClearError();
+        const char* backend = SDL_GetRendererName(renderer());
+        monitor_waits_ = vsync_ && backend && SDL_strcmp(backend, "direct3d11") == 0;
+    }
+    bool present() {
+        if (!monitor_waits_)
+            return SDL_RenderPresent(renderer());
+        const auto start = SDL_GetTicksNS();
+        if (!SDL_RenderPresent(renderer()))
+            return false;
+        if (waits_.stalled(SDL_GetTicksNS() - start)) {
+            // Some Windows sessions block for ~250 ms per swap even on an
+            // empty frame. Use host pacing until the next explicit request.
+            monitor_waits_ = false;
+            if (SDL_SetRenderVSync(renderer(), 0)) {
+                vsync_ = false;
+                SDL_Log("Repeated Direct3D 11 present stalls, using host pacing");
+            } else {
+                SDL_Log("Cannot disable stalled vsync: %s", SDL_GetError());
+            }
+        }
+        return true;
     }
     static bool fullscreen(SDL_Window* window, bool on) {
         if (on)

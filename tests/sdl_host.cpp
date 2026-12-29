@@ -7,6 +7,10 @@ struct Device {
 
 int main() {
     using namespace def::sdl;
+    detail::PresentWaits waits;
+    if (waits.stalled(254'000'000) || waits.stalled(16'000'000) || waits.stalled(254'000'000) ||
+        waits.stalled(254'000'000) || !waits.stalled(254'000'000))
+        return 8;
     if (app_event(SDL_EVENT_WINDOW_CLOSE_REQUESTED) != AppEvent::quit ||
         app_event(SDL_EVENT_WINDOW_FOCUS_LOST) != AppEvent::focus_lost ||
         app_event(SDL_EVENT_RENDER_TARGETS_RESET) != AppEvent::reset)
@@ -15,7 +19,7 @@ int main() {
         return 1;
     {
         def::sdl::Display display("test", 320, 200, 80, 50, true, SDL_WINDOW_HIDDEN);
-        if (display.vsync())
+        if (display.vsync() || !display.present())
             return 2;
         Device device;
         def::sdl::Lifecycle life(device);

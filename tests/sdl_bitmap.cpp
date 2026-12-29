@@ -23,10 +23,14 @@ int main() {
     auto indexed = indexed_sheet(path, {1, 1, 1}, 2);
     auto rgba = opaque_sheet(path, {1, 1, 1}, 2);
     auto wrong = indexed_sheet(path, {1, 2, 1}, 2);
+    auto cutout = cutout_bitmap(path, 1, 1, {56, 23, 45});
+    auto invalid = cutout_bitmap(path, 2, 1, {});
     std::remove(path);
     if (indexed.pixels != std::vector<std::uint8_t>{0, 1, 1, 0} || !wrong.pixels.empty())
         return 5;
     const def::Color a{56, 23, 45}, b{3, 5, 7};
     if (rgba.pixels != std::vector<def::Color>{a, b, b, a})
         return 6;
+    if (invalid || !cutout || cutout->pixel(0, 0).a != 0 || cutout->pixel(0, 1) != b)
+        return 7;
 }

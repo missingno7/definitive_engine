@@ -4,6 +4,7 @@
 #include "tiles.hpp"
 #include <SDL3/SDL.h>
 #include <memory>
+#include <utility>
 
 namespace def::sdl {
 using SurfacePtr = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>;
@@ -41,5 +42,15 @@ inline OpaqueBitmap opaque_sheet(const char* path, TileGrid grid, int max_scale)
             image.pixels[y * src->w + x] = {row[x * 4], row[x * 4 + 1], row[x * 4 + 2], 255};
     }
     return image;
+}
+
+inline std::shared_ptr<const Image> cutout_bitmap(const char* path, int width, int height, Color key) {
+    auto source = opaque_sheet(path, {width, height, 1}, 8);
+    if (!source.width)
+        return {};
+    for (auto& pixel : source.pixels)
+        if (pixel.r == key.r && pixel.g == key.g && pixel.b == key.b)
+            pixel.a = 0;
+    return std::make_shared<Image>(source.width, source.height, std::move(source.pixels));
 }
 } // namespace def::sdl
