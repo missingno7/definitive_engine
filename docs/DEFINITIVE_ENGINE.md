@@ -860,7 +860,7 @@ Physical lines include comments and blanks. For each scope count `.cpp`, `.hpp` 
 | Vlak `src/main.cpp` and `src/presentation.cpp` | 640e547 | 1,082 → 1,077 | 75 → 61 |
 | Engine `include/definitive` and `src` | 241bf0c | 1,299 → 2,505 | 27 → 76 |
 
-The combined codebase grew. The engine now contains new instrumentation, tests and optional presentation functionality. Vlak lost most of its device code but gained report hooks and retained the smoke harness. Keep new abstractions tied to observed differences in client behavior. The remaining duplicate build setup for Android fonts is a packaging concern.
+The combined codebase grew. The engine gained instrumentation, tests and optional presentation functionality. Vlak lost most of its device code but gained report hooks and retained the smoke harness. The next comparison below includes the asset and renderer code touched by the second extraction.
 
 ### Pi 5 audio measurements
 
@@ -881,7 +881,7 @@ Depth is SDL input frames before each nonempty push after the initial fill. It e
 
 [Scene snapshots](../include/definitive/scene.hpp) store read-only logical positions and sizes, camera, epoch, stable slot and generation, and local offsets relative to parent identities. Sampling preserves current publication order. A changed generation, attachment, explicit teleport or scene cut prevents blending incompatible poses. Sprite and background variants use an asset key and matching logical bounds. Texture density is independent of geometry. A future model renderer could consume the same sampled identity and pose. No model backend or replacement pack is included.
 
-Both games retain the verified framebuffer path. Pre2 `src/app/game_session.cpp` asks `src/runtime/game.cpp` to predict on a copy of the state and scheduler for up to three timer ticks. Speculative audio is discarded. `src/render/motion.cpp` handles margin handoffs, the spawner exception, the 256-pixel teleport test, the player's attached overlay and screen-space exclusions. Aladdin's `src/app/presentation.cpp` groups animation pieces by actor anchor. These examples justify keeping prediction and identity policy in the game. The generic sampler is tested independently and does not replace either renderer.
+Both games retain the verified framebuffer path. Pre2 `src/app/game_session.cpp` asks `src/runtime/game.cpp` to predict on a copy of the state and scheduler for up to three timer ticks. Speculative audio is discarded. Aladdin's `src/app/presentation.cpp` groups animation pieces by actor anchor. These examples justify keeping prediction and identity policy in the game.
 
 Set `DEF_DEBUG=1` for the live timing bar. Set `DEF_REPORT` to a separate writable file for each run. [Diagnostics](../src/diagnostics.cpp) records event counts, stalls, replay service points, audio startup, empty transitions, and timings for input, simulation, audio, render, queue and replay. Millisecond percentile buckets round down and saturate at 512. Maxima retain nanoseconds. Render includes present waits. Queue is sampled depth. Vlak can advance during input dispatch, so stage durations can overlap. Use [audio_report.py](../tools/audio_report.py) for exact per-push percentiles and recovery. The recovery timestamp is the first sample after the last excursion, with at least one second of subsequent observations. Zero means no excursion.
 
@@ -894,6 +894,56 @@ python3 definitive_engine/tools/audio_report.py --rate 48000 audio.csv
 
 Windows passed 16/16 headless tests with MinGW and MSVC, 20/20 with SDL under MinGW, 74/74 Pre2 checks and 3/3 Vlak checks. Pre2 passed 35 scenarios and eight screen comparisons within tolerance (at most four outliers in 640,200 pixels). Vlak matched 54 traces and 567 captures. On Pi, 20/20 engine, 5/5 selected Pre2 and 3/3 Vlak checks passed. All four 120 Hz replay traces matched Windows after newline normalization. The Pi menu readback matched all 3,686,400 pixels. SDL still logged a CRTC restore warning, with identical `kmsprint` output before and after. On Android ARMv7 both apps retained their process through backgrounding. The Pre2 settings screenshot matched across an app switch and a touch selected the Window tab afterwards.
 
+### Shared indexed assets and live motion
+
+The common format is an in-memory [indexed bitmap or fixed-size tile array](../include/definitive/bitmap.hpp). A byte identifies a color in a palette selected at draw time. Index zero can be opaque in a logo and transparent in a foreground pass. The [plane decoder](../include/definitive/planar.hpp) accepts consecutive or separately stored planes, checks stride and length, and skips row padding. Both clients use the same tile-major decoder for 16×16 four-plane tiles. No archive schema or disk cache is required.
+
+| Consumer | Converted once | Kept by the game |
+|---|---|---|
+| Vlak `tools/import.py`, `src/art.cpp` | The build checks the source export and emits arrays. The first picture loads 156 tiles and the 256×16 title strip into a shared read-only catalog. | Tile IDs, partial title draws, last writer per 8×8 cell, XOR text and discrete movement. |
+| Pre2 `src/assets`, `src/render/screens.cpp` | Level, shared and foreground graphics, font blocks, pictures, split intro and padded sprite rows use the common decoder. [Indexed copies](../src/indexed.cpp) clip screen pictures and the scrolling game-over strip. | SQZ, six-bit palettes, masks, anchors, level semantics and the original byte windows for sprite draws that cross frame boundaries. |
+| Both HD paths | [SDL bitmap import](../include/definitive/sdl_bitmap.hpp) preserves indices or resolves opaque color. [TileReplacement](../include/definitive/tiles.hpp) validates the grid and density before replacing the previous sheet. | Pre2 supplies visibility and its live palette at 2–4×. Vlak supplies coverage and true-color tiles at 2–6×. |
+
+[FrameHistory](../include/definitive/frame_history.hpp) stores committed pictures and one optional prediction. It brackets a requested presentation time in the game's own time type, holds the oldest frame during startup, forgets predictions on publication and resets on time reversal. Pre2 retains 32 distinct pictures. Palette and HUD updates can share the timestamp of a simulation view. The game recognizes repeats and preserves the original palette transition when refreshing metadata.
+
+[Pose sampling](../include/definitive/scene.hpp) is used directly by Pre2 `src/render/motion.cpp` and the optional scene sampler. The game can keep its own scene records. Pre2 chooses 65,536 subdivisions, an inclusive 256-pixel motion limit, margin handoffs, spawner exclusions and which objects are screen-relative. In delayed mode the newer picture supplies discrete content after alpha zero. At alpha zero the old camera stays with the old picture even on a cut. Prediction keeps the older world and may show the player's next animation frame even at rest. The attached overlay follows the player's displacement. Vlak uses no prediction or motion smoothing.
+
+Both clients use the [menu cursor and hit tests](../include/definitive/menu.hpp), [filter choices](../include/definitive/scaler.hpp), [SDL preference directory](../include/definitive/sdl_paths.hpp) and [Android font build](../cmake/Overlay.cmake). Existing settings files remain readable. The [optional circle solver](../include/definitive/touch_geometry.hpp) separates active Pre2 controls. Vlak keeps rectangular controls. The games decide which actions exist, which controls are active and what a menu selection changes.
+
+Physical C++ lines and SDL call sites use the method above. These scopes include unchanged files and exclude tests, CMake and generated assets.
+
+| Scope | Baseline | Lines before → after | SDL sites before → after |
+|---|---|---:|---:|
+| Engine `include`, `src` | 5e2d25e | 2,505 → 2,987 | 76 → 81 |
+| Pre2 `src/assets`, `src/app`, `src/platform`, `src/render` | 3109902 | 14,029 → 13,876 | 104 → 98 |
+| Vlak `src` | 331def9 | 1,723 → 1,713 | 61 → 56 |
+
+The clients shed 163 lines while the engine grew by 482. The added code includes validation, separate-plane support and optional adapters. Further extraction should remove a demonstrated burden on a client.
+
+#### Verification of the extraction
+
+- Windows passed 19/19 headless checks with MinGW and MSVC, 24/24 with SDL under MinGW, 74/74 Pre2 checks, 3/3 Vlak checks and 2/2 without SDL. The eight Pre2 screen readbacks had at most one outlier per 640,200 pixels. The HD test compared 36 frames and checked that a changed texel left the HUD intact.
+- Pre2 matched the independent native port at e1fdcad in all 35 scenarios, with four also run at 120 Hz and irregular intervals. The C tracer passed all 35 frame and picture comparisons with the existing exclusions, latch rules and boss08 image cutoff at 0:847. The optional presenter check compares the actual PNG bytes through SHA-256, including intermediate motion, wide views, transitions and front-end screens. All 94 matched. Vlak matched 54/54 original traces and 567/567 EGA captures, including the uninterrupted 51-scene run in the trace suite.
+- Raspberry Pi 5 passed 24/24 engine tests, 3/3 Vlak tests and five selected Pre2 tests (HD, models, presenter, prediction pictures and response). The same 94 PNGs matched Windows. The Pi build used the previous SDL 3.4.16 and SDL_ttf 3.2.2 shared libraries. On the ARMv7 tablet both debug APKs installed, reached gameplay activities and retained their processes through an app switch. These checks cover launch and resume on Android. Pixel parity there remains unmeasured for this revision.
+
+Run from the engine directory with the adjacent clients configured as in their READMEs. The independent Pre2 build must use the unmodified reference checkout. The adapter writes its outputs to the client build tree.
+
+```powershell
+cmake --build build-final -j6
+ctest --test-dir build-final --output-on-failure --no-tests=error
+cmake --build build-msvc --config Release -j1 -- /nodeReuse:false
+ctest --test-dir build-msvc -C Release --output-on-failure --no-tests=error
+cmake --build build-sdl -j6
+ctest --test-dir build-sdl --output-on-failure --no-tests=error
+cmake --build ../pre2_engine/build/native -j6
+ctest --test-dir ../pre2_engine/build/native -j6 --output-on-failure --no-tests=error
+cmake --build ../pre2_engine/build/reference --target pre2-headless pre2-ref-trace pre2-presenter-probe -j6
+python -B ../pre2_engine/verification/engine.py --all --presentation
+cmake --build ../vlak_definitive/build-release -j6
+ctest --test-dir ../vlak_definitive/build-release --output-on-failure --no-tests=error
+python -B ../vlak_definitive/tools/verify.py ../vlak_definitive/build-release --screens ../vlak_sdl
+```
+
 ### Next milestones
 
 | Step | Useful result | Acceptance |
@@ -901,7 +951,7 @@ Windows passed 16/16 headless tests with MinGW and MSVC, 20/20 with SDL under Mi
 | 1. Interactive sample | Implemented with independent switches and a layout editor. | Automated checks above. Manual playback and physical touch remain open. |
 | 2. First data adapter | Vlak SCR tiles and title strip verified locally. | Synthetic tests run without the data. Promote a codec only after a compatible second consumer appears. |
 | 3. Prehistorik 2 and Vlak | Both games use the host interfaces above. | P1, P2, V1 and V4 exercised externally. Keep the existing comparators as controls. |
-| 4. Two-client follow-up | Keep measuring suspend, input and audio under device changes. | Defer a third full integration. Dangerous Dave remains a later P4 and V2 candidate. |
+| 4. Next asset pilot | Try a bounded Dangerous Dave 1 import and one playable room before committing to a third port. | Check P4 and V2 against independent evidence. Use Overkill to test scrolling and Aladdin to test composite actors when those questions become relevant. |
 | 5. Aladdin, Secret Agent and DuckTales | Bind a real visual, inspect unbound pieces, test campaign entry and check a sound wait. | P3, S1–S2, P5 and V2 before S3–S5. G1 is optional. |
 | 6. Portability and scope review | Compare desktop and handheld input, device recovery, checkpoints and traces. Publish coverage by game and device. | V3, V5 and V6 within the supported hardware matrix. Record missing coverage explicitly. |
 

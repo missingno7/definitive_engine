@@ -1,5 +1,5 @@
-Portions of the audio output, queue control, window and settings code are
-adapted from the application and platform layers of Prehistorik 2 Definitive
+Portions of the audio output, queue control, window, presentation history,
+motion, touch and settings code are adapted from Prehistorik 2 Definitive
 (e1fdcad, LICENSE part 2). The following notice applies to those portions.
 
 Copyright (c) 2026 missingno7

@@ -3,6 +3,7 @@
 #include <functional>
 #include <span>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace def {
@@ -61,4 +62,34 @@ void expand_tiles(TileGrid grid, int scale, int w, int h, std::span<const Pixel>
             }
         }
 }
+
+// A loaded replacement binds a sheet to its logical grid. A rejected reload
+// leaves the last good sheet available. Visibility and palette remain live.
+template <class Texel> class TileReplacement {
+public:
+    bool load(TileGrid grid, int max_scale, int w, int h, std::vector<Texel> pixels) {
+        const int density = grid.factor(w, h, max_scale);
+        if (!density || pixels.size() != std::size_t(w) * h)
+            return false;
+        grid_ = grid;
+        scale_ = density;
+        sheet_ = std::move(pixels);
+        return true;
+    }
+
+    int scale() const { return scale_; }
+
+    template <class Pixel, class Map, class Resolve>
+    void render(int w, int h, const std::vector<Pixel>& original, Map map, Resolve resolve,
+                std::vector<Pixel>& output) const {
+        if (sheet_.empty())
+            throw std::logic_error("missing art sheet");
+        expand_tiles<Pixel, Texel>(grid_, scale_, w, h, original, sheet_, map, resolve, output);
+    }
+
+private:
+    TileGrid grid_{};
+    int scale_ = 1;
+    std::vector<Texel> sheet_;
+};
 } // namespace def

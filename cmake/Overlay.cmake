@@ -1,6 +1,14 @@
 # Opt in per executable. The headless library does not discover SDL or fonts.
 function(def_overlay target)
     find_package(SDL3 3.2 CONFIG REQUIRED)
+    if(ANDROID AND TTF_SOURCE AND NOT TARGET SDL3_ttf::SDL3_ttf)
+        # Use the client's shared/static selection for its Android package.
+        set(SDLTTF_VENDORED ON CACHE BOOL "")
+        set(SDLTTF_HARFBUZZ OFF CACHE BOOL "")
+        set(SDLTTF_PLUTOSVG OFF CACHE BOOL "")
+        set(SDLTTF_SAMPLES OFF CACHE BOOL "")
+        add_subdirectory("${TTF_SOURCE}" ttf EXCLUDE_FROM_ALL)
+    endif()
     if(NOT TARGET SDL3_ttf::SDL3_ttf)
         find_package(SDL3_ttf 3.2 CONFIG REQUIRED)
     endif()

@@ -34,6 +34,64 @@ struct Point2 {
     bool operator==(const Point2&) const = default;
 };
 
+// Shared scalar and point sampling primitives also serve games whose published scenes contain
+// legacy-specific matching rules. Identity matching and attachment policy stay with each game.
+inline double sample_alpha(double alpha, std::uint32_t steps = 0) {
+    if (!std::isfinite(alpha))
+        throw std::invalid_argument("invalid interpolation fraction");
+    alpha = std::clamp(alpha, 0.0, 1.0);
+    return steps > 0 ? std::round(alpha * steps) / steps : alpha;
+}
+
+inline bool within_motion_distance(Point2 from, Point2 to,
+                                   double maximum_distance = std::numeric_limits<double>::infinity()) {
+    if (!(maximum_distance >= 0))
+        throw std::invalid_argument("invalid motion distance");
+    const double dx = to.x - from.x, dy = to.y - from.y;
+    return dx * dx + dy * dy <= maximum_distance * maximum_distance;
+}
+
+inline Point2 sample_position(Point2 from, Point2 to, double alpha) {
+    alpha = sample_alpha(alpha);
+    const double dx = to.x - from.x, dy = to.y - from.y;
+    return {from.x + dx * alpha, from.y + dy * alpha};
+}
+
+// An attachment keeps the offset authored in the displayed frame, even when
+// a new animation changes that offset between publications.
+inline Point2 follow_anchor(Point2 child, Point2 anchor, Point2 presented_anchor) {
+    return {child.x + (presented_anchor.x - anchor.x), child.y + (presented_anchor.y - anchor.y)};
+}
+
+// A prediction retains the older picture on cuts and can approach alpha 1
+// without switching to the predicted sprite list.
+enum class SampleEndpoint { Previous, Current };
+
+struct PoseSampler {
+    double alpha = 0;
+    bool active = false;
+    bool cut = false;
+    Point2 camera;
+
+    std::optional<Point2> motion(Point2 from, Point2 to, double maximum_distance) const {
+        if (!active || from == to || !within_motion_distance(from, to, maximum_distance))
+            return std::nullopt;
+        return sample_position(from, to, alpha);
+    }
+};
+
+inline PoseSampler sample_pose(Point2 previous_camera, Point2 current_camera, double alpha,
+                               std::uint32_t alpha_steps, bool cut,
+                               SampleEndpoint endpoint = SampleEndpoint::Current) {
+    alpha = sample_alpha(alpha, alpha_steps);
+    const bool active = !cut && alpha > 0 && (endpoint == SampleEndpoint::Previous || alpha < 1);
+    Point2 camera =
+        endpoint == SampleEndpoint::Previous || (alpha == 0 && !cut) ? previous_camera : current_camera;
+    if (active)
+        camera = sample_position(previous_camera, current_camera, alpha);
+    return {alpha, active, cut, camera};
+}
+
 struct LogicalSize {
     double width = 0;
     double height = 0;
@@ -99,28 +157,31 @@ public:
         : epoch_(epoch), camera_(camera), objects_(std::move(objects)), discontinuity_(discontinuity) {
         if (!finite(camera_))
             throw std::invalid_argument("invalid scene camera");
-        std::unordered_map<VisualId, std::size_t, VisualIdHash> index;
-        index.reserve(objects_.size());
+        index_.reserve(objects_.size());
         for (std::size_t i = 0; i < objects_.size(); ++i) {
             const auto& object = objects_[i];
             if (!finite(object.position) || !std::isfinite(object.size.width) ||
                 !std::isfinite(object.size.height) || object.size.width < 0 || object.size.height < 0)
                 throw std::invalid_argument("invalid visual object");
-            if (!index.emplace(object.id, i).second)
+            if (!index_.emplace(object.id, i).second)
                 throw std::invalid_argument("duplicate visual identity");
         }
         for (const auto& object : objects_)
-            if (object.parent && !index.contains(*object.parent))
+            if (object.parent && !index_.contains(*object.parent))
                 throw std::invalid_argument("missing attachment parent");
         std::vector<unsigned char> marks(objects_.size());
         for (std::size_t i = 0; i < objects_.size(); ++i)
-            visit(i, index, marks);
+            visit(i, index_, marks);
     }
 
     std::uint64_t epoch() const { return epoch_; }
     Point2 camera() const { return camera_; }
     std::span<const VisualObject> objects() const { return objects_; }
     bool discontinuity() const { return discontinuity_; }
+    const VisualObject* find(VisualId id) const {
+        const auto found = index_.find(id);
+        return found == index_.end() ? nullptr : &objects_[found->second];
+    }
 
 private:
     static bool finite(Point2 p) { return std::isfinite(p.x) && std::isfinite(p.y); }
@@ -139,6 +200,7 @@ private:
     Point2 camera_;
     std::vector<VisualObject> objects_;
     bool discontinuity_;
+    std::unordered_map<VisualId, std::size_t, VisualIdHash> index_;
 };
 
 struct PresentedObject {
@@ -157,32 +219,17 @@ struct SceneSample {
 // Sample only objects present at the newer publication. Identity, epoch, parent changes and
 // explicit cuts prevent interpolation. Asset selection and drawing remain with the client.
 inline SceneSample sample_scene(const SceneSnapshot& previous, const SceneSnapshot& current, double alpha) {
-    if (!std::isfinite(alpha))
-        throw std::invalid_argument("invalid interpolation fraction");
-    alpha = std::clamp(alpha, 0.0, 1.0);
-    const bool cut = previous.epoch() != current.epoch() || current.discontinuity();
-    const auto mix = [alpha](double a, double b) { return a + (b - a) * alpha; };
-    SceneSample out{current.epoch(),
-                    cut ? current.camera()
-                        : Point2{mix(previous.camera().x, current.camera().x),
-                                 mix(previous.camera().y, current.camera().y)},
-                    {}};
-    std::unordered_map<VisualId, const VisualObject*, VisualIdHash> before;
-    before.reserve(previous.objects().size());
-    for (const auto& object : previous.objects())
-        before.emplace(object.id, &object);
-    std::unordered_map<VisualId, std::size_t, VisualIdHash> current_index;
-    current_index.reserve(current.objects().size());
-    for (std::size_t i = 0; i < current.objects().size(); ++i)
-        current_index.emplace(current.objects()[i].id, i);
+    const PoseSampler sampler = sample_pose(previous.camera(), current.camera(), alpha, 0,
+                                            previous.epoch() != current.epoch() || current.discontinuity());
+    SceneSample out{current.epoch(), sampler.camera, {}};
     std::vector<Point2> local;
     local.reserve(current.objects().size());
     for (const auto& object : current.objects()) {
         Point2 p = object.position;
-        if (!cut && !object.discontinuity) {
-            const auto it = before.find(object.id);
-            if (it != before.end() && it->second->parent == object.parent)
-                p = {mix(it->second->position.x, p.x), mix(it->second->position.y, p.y)};
+        if (!sampler.cut && !object.discontinuity) {
+            const auto* from = previous.find(object.id);
+            if (from && from->parent == object.parent)
+                p = sample_position(from->position, p, sampler.alpha);
         }
         local.push_back(p);
     }
@@ -194,7 +241,8 @@ inline SceneSample sample_scene(const SceneSnapshot& previous, const SceneSnapsh
             return resolved[i];
         Point2 p = local[i];
         if (current.objects()[i].parent) {
-            const auto parent = current_index.at(*current.objects()[i].parent);
+            const auto* parent_object = current.find(*current.objects()[i].parent);
+            const auto parent = static_cast<std::size_t>(parent_object - current.objects().data());
             const Point2 base = self(self, parent);
             p.x += base.x;
             p.y += base.y;

@@ -19,6 +19,14 @@ using namespace def;
 } // namespace
 
 int main() try {
+    require(near(sample_alpha(-1, 65536), 0) && near(sample_alpha(2, 65536), 1),
+            "shared sampling clamps its fraction");
+    require(near(sample_alpha(0.333333, 65536), 21845.0 / 65536.0), "shared sampling quantizes fractions");
+    const Point2 shared_position = sample_position({4, -2}, {12, 6}, 0.25);
+    require(near(shared_position.x, 6) && near(shared_position.y, 0), "shared point sampler");
+    require(within_motion_distance({0, 0}, {3, 4}, 5) && !within_motion_distance({0, 0}, {3, 4}, 4.9),
+            "shared teleport distance policy");
+
     const VisualId root{1, 7}, reused{1, 8}, attached{2, 1};
     SceneSnapshot before(
         3, {100, 50},
@@ -44,6 +52,12 @@ int main() try {
     require(near(sample_scene(before, object_cut, 0.5).objects[0].position.x, 18), "object discontinuity");
     SceneSnapshot scene_cut(3, {110, 56}, {{root, 10, {16, 24}, {18, 22}, {}, false}}, true);
     auto cut = sample_scene(before, scene_cut, 0.5);
+    require(sample_scene(before, scene_cut, 0).camera == scene_cut.camera(), "cut keeps current picture");
+    const auto ahead = sample_pose({1, 5}, {11, 25}, 1, 65536, false, SampleEndpoint::Previous);
+    require(ahead.active && ahead.camera == Point2{11, 25} && !ahead.motion({}, {257, 0}, 256) &&
+                ahead.motion({}, {256, 0}, 256) == Point2{256, 0},
+            "prediction and inclusive teleport limit");
+    require(follow_anchor({8, 3}, {4, 1}, {5.5, 2}) == Point2{9.5, 4}, "preserve attachment offset");
     require(cut.camera == scene_cut.camera() && near(cut.objects[0].position.x, 18), "scene discontinuity");
     SceneSnapshot new_epoch(4, {110, 56}, {{root, 10, {16, 24}, {18, 22}, {}, false}});
     require(near(sample_scene(before, new_epoch, 0.5).objects[0].position.x, 18), "epoch cut");

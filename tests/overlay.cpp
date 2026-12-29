@@ -1,4 +1,6 @@
+#include <array>
 #include <definitive/overlay.hpp>
+#include <definitive/touch_geometry.hpp>
 #include <stdexcept>
 
 int main() {
@@ -76,10 +78,22 @@ int main() {
     layout.finish(false);
     check(layout.save() == v2 && !layout.restore("layout-v2 70 0 80 120 0 50 50 100 0"));
     check(layout.save() == v2);
+    bool rejected_overlap = false;
     try {
         def::TouchLayout bad({0, 0, 100, 100}, {start, start});
     } catch (const std::invalid_argument&) {
-        return 0;
+        rejected_overlap = true;
     }
-    return 1;
+    check(rejected_overlap);
+    std::array<def::touch::Circle, 2> circles{{{10, 10, 8}, {10, 10, 8}}};
+    const std::array<bool, 2> active{true, true};
+    check(def::touch::overlaps(circles[0], circles[1]));
+    check(def::touch::clamp_inside({-20, 200, 8}, 100, 100).x == 8);
+    std::array<bool, 2> pushed{};
+    check(def::touch::separate(circles, active, 100, 100, 2, 300, 0.25f, pushed));
+    check(pushed[0] && pushed[1]);
+    check(!def::touch::overlaps(circles[0], circles[1]));
+    check(!def::touch::separate(circles, active, 10, 10, 2, 300, 0.25f));
+    check(!def::touch::separate(circles, active, 18, 18, 2, 300, 0.25f));
+    return 0;
 }

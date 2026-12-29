@@ -43,10 +43,19 @@ void contour(int w, int h, std::span<const Color> src, std::span<Color> dst) {
                 }
         }
 }
-constexpr std::array modes{Scaler{"Nearest", 1, Sampling::nearest}, Scaler{"Linear", 1, Sampling::linear},
-                           Scaler{"Pixel art", 2, Sampling::linear, crisp},
-                           Scaler{"Contour 3x", 3, Sampling::nearest, contour}};
+constexpr std::array modes{
+    Scaler{"Nearest", 1, Sampling::nearest, nullptr, "Keeps sharp pixel edges."},
+    Scaler{"Linear", 1, Sampling::linear, nullptr, "Blends adjacent pixels."},
+    Scaler{"Pixel art", 2, Sampling::linear, crisp, "Softens edges between pixels."},
+    Scaler{"Contour 3x", 3, Sampling::nearest, contour, "Rounds corners using nearby colours."}};
+static_assert(modes.size() == std::size(filter_keys));
 } // namespace
+std::optional<Filter> parse_filter(std::string_view text) {
+    for (std::size_t i = 0; i < modes.size(); ++i)
+        if (text == filter_keys[i] || text == modes[i].name)
+            return static_cast<Filter>(i);
+    return std::nullopt;
+}
 std::span<const Scaler> scalers() { return modes; }
 const Scaler& scaler(Filter filter) { return modes.at(static_cast<std::size_t>(filter)); }
 std::span<const Color> prepare(const Scaler& s, int w, int h, std::span<const Color> pixels,

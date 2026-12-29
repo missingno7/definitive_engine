@@ -1,5 +1,7 @@
 #include <algorithm>
+#include <definitive/bitmap.hpp>
 #include <definitive/indexed.hpp>
+#include <functional>
 #include <stdexcept>
 
 namespace def {
@@ -20,12 +22,27 @@ Indexed::Indexed(int w, int h) : w_(w), h_(h) {
     data_.resize(w * h);
 }
 
-void Indexed::blit(int x, int y, int w, int h, ByteView src, int stride) {
-    if (w <= 0 || h <= 0 || x < 0 || y < 0 || x > w_ - w || y > h_ - h || stride < w || stride > 8192 ||
-        std::size_t(h - 1) * stride + w > src.size())
+void copy_indexed(std::span<std::uint8_t> dst, int width, int height, int x, int y, ByteView src, int w,
+                  int h, int stride) {
+    if (width <= 0 || height <= 0 || width > 8192 || height > 8192 ||
+        dst.size() != std::size_t(width) * height || w <= 0 || h <= 0 || h > 8192 || stride < w ||
+        stride > 8192 || std::size_t(h - 1) * stride + w > src.size())
         throw std::invalid_argument("invalid indexed blit");
-    for (int row = 0; row < h; ++row)
-        std::copy_n(src.begin() + row * stride, w, data_.begin() + (y + row) * w_ + x);
+    if (x <= -w || y <= -h || x >= width || y >= height)
+        return;
+    std::less<const void*> before;
+    if (before(src.data(), dst.data() + dst.size()) && before(dst.data(), src.data() + src.size()))
+        throw std::invalid_argument("overlapping indexed blit");
+    const int left = std::max(0, -x), right = std::min(w, width - x);
+    for (int row = std::max(0, -y); row < std::min(h, height - y); ++row)
+        std::copy_n(src.data() + row * stride + left, right - left,
+                    dst.data() + (y + row) * width + (x + left));
+}
+
+void Indexed::blit(int x, int y, int w, int h, ByteView src, int stride) {
+    if (w <= 0 || h <= 0 || x < 0 || y < 0 || x > w_ - w || y > h_ - h)
+        throw std::invalid_argument("blit outside layer");
+    copy_indexed(data_, w_, h_, x, y, src, w, h, stride);
 }
 
 void Indexed::glyph(int x, int y, unsigned code, std::uint8_t ink, bool xor_ink) {
