@@ -14,6 +14,7 @@ public:
     explicit Overlay(SDL_Renderer* renderer, std::string font_path = {});
     ~Overlay();
     void update();
+    void invalidate();
     Box output() const { return output_; }
     Box safe() const { return safe_; }
     float density() const { return density_; }

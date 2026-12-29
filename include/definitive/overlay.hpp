@@ -4,6 +4,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace def {
@@ -31,7 +32,15 @@ public:
     void move(std::uint64_t id, int x, int y);
     void release(std::uint64_t id);
     void lost() { drag_.reset(); }
-    // Positions only. A host owns the settings path and layout identity.
+    // Hosts reserve essential navigation outside the editable controls.
+    int opacity() const { return (editing_ ? draft_style_ : style_).opacity; }
+    int percent(std::size_t i) const { return (editing_ ? draft_style_ : style_).items.at(i).size; }
+    bool hidden(std::size_t i) const { return (editing_ ? draft_style_ : style_).items.at(i).hidden; }
+    void set_opacity(int value);
+    void toggle(std::size_t index);
+    bool resize(std::size_t index, int percent);
+    void mirror(std::optional<std::pair<std::size_t, std::size_t>> horizontal_pair = {});
+    // A host owns the settings path and layout identity.
     std::string save() const;
     bool restore(std::string_view positions);
     // Map saved centers to the available screen area. Preserve each control's
@@ -50,6 +59,15 @@ private:
     };
     bool fits(std::size_t index, Box candidate) const;
     Box safe_;
+    struct Item {
+        int size = 100;
+        bool hidden = false;
+    };
+    struct Style {
+        int opacity = 70;
+        std::vector<Item> items;
+    };
+    Style style_, draft_style_;
     Box area_;
     double scale_ = 1;
     std::vector<Box> defaults_, committed_, draft_;

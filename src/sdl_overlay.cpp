@@ -46,14 +46,19 @@ struct Overlay::Cache {
 Overlay::Overlay(SDL_Renderer* renderer, std::string path)
     : renderer_(renderer), cache_(std::make_unique<Cache>()) {
     if (path.empty()) {
+#ifdef SDL_PLATFORM_ANDROID
+        path = "BarlowCondensed-SemiBold.ttf"; // SDL reads packaged assets by relative path.
+#else
         auto base = SDL_GetBasePath();
         require(base != nullptr);
         path = std::string(base) + "BarlowCondensed-SemiBold.ttf";
+#endif
     }
     cache_->path = std::move(path);
     update();
 }
 Overlay::~Overlay() = default;
+void Overlay::invalidate() { cache_->labels.clear(); }
 void Overlay::update() {
     int w, h;
     require(SDL_GetRenderOutputSize(renderer_, &w, &h));

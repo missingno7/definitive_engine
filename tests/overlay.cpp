@@ -51,6 +51,23 @@ int main() {
     check(layout.screen(1) == portrait && portrait.w == 80 && portrait.h == 80);
     layout.finish(false);
     check(layout.save() == saved);
+    check(layout.restore("layout-v1 0 80 80 80"));
+    layout.begin();
+    layout.set_opacity(40);
+    layout.toggle(1);
+    check(layout.resize(0, 130) && !layout.resize(0, 999));
+    layout.mirror();
+    check(layout.hit(5, 90) == 1);
+    layout.finish(true);
+    auto v2 = layout.save();
+    check(layout.restore(v2) && layout.opacity() == 40 && layout.hidden(1) && !layout.hit(5, 90));
+    check(layout.percent(0) == 130 && layout.boxes()[0].w == 26);
+    layout.begin();
+    layout.reset();
+    check(layout.opacity() == 70 && !layout.hidden(1));
+    layout.finish(false);
+    check(layout.save() == v2 && !layout.restore("layout-v2 70 0 80 120 0 50 50 100 0"));
+    check(layout.save() == v2);
     try {
         def::TouchLayout bad({0, 0, 100, 100}, {start, start});
     } catch (const std::invalid_argument&) {

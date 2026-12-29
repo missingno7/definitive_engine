@@ -1,7 +1,9 @@
 # Opt in per executable. The headless library does not discover SDL or fonts.
 function(def_overlay target)
     find_package(SDL3 3.2 CONFIG REQUIRED)
-    find_package(SDL3_ttf 3.2 CONFIG REQUIRED)
+    if(NOT TARGET SDL3_ttf::SDL3_ttf)
+        find_package(SDL3_ttf 3.2 CONFIG REQUIRED)
+    endif()
     set(root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/..")
     target_sources(${target} PRIVATE "${root}/src/sdl_overlay.cpp")
     target_link_libraries(${target} PRIVATE def::engine SDL3::SDL3 SDL3_ttf::SDL3_ttf)

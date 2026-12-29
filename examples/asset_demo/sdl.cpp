@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <definitive/overlay.hpp>
 #include <definitive/sdl_overlay.hpp>
+#include <definitive/sdl_picture.hpp>
 #include <definitive/sdl_pointer.hpp>
 #include <iostream>
 #include <memory>
@@ -23,18 +24,13 @@ template <auto destroy, class T> auto own(T* handle) {
     return std::unique_ptr<T, decltype(destroy)>(handle, destroy);
 }
 
-auto upload(SDL_Renderer* renderer, const def::Image& image) {
-    auto texture = own<SDL_DestroyTexture>(SDL_CreateTexture(
-        renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, image.width(), image.height()));
-    static_assert(sizeof(Color) == 4);
+void upload(def::sdl::Picture& texture, const def::Image& image, const def::Scaler& scaler, bool hd) {
     std::vector<Color> pixels;
     for (int y = 0; y < image.height(); ++y)
         for (int x = 0; x < image.width(); ++x)
             pixels.push_back(image.pixel(x, y));
-    check(SDL_UpdateTexture(texture.get(), nullptr, pixels.data(), image.width() * 4));
-    check(SDL_SetTextureScaleMode(texture.get(), SDL_SCALEMODE_NEAREST));
+    texture.upload(image.width(), image.height(), pixels, scaler, hd);
     check(SDL_SetTextureBlendMode(texture.get(), SDL_BLENDMODE_BLEND));
-    return texture;
 }
 
 constexpr Color aqua{99, 240, 217}, ink{9, 16, 30}, muted{142, 164, 203}, panel{35, 51, 80},
@@ -42,6 +38,7 @@ constexpr Color aqua{99, 240, 217}, ink{9, 16, 30}, muted{142, 164, 203}, panel{
 constexpr int ox = 48, oy = 44;
 
 struct Controls {
+    std::size_t filter = 0;
     Box edit{}, done{}, cancel{}, reset{}, safe{};
     double size = 1;
     int px(int n) const { return int(std::round(n * size)); }
@@ -97,6 +94,8 @@ struct Controls {
         } else {
             if (k == SDLK_A)
                 profile.art = !profile.art;
+            if (k == SDLK_F9)
+                filter = (filter + 1) % def::scalers().size();
             if (k == SDLK_S)
                 profile.sound = !profile.sound;
             if (k == SDLK_E)
@@ -184,8 +183,10 @@ struct Canvas {
         } else {
             ui.text(line, "DEFINITIVE", px(14), aqua, def::sdl::Align::left);
             line.x += px(90);
-            ui.text(line, "ASSET DEMO   /   STEP " + std::to_string(state.tick) + " OF 12", px(12), muted,
-                    def::sdl::Align::left);
+            ui.text(line,
+                    "STEP " + std::to_string(state.tick) + " OF 12    /    F9   " +
+                        std::string(def::scalers()[controls.filter].name),
+                    px(12), muted, def::sdl::Align::left);
             button(controls.edit, "[E] LAYOUT");
         }
         button(controls.layout.screen(0), controls.profile.art ? "[A] ART   HD" : "[A] ART   BASE",
@@ -218,7 +219,8 @@ int start(bool smoke) {
               << " audio=" << SDL_GetCurrentAudioDriver() << '\n';
     auto base = import_base(generate(false));
     auto hd = resolve(base, generate(true), both);
-    auto classic = upload(r, *base.rotor.image), custom = upload(r, *hd.rotor.image);
+    def::sdl::Picture classic(r), custom(r);
+    std::size_t uploaded = def::scalers().size();
     auto reference = run(single);
     Output expected;
     if (smoke)
@@ -274,6 +276,8 @@ int start(bool smoke) {
                 controls.key(SDLK_A);
                 controls.key(SDLK_S);
             }
+            if (smoke && tick >= 4 && tick <= 7)
+                controls.key(SDLK_F9);
             auto step = game.advance_to(tick);
             observed.push_back(std::move(step.front()));
             submit(observed.back().events, controls.profile.sound ? hd : base, mixer);
@@ -299,6 +303,15 @@ int start(bool smoke) {
             running = true;
         }
         const bool art = controls.profile.art;
+        if (controls.filter != uploaded) {
+            auto mode = def::scalers()[controls.filter];
+            upload(classic, *base.rotor.image, mode, false);
+            upload(custom, *hd.rotor.image, mode, true);
+            require(custom.get()->w == hd.rotor.image->width() &&
+                        classic.get()->w == base.rotor.image->width() * mode.factor,
+                    "asset resolution mismatch");
+            uploaded = controls.filter;
+        }
         canvas.render(controls, game.observe(), art ? hd : base, art ? custom.get() : classic.get());
         if (smoke &&
             ((game.observe().tick == 2 && !checked_base) || (game.observe().tick == 3 && !checked_hd))) {

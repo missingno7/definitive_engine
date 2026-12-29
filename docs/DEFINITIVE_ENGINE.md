@@ -735,7 +735,7 @@ ctest --test-dir build-sdl --output-on-failure
 .\build-sdl\examples\asset_demo\asset_sdl.exe
 ```
 
-In the interactive run, **A** switches art, **S** switches sound and **E** opens the layout editor. The buttons also accept mouse and touch. Drag either control on the frozen picture. Enter applies, R resets the draft and Escape cancels. Escape during playback exits. Changes last for the process. Each three-second cycle replays the same two presses. A switch of sound source takes effect at the next click. The default CTest smoke test uses dummy video/audio and the software renderer. The standalone smoke run opens a hidden window with system drivers, switches both sources on tick 3, checks the two hub pixels by readback and compares every submitted stereo frame and all 12 observations with the headless run.
+In the interactive run, **A** switches art, **F9** cycles picture filters, **S** switches sound and **E** opens the layout editor. The buttons also accept mouse and touch. Drag either control on the frozen picture. Enter applies, R resets the draft and Escape cancels. Escape during playback exits. Changes last for the process. Each three-second cycle replays the same two presses. A switch of sound source takes effect at the next click. The default CTest smoke test uses dummy video/audio and the software renderer. The standalone smoke run opens a hidden window with system drivers, switches both sources on tick 3, checks the two hub pixels by readback and compares every submitted stereo frame and all 12 observations with the headless run.
 
 The second toolchain used the Visual Studio multi-configuration generator.
 
@@ -763,11 +763,28 @@ ctest --test-dir build-vs -C Release --output-on-failure
 
 The SDL example and Vlak opt in through [def_overlay](../cmake/Overlay.cmake). Use the default renderer scale and viewport for the [overlay](../include/definitive/sdl_overlay.hpp) and for pointer conversion. Call `update()` after resize or a display change. Text is rasterized at its output pixel size and cached per renderer. The host chooses the panel geometry, language, colors and actions. The headless library remains independent of SDL, SDL3_ttf and the font.
 
-`TouchLayout::project` maps each saved center into the usable control area, scales extents uniformly and cancels an active drag when that transform changes. Drawing and input share the same rounded pixel bounds through `screen`, `screen_hit`, `screen_grab` and `screen_move`. The original layout-v1 format survives changes in window dimensions, DPI and game display aspect. Safe navigation stays outside the editable region.
+`TouchLayout::project` maps each saved center into the usable control area, scales extents uniformly and cancels an active drag when that transform changes. Drawing and input share the same rounded pixel bounds through `screen`, `screen_hit`, `screen_grab` and `screen_move`. Safe navigation stays outside the editable region. Keep these coordinates independent of the picture aspect, art resolution and filter.
+
+The editor holds a draft until Apply. It can resize one button to 60–160%, toggle visibility, mirror the controls with an optional left/right pair and set overall opacity to 20–100%. Hidden controls keep their space and remain selectable in the editor. A resize that cannot fit safely leaves the existing button intact. The `layout-v2` record stores opacity followed by position, size and visibility for each action in host order. Restore validates the entire draft, accepts legacy `layout-v1` positions and rejects malformed or overlapping layouts. The host must keep action order stable or migrate the record.
 
 The default face is Barlow Condensed SemiBold by the Barlow Project Authors, bundled unchanged with its [SIL Open Font License 1.1](../assets/fonts/OFL.txt). The local Google Fonts snapshot is 97b86ff6f36da243cc5de16185f9e82eebec2970, file SHA-256 `7b619d14bc2327509a9ef32b0890f709626f7ecc9ff61191c2a4314c5499d2d9`. SDL3_ttf is a separate zlib-licensed package. The tested Windows DLL includes FreeType and HarfBuzz.
 
-Pre2 `src/app/overlay.hpp`, `touch_editor.hpp` and `touch_controls.hpp` separate model, drawing and host input but also encode specific settings, level selection, flight and strike rules. Keep action availability, layouts and persistence policy with each product. Per-button scale and opacity editing remain open.
+Pre2 `src/app/overlay.hpp`, `touch_editor.hpp`, `display_layout.hpp`, `settings.hpp` and `touch_controls.hpp` informed this split. Keep tabs, rebinding, available actions, level selection and persistence policy with each product. The common library provides geometry, editing, text and pointer handling. A renderer reset requires invalidating both the picture and cached text textures.
+
+#### Picture resolution and filters
+
+The game owns logical placement, palette resolution and the choice of replacement art. The [SDL picture](../include/definitive/sdl_picture.hpp) owns a reusable texture and scratch storage. Upload on content or filter changes, draw into the same fitted destination at every source resolution, then draw the overlay across the output. HD input keeps its full dimensions and skips pixel expansion. Sampling still applies. This allows fine details between original pixel centers without changing hit tests, game time or sprite bounds.
+
+| [Built-in filter](../src/scaler.cpp) | Pixel processing | Final sampling |
+|---|---|---|
+| Nearest | Preserve the source | Nearest |
+| Linear | Preserve the source | Bilinear |
+| Pixel art | Replicate each texel into a 2 by 2 block to narrow the blended boundary | Bilinear |
+| Contour 3x | Replace selected corners of a 3 by 3 block where adjacent edges agree, preserving the center and palette | Nearest |
+
+Contour is an original heuristic. No xBRZ code or dependency is included. Evaluate alternatives on captured pictures and measure cost on the target device before recommending a different default. A game can supply its own [Scaler](../include/definitive/scaler.hpp) by name, integer factor (1–8), sampling and expansion callback. The callback reads a complete RGBA source and fills separate storage. Output dimensions are capped at 8192 per axis. The backend may impose lower limits.
+
+For Android and KMSDRM, use fullscreen from startup. The KMS mode policy follows Pre2 `src/platform/platform.cpp`. Prefer the desktop mode, trying a matching aspect at 50 Hz or above when the desktop reports a slower refresh rate. Configure the window before creating the renderer.
 
 #### Fixture formats and acceptance
 
@@ -799,7 +816,17 @@ The sibling `vlak_definitive` project links `def::engine` and owns the 51 scenes
 
 P2 uses the existing 55 ms verification clock and compares ordered binary events and the final state against both the instrumented ASM and DOS C controls. The 47 original cases, six campaign segments and one uninterrupted run all matched. The last case used larger input buffers in temporary copies of the test drivers. The live game uses millisecond deadlines at 1,193,182 / 65,536 ticks per second with scene setup delays. V1 replay compared all published commands and final game state at 60 Hz, 120 Hz and irregular intervals including repeated deadlines. Two independent capture scripts matched all 567 indexed frames at observed step boundaries. Physical display timing and speaker response remain unmeasured.
 
-With the external game changes, MinGW Debug and MSVC Release each pass 10/10 headless checks. MinGW Release with SDL passes 11/11. [Native tests](../tests/native.cpp) cover fractional rates, padded planes, indexed drawing and pulse phase. The shared clock and stamps leave game-specific replay formats in their own test tools. Use the second game to decide how much more of the runner can be shared.
+With the external game and filter changes, MinGW Debug and MSVC Release each pass 11/11 headless checks. MinGW Release with SDL passes 12/12. [Native tests](../tests/native.cpp) cover fractional rates, padded planes, indexed drawing and pulse phase. [Filter tests](../tests/scaler.cpp) cover custom expansion, palette and buffer boundaries. The shared clock and stamps leave game-specific replay formats in their own test tools. Use the second game to decide how much more of the runner can be shared.
+
+#### Device checks with the external game
+
+| Target | Observed result |
+|---|---|
+| Windows x64 | Direct3D 11 and WASAPI. Four distinct filter readbacks, HD switch with a synthetic tile sheet and rollback with the clock paused. |
+| Samsung SM-T580, Android 8.1, armeabi-v7a | All 11 headless checks executed via ADB. The installed SDL app used OpenGL ES 2 and AAudio at a display size of 1920 by 1200. Injected touches exercised the pause menu, password keyboard, editor and filters. Background and resume preserved the pause. SDL3_ttf 3.2.2 required a source build targeting API 21 because the binary AAR used a TLS relocation unsupported by this loader. |
+| Raspberry Pi 5, Debian 12, AArch64 | Native GCC 12.2 build. Engine 11/11 and external game 3/3. KMSDRM, OpenGL ES 2 and PulseAudio passed the display test at 2560 by 1440, 59.95 Hz. SDL logged `Could not restore CRTC`. A separate `kmsprint` comparison showed identical connector, mode (1920 by 1080 at 60 Hz), plane and framebuffer before launch and after exit. |
+
+Both ARM systems completed the 51-scene live replay with 2,747 presses, 910,146 commands and score 28,120. Real finger input, controller hardware, acoustic output and sustained filter performance remain unmeasured.
 
 ### Next milestones
 

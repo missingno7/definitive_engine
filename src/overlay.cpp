@@ -30,6 +30,7 @@ TouchLayout::TouchLayout(Box safe, std::vector<Box> controls)
     : safe_(safe), area_(safe), defaults_(std::move(controls)), committed_(defaults_) {
     if (safe.w <= 0 || safe.h <= 0 || right(safe) > INT32_MAX || bottom(safe) > INT32_MAX)
         throw std::invalid_argument("invalid safe area");
+    style_.items.resize(defaults_.size());
     for (std::size_t i = 0; i < defaults_.size(); ++i)
         if (!fits(i, defaults_[i]))
             throw std::invalid_argument("invalid control layout");
@@ -61,7 +62,7 @@ Box TouchLayout::screen(std::size_t index) const {
 }
 std::optional<std::size_t> TouchLayout::screen_hit(int x, int y) const {
     for (std::size_t i = 0; i < boxes().size(); ++i)
-        if (screen(i).contains(x, y))
+        if ((editing_ || !hidden(i)) && screen(i).contains(x, y))
             return i;
     return {};
 }
@@ -102,7 +103,7 @@ bool TouchLayout::fits(std::size_t index, Box b) const {
 std::optional<std::size_t> TouchLayout::hit(int x, int y) const {
     auto list = boxes();
     for (std::size_t i = 0; i < list.size(); ++i)
-        if (list[i].contains(x, y))
+        if ((editing_ || !hidden(i)) && list[i].contains(x, y))
             return i;
     return {};
 }
@@ -110,19 +111,24 @@ std::optional<std::size_t> TouchLayout::hit(int x, int y) const {
 void TouchLayout::begin() {
     lost();
     draft_ = committed_;
+    draft_style_ = style_;
     editing_ = true;
 }
 
 void TouchLayout::reset() {
     lost();
-    if (editing_)
+    if (editing_) {
         draft_ = defaults_;
+        draft_style_ = {70, std::vector<Item>(defaults_.size())};
+    }
 }
 
 void TouchLayout::finish(bool apply) {
     lost();
-    if (editing_ && apply)
+    if (editing_ && apply) {
         committed_ = draft_;
+        style_ = draft_style_;
+    }
     editing_ = false;
 }
 
@@ -150,15 +156,64 @@ void TouchLayout::release(std::uint64_t id) {
     if (drag_ && drag_->id == id)
         lost();
 }
-std::string TouchLayout::save() const {
-    std::string result = "layout-v1";
-    for (auto b : committed_) {
-        result.push_back(' ');
-        result += std::to_string(b.x);
-        result.push_back(' ');
-        result += std::to_string(b.y);
+void TouchLayout::set_opacity(int value) {
+    if (editing_)
+        draft_style_.opacity = std::clamp(value, 20, 100);
+}
+void TouchLayout::toggle(std::size_t i) {
+    if (editing_ && i < draft_.size())
+        draft_style_.items[i].hidden = !draft_style_.items[i].hidden;
+}
+void TouchLayout::mirror(std::optional<std::pair<std::size_t, std::size_t>> pair) {
+    lost();
+    if (!editing_)
+        return;
+    if (pair) {
+        auto [a, b] = *pair;
+        if (defaults_.at(a).w != defaults_.at(b).w || defaults_.at(a).h != defaults_.at(b).h)
+            throw std::invalid_argument("asymmetric button pair");
+        std::swap(draft_[a], draft_[b]);
+        std::swap(draft_style_.items[a].size, draft_style_.items[b].size);
     }
-    return result;
+    for (auto& b : draft_)
+        b.x = int(right(safe_) - (b.x - safe_.x) - b.w);
+}
+namespace {
+int scaled(int size, int percent) {
+    return int(std::clamp<Wide>((Wide(size) * percent + 50) / 100, 1, INT32_MAX));
+}
+} // namespace
+bool TouchLayout::resize(std::size_t i, int size) {
+    if (!editing_ || i >= draft_.size() || size < 60 || size > 160)
+        return false;
+    lost();
+    auto b = draft_[i];
+    int w = scaled(defaults_[i].w, size), h = scaled(defaults_[i].h, size);
+    if (w > safe_.w || h > safe_.h)
+        return false;
+    auto cx = Wide(b.x) + (b.w - w) / 2, cy = Wide(b.y) + (b.h - h) / 2;
+    // First keep the center. If that collides, try anchoring one or both edges.
+    for (auto x : {cx, Wide(b.x), right(b) - w})
+        for (auto y : {cy, Wide(b.y), bottom(b) - h}) {
+            Box next{int(std::clamp<Wide>(x, safe_.x, right(safe_) - w)),
+                     int(std::clamp<Wide>(y, safe_.y, bottom(safe_) - h)), w, h};
+            if (fits(i, next)) {
+                draft_[i] = next;
+                draft_style_.items[i].size = size;
+                return true;
+            }
+        }
+    return false;
+}
+std::string TouchLayout::save() const {
+    std::ostringstream result;
+    result << "layout-v2 " << style_.opacity;
+    for (std::size_t i = 0; i < committed_.size(); ++i) {
+        auto b = committed_[i];
+        result << ' ' << b.x << ' ' << b.y << ' ' << style_.items[i].size << ' '
+               << int(style_.items[i].hidden);
+    }
+    return result.str();
 }
 
 bool TouchLayout::restore(std::string_view positions) {
@@ -166,17 +221,30 @@ bool TouchLayout::restore(std::string_view positions) {
         return false;
     std::istringstream input{std::string(positions)};
     std::string schema;
-    if (!(input >> schema) || schema != "layout-v1")
+    if (!(input >> schema) || (schema != "layout-v1" && schema != "layout-v2"))
         return false;
     auto proposed = defaults_;
-    for (auto& b : proposed)
+    Style style{70, std::vector<Item>(defaults_.size())};
+    if (schema == "layout-v2" && (!(input >> style.opacity) || style.opacity < 20 || style.opacity > 100))
+        return false;
+    for (std::size_t i = 0; i < proposed.size(); ++i) {
+        auto& b = proposed[i];
         if (!(input >> b.x >> b.y))
             return false;
+        if (schema == "layout-v2") {
+            auto& item = style.items[i];
+            if (!(input >> item.size >> item.hidden) || item.size < 60 || item.size > 160)
+                return false;
+            b.w = scaled(b.w, item.size);
+            b.h = scaled(b.h, item.size);
+        }
+    }
     if (input >> schema)
         return false;
     try {
         TouchLayout checked(safe_, std::move(proposed));
         committed_ = std::move(checked.committed_);
+        style_ = std::move(style);
         return true;
     } catch (const std::invalid_argument&) {
         return false;
