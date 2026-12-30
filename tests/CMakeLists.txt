@@ -27,7 +27,7 @@ foreach(module ui_canvas settings_file diagnostics scene inspection audio_queue 
 endforeach()
 if(DEF_BUILD_SDL)
     find_package(SDL3 3.2 CONFIG REQUIRED)
-    foreach(module input sdl_bitmap_overlay sdl_audio sdl_host sdl_bitmap sdl_scene sdl_actions sdl_transition sdl_touch_editor sdl_options)
+    foreach(module input sdl_bitmap_overlay sdl_framebuffer sdl_audio sdl_host sdl_bitmap sdl_scene sdl_actions sdl_transition sdl_touch_editor sdl_options)
         add_executable(${module}_tests ${module}.cpp)
         target_link_libraries(${module}_tests PRIVATE def::engine SDL3::SDL3)
         if(WIN32 AND TARGET SDL3::SDL3-shared)

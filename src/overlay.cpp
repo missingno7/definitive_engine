@@ -1,6 +1,6 @@
 #include <algorithm>
 #include <cmath>
-#include <definitive/overlay.hpp>
+#include <definitive/framebuffer.hpp>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -30,38 +30,55 @@ Box fit(Box out, int w, int h) {
 }
 
 std::optional<FramePoint> frame_point(Box picture, int width, int height, float x, float y) {
-    if (picture.w <= 0 || picture.h <= 0 || width <= 0 || height <= 0)
+    return FrameBounds{float(picture.x), float(picture.y), float(picture.w), float(picture.h)}
+        .point(width, height, x, y);
+}
+
+std::optional<FramePoint> FrameBounds::point(int width, int height, float px, float py) const {
+    if (w <= 0 || h <= 0 || width <= 0 || height <= 0)
         return std::nullopt;
-    auto axis = [](float p, int start, int count, int span) {
-        return (p - static_cast<float>(start)) * static_cast<float>(count) / static_cast<float>(span);
-    };
-    FramePoint point{axis(x, picture.x, width, picture.w), axis(y, picture.y, height, picture.h)};
-    if (!std::isfinite(point.x) || !std::isfinite(point.y))
+    FramePoint result{(px - x) * float(width) / w, (py - y) * float(height) / h};
+    if (!std::isfinite(result.x) || !std::isfinite(result.y))
         return std::nullopt;
-    return point;
+    return result;
 }
 
 Box fit_frame(Box out, int w, int h, double pixel_aspect, bool integer_scaling) {
     return fit_frame(out, w, h, pixel_aspect, integer_scaling ? FrameScale::integer : FrameScale::fit);
 }
 
-Box fit_frame(Box out, int w, int h, double pixel_aspect, FrameScale mode) {
-    if (mode == FrameScale::fit && pixel_aspect == 1.0)
-        return fit(out, w, h);
+static std::pair<double, double> frame_size(Box out, int w, int h, double pixel_aspect, FrameScale mode) {
     validate_dimensions(out, w, h);
     const double width = w * pixel_aspect;
     if (!(width > 0) || !std::isfinite(width))
         throw std::invalid_argument("invalid pixel aspect");
     if (mode == FrameScale::stretch)
-        return out;
+        return {out.w, out.h};
     if (mode != FrameScale::fit && mode != FrameScale::integer)
         throw std::invalid_argument("invalid frame scale");
     double scale = std::min(out.w / width, double(out.h) / h);
     if (mode == FrameScale::integer && scale >= 1.0)
         scale = std::floor(scale);
-    const int fw = int(std::clamp(std::round(width * scale), 1.0, double(out.w)));
-    const int fh = int(std::clamp(std::round(h * scale), 1.0, double(out.h)));
+    return {width * scale, h * scale};
+}
+
+Box fit_frame(Box out, int w, int h, double pixel_aspect, FrameScale mode) {
+    if (mode == FrameScale::fit && pixel_aspect == 1.0)
+        return fit(out, w, h);
+    auto [width, height] = frame_size(out, w, h, pixel_aspect, mode);
+    const int fw = int(std::clamp(std::round(width), 1.0, double(out.w)));
+    const int fh = int(std::clamp(std::round(height), 1.0, double(out.h)));
     return {out.x + (out.w - fw) / 2, out.y + (out.h - fh) / 2, fw, fh};
+}
+
+FrameBounds project_frame(Box out, int w, int h, double aspect, FrameScale mode, FrameAlignment alignment) {
+    if (alignment == FrameAlignment::pixel) {
+        auto r = fit_frame(out, w, h, aspect, mode);
+        return {float(r.x), float(r.y), float(r.w), float(r.h)};
+    }
+    const auto [width, height] = frame_size(out, w, h, aspect, mode);
+    const float fw = float(width), fh = float(height);
+    return {float(out.x) + (float(out.w) - fw) / 2, float(out.y) + (float(out.h) - fh) / 2, fw, fh};
 }
 
 TouchLayout::TouchLayout(Box safe, std::vector<Box> controls)
