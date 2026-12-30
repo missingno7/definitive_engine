@@ -1,5 +1,6 @@
 #include <definitive/bindings.hpp>
 #include <definitive/sdl_gamepads.hpp>
+#include <definitive/sdl_pointer.hpp>
 
 #include <array>
 #include <cstdlib>
@@ -52,4 +53,47 @@ int main() {
     def::sdl::Gamepads<> pads;
     require(def::sdl::Gamepads<>::capacity() == 4 && pads.slot(123456) == -1,
             "gamepad registry reports capacity and unknown devices");
+    require(SDL_Init(SDL_INIT_VIDEO) && def::sdl::init_gamepads(), "SDL input initialization");
+    require(!def::sdl::screen_contact(SDL_MOUSE_TOUCHID) && !def::sdl::screen_contact(SDL_PEN_TOUCHID),
+            "synthetic contacts cannot activate the touchscreen UI");
+    // A real touchscreen may be present even when SDL uses a software renderer.
+    (void)def::sdl::has_touchscreen();
+    SDL_VirtualJoystickDesc desc{};
+    SDL_INIT_INTERFACE(&desc);
+    desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    desc.nbuttons = 1;
+    desc.button_mask = 1u << SDL_GAMEPAD_BUTTON_SOUTH;
+    desc.name = "Definitive routing test";
+    auto attach = [&] {
+        const auto id = SDL_AttachVirtualJoystick(&desc);
+        require(id != 0, "attach virtual controller");
+        SDL_Event e{};
+        e.type = SDL_EVENT_GAMEPAD_ADDED;
+        e.gdevice.which = id;
+        const int slot = pads.route(e);
+        require(slot >= 0 && pads.route(e) == slot, "duplicate add keeps the same slot");
+        return id;
+    };
+    const auto a = attach(), b = attach();
+    SDL_Event e{};
+    e.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    e.gaxis.which = a;
+    require(pads.route(e) == 0, "axis on first pad");
+    e.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    e.gbutton.which = b;
+    require(pads.route(e) == 1, "button on second pad");
+    e.type = SDL_EVENT_GAMEPAD_REMOVED;
+    e.gdevice.which = a;
+    require(SDL_DetachVirtualJoystick(a) && pads.route(e) == 0 && pads.route(e) == -1,
+            "a removal returns the old slot once");
+    const auto c = attach();
+    require(pads.slot(c) == 0 && pads.slot(b) == 1, "reconnection keeps surviving slots stable");
+    e.type = SDL_EVENT_GAMEPAD_BUTTON_UP;
+    e.gbutton.which = a;
+    require(pads.route(e) == -1, "late release cannot reach a replacement pad");
+    e.type = SDL_EVENT_KEY_DOWN;
+    require(pads.route(e) == -1, "keyboard event bypasses controller routing");
+    pads.clear();
+    require(SDL_DetachVirtualJoystick(b) && SDL_DetachVirtualJoystick(c), "detach remaining controllers");
+    SDL_Quit();
 }

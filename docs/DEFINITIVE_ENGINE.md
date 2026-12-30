@@ -1207,6 +1207,21 @@ All 6,933 pre-update images matched at 320 × 200, including the draw-page HUD. 
 
 ### Actions, touch controls and pause menus
 
+Treat input devices as independent capabilities. A tablet may have a keyboard, mouse and controller. A desktop may acquire a touchscreen during play. The last deliberate input can change button hints or reveal controls without disabling any other source. Keep capability detection, visibility preferences and the current input context separate. Do not select gameplay bindings from the target OS.
+
+| Responsibility | Owner |
+|---|---|
+| Detect screens, open controllers, route hot-plug events and translate window coordinates | Optional SDL adapter |
+| Merge held sources, track press and release edges, resolve bindings and capture pointers | Engine input helpers |
+| Define actions, default bindings, supported gestures and which context consumes input | Game client |
+| Read actions or ordered key events at the original polling points, decide when to pause | Game rules and session |
+
+All four clients initialize gamepads independently of video. [Gamepads::route](../include/definitive/sdl_gamepads.hpp) connects devices and maps button and axis events to stable slots in Dave, Vlak and Overkill. Removal returns the former slot for cleanup. Prehistorik 2 uses the underlying registry directly to release controls before discarding its button labels and trigger state. A menu or editor must not prevent device removal from reaching the registry.
+
+The [pointer adapter](../include/definitive/sdl_pointer.hpp) distinguishes direct screens from trackpads, skips synthetic duplicate contacts and accepts a first contact from an unclassified device. Overkill and Prehistorik 2 query screens at startup. Vlak and Dave reveal controls on touch. A first touch can also enable the Prehistorik 2 layout after launch. Tests and scripted runs can still request a specific layout. Mouse clicks and finger contacts can share UI hit testing. Keep absolute aiming, relative movement and wheel input distinct when a game requires them. The current UI pointer helper handles the primary button only.
+
+Windows verification passed 38/38 SDL and 28/28 headless engine tests, Dave 26/26, Overkill 95/95, Vlak 3/3 and Prehistorik 2 75/75 plus its 120-frame platform self-test. The routing test connects two virtual controllers, replaces one, then delivers a late release from the old device. Dave keeps moving if the keyboard still holds the direction when a controller disconnects. Prehistorik 2 checks that a mouse click does not enable touch controls and the first contact on a newly discovered screen reveals them without activating pause. These are automated input tests.
+
 The optional SDL layer accepts a game-owned enum and an ordered table of labels, two keyboard scancodes and two gamepad buttons per action. `sdl_actions.hpp` merges keys, per-device buttons, left stick axes and captured pointers. The first active source presses an action and the last release ends it. The game samples held state and pending edges, then consumes the edges on its own clock. Moving into another input context clears both. Changing the touch projection cancels pointer ownership independently of keyboard or controller input.
 
 Overkill's six rows in `src/shell.hpp` describe four directions, fire and upgrade. The client samples held directions, preserves short fire and upgrade taps, and supplies the same `PlayerInput` to gameplay as the trace reader. Fire cadence and purchases stay in the simulation. The pause menu handles reserved shortcuts and suspends the simulation and sound. The game owns page content and the decision to restart. The other clients retain their existing adapters, including Dave's keyboard buffer semantics.

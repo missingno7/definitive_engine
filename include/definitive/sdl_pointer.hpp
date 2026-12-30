@@ -6,6 +6,28 @@
 #include <stdexcept>
 
 namespace def::sdl {
+// Device discovery is a hint for the initial UI. Some backends register a
+// screen only on first contact. A trackpad reports finger positions in its
+// own coordinate system, which cannot be used for on-screen hit testing.
+inline bool has_touchscreen() {
+    int count = 0;
+    auto* ids = SDL_GetTouchDevices(&count);
+    bool found = false;
+    for (int i = 0; ids && i < count && !found; ++i)
+        found = ids[i] != SDL_MOUSE_TOUCHID && ids[i] != SDL_PEN_TOUCHID &&
+                SDL_GetTouchDeviceType(ids[i]) == SDL_TOUCH_DEVICE_DIRECT;
+    SDL_free(ids);
+    return found;
+}
+
+inline bool screen_contact(SDL_TouchID id) {
+    if (id == SDL_MOUSE_TOUCHID || id == SDL_PEN_TOUCHID)
+        return false;
+    const auto type = SDL_GetTouchDeviceType(id);
+    // Keep unclassified events, including cancellation after device removal.
+    return type == SDL_TOUCH_DEVICE_DIRECT || type == SDL_TOUCH_DEVICE_INVALID;
+}
+
 enum class Phase { down, move, up, cancel };
 struct Pointer {
     Phase phase;
@@ -37,7 +59,7 @@ inline std::optional<Pointer> pointer(SDL_Renderer* renderer, SDL_Event event) {
     case SDL_EVENT_FINGER_UP:
     case SDL_EVENT_FINGER_MOTION:
     case SDL_EVENT_FINGER_CANCELED: {
-        if (event.tfinger.touchID == SDL_MOUSE_TOUCHID)
+        if (!screen_contact(event.tfinger.touchID))
             return {};
         convert();
         auto phase = event.type == SDL_EVENT_FINGER_DOWN     ? Phase::down

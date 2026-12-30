@@ -8,6 +8,15 @@
 
 namespace def::sdl {
 
+// Call after SDL_Init. SDL_Quit releases the subsystem with the rest of the host.
+inline bool init_gamepads() {
+    if (SDL_InitSubSystem(SDL_INIT_GAMEPAD))
+        return true;
+    SDL_Log("Gamepads unavailable: %s", SDL_GetError());
+    SDL_ClearError();
+    return false;
+}
+
 template <std::size_t Capacity = 4> class Gamepads {
 public:
     Gamepads() = default;
@@ -53,6 +62,24 @@ public:
         SDL_CloseGamepad(pads_[static_cast<std::size_t>(i)]);
         pads_[static_cast<std::size_t>(i)] = nullptr;
         return i;
+    }
+
+    // Route once before dispatch to gameplay or menus. Removal returns the
+    // former slot so the caller can release only that controller's actions.
+    int route(const SDL_Event& event) noexcept {
+        switch (event.type) {
+        case SDL_EVENT_GAMEPAD_ADDED:
+            return connect(event.gdevice.which);
+        case SDL_EVENT_GAMEPAD_REMOVED:
+            return disconnect(event.gdevice.which);
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+            return slot(event.gaxis.which);
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        case SDL_EVENT_GAMEPAD_BUTTON_UP:
+            return slot(event.gbutton.which);
+        default:
+            return -1;
+        }
     }
 
     SDL_Gamepad* get(std::size_t i) const noexcept { return i < Capacity ? pads_[i] : nullptr; }
