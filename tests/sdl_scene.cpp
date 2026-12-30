@@ -133,6 +133,20 @@ int main() {
         if (!sample(true, live, live[2]) || !sample(false, live, live[1]) ||
             !renderer.replace_clip(7, 2, 2, {indexed(2, 1)}) || !sample(true, live, live[1]))
             return 19;
+        std::array<sdl::ClipBinding, 2> bundle{{{7, 2, 2, {indexed(2, 2)}}, {8, 2, 2, {}}}};
+        if (renderer.replace_clips(bundle) || !sample(true, live, live[1]))
+            return 21;
+        bundle[1].frames = {indexed(2, 1)};
+        bundle[1].id = 7;
+        if (renderer.replace_clips(bundle) || !sample(true, live, live[1]))
+            return 22;
+        bundle[1].id = 8;
+        if (!renderer.replace_clips(bundle) || !sample(true, live, live[2]))
+            return 23;
+        s.objects[0].animation->clip = 8;
+        if (!sample(true, live, live[1]))
+            return 24;
+        s.objects[0].animation->clip = 7;
         renderer.remove_clip(7);
         if (!sample(true, live, live[2]))
             return 20;

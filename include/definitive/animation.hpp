@@ -14,13 +14,18 @@ struct AnimationPhase {
     std::uint64_t clip{};
     double cycles{};
     std::uint64_t instance{};
+    // Variants such as a damage flash can share an explicit phase clock.
+    // Zero leaves continuity tied to the clip itself.
+    std::uint64_t sync_group{};
     bool operator==(const AnimationPhase&) const = default;
 };
 
 inline AnimationPhase sample_animation(AnimationPhase from, AnimationPhase to, double alpha) {
     if (!std::isfinite(alpha) || !std::isfinite(from.cycles) || !std::isfinite(to.cycles))
         throw std::invalid_argument("invalid animation sample");
-    if (from.clip == to.clip && from.instance == to.instance)
+    const bool continuous = from.sync_group || to.sync_group ? from.sync_group == to.sync_group
+                                                            : from.clip == to.clip;
+    if (continuous && from.instance == to.instance)
         to.cycles = std::lerp(from.cycles, to.cycles, std::clamp(alpha, 0., 1.));
     return to;
 }

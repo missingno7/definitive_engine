@@ -3,6 +3,11 @@ using namespace def;
 
 int main() {
     const ClipTimeline loop;
+    // Switch art at the publication boundary while preserving the flight clock.
+    if (sample_animation({2, .5, 0, 7}, {3, 1, 0, 7}, .5) != AnimationPhase{3, .75, 0, 7} ||
+        sample_animation({2, .5, 0, 7}, {3, 1, 1, 7}, .5).cycles != 1 ||
+        sample_animation({2, .5, 0, 7}, {2, 1, 0, 8}, .5).cycles != 1)
+        return 12;
     const ClipTimeline hold(Playback::Hold, {{.25, .5}, {.75, .875}});
     if (loop.frame(-.125, 8) != 7 || loop.frame(3, 5) != 0 || hold.frame(1, 11) != 10 ||
         hold.time(-1) != 0 || hold.time(2) != 1 || hold.time(.25) != .5 || hold.time(.5) != .6875 ||

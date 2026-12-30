@@ -67,6 +67,13 @@ inline void draw_scrolling_layer(SDL_Renderer* renderer, SDL_Texture* image, Box
     });
 }
 
+struct ClipBinding {
+    std::uint64_t id;
+    int width, height;
+    std::vector<std::shared_ptr<const Image>> frames;
+    ClipTimeline timeline{};
+};
+
 // Cache textures by asset, independently of actor identity. The
 // viewport maps logical coordinates to physical pixels, including non-square
 // pixels. A playfield may be smaller than the canvas used for projection.
@@ -171,23 +178,39 @@ public:
         e.texture.reset();
         return true;
     }
-    // Validate a complete replacement before releasing any live textures.
+    // The adapter supplies one entry per required role/variant, including
+    // empty frames for missing files. Commit at a render-thread frame boundary.
+    bool replace_clips(std::span<const ClipBinding> bindings) {
+        if (bindings.empty())
+            return false;
+        decltype(clips_) pending;
+        for (const auto& [id, width, height, frames, timeline] : bindings) {
+            if (width <= 0 || height <= 0 || frames.empty() || frames.size() > 1024 || !frames.front())
+                return false;
+            const auto w = frames.front()->width(), h = frames.front()->height();
+            if ((w != width || h != height) && !replacement_scale(width, height, w, h))
+                return false;
+            auto [it, added] = pending.try_emplace(id, Clip{timeline, {}});
+            if (!added)
+                return false;
+            auto& target = it->second.frames;
+            target.reserve(frames.size());
+            for (const auto& frame : frames) {
+                if (!frame || frame->width() != w || frame->height() != h)
+                    return false;
+                target.push_back({{frame, width, height, 0, 0}, frame, {}});
+            }
+        }
+        clips_.reserve(clips_.size() + pending.size());
+        for (const auto& binding : bindings)
+            clips_.erase(binding.id);
+        clips_.merge(pending);
+        return true;
+    }
     bool replace_clip(std::uint64_t id, int width, int height,
                       std::vector<std::shared_ptr<const Image>> frames, ClipTimeline timeline = {}) {
-        if (width <= 0 || height <= 0 || frames.empty() || frames.size() > 1024 || !frames.front())
-            return false;
-        const auto w = frames.front()->width(), h = frames.front()->height();
-        if ((w != width || h != height) && !replacement_scale(width, height, w, h))
-            return false;
-        Clip clip{std::move(timeline), {}};
-        clip.frames.reserve(frames.size());
-        for (auto& frame : frames) {
-            if (!frame || frame->width() != w || frame->height() != h)
-                return false;
-            clip.frames.push_back({{frame, width, height, 0, 0}, std::move(frame), {}});
-        }
-        clips_.insert_or_assign(id, std::move(clip));
-        return true;
+        const ClipBinding binding{id, width, height, std::move(frames), std::move(timeline)};
+        return replace_clips({&binding, 1});
     }
     void remove_clip(std::uint64_t id) { clips_.erase(id); }
     void invalidate() { each_entry([](Entry& e) { e.texture.reset(); }); }
