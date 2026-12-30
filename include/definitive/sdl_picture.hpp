@@ -46,21 +46,60 @@ public:
         auto pixels = prepare(pass, w, h, source, scratch_);
         w *= pass.factor;
         h *= pass.factor;
-        if (!texture_ || texture_->w != w || texture_->h != h) {
-            texture_.reset(
-                SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, w, h));
-            if (!texture_)
-                throw std::runtime_error(SDL_GetError());
-        }
-        auto sampling = pass.sampling == Sampling::nearest ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR;
-        if (!SDL_SetTextureScaleMode(texture_.get(), sampling) ||
-            !SDL_UpdateTexture(texture_.get(), nullptr, pixels.data(), w * 4))
+        update(w, h, SDL_PIXELFORMAT_RGBA32, pass.sampling, pixels.data());
+        if (!SDL_SetTextureBlendMode(texture_.get(), SDL_BLENDMODE_BLEND))
             throw std::runtime_error(SDL_GetError());
+    }
+
+    // Opaque 0xXXRRGGBB words. Only CPU expansion filters need RGBA staging.
+    // A nonzero serial must change with the source contents.
+    void upload_xrgb(int w, int h, std::span<const std::uint32_t> source, Filter filter,
+                     bool hd, std::uint64_t serial) {
+        if (w <= 0 || h <= 0 || source.size() != std::size_t(w) * h)
+            throw std::invalid_argument("invalid XRGB frame");
+        if (serial && texture_ && serial == serial_ && filter == filter_ && hd == hd_ &&
+            w == source_w_ && h == source_h_) return;
+        const auto& pass = scaler(filter);
+        if (hd || pass.factor == 1) {
+            update(w, h, SDL_PIXELFORMAT_XRGB8888, pass.sampling, source.data());
+        } else {
+            converted_.resize(source.size());
+            for (std::size_t i = 0; i < source.size(); ++i) {
+                const auto rgb = source[i];
+                converted_[i] = {std::uint8_t(rgb >> 16), std::uint8_t(rgb >> 8), std::uint8_t(rgb), 255};
+            }
+            upload(w, h, converted_, pass);
+        }
+        if (!SDL_SetTextureBlendMode(texture_.get(), SDL_BLENDMODE_NONE))
+            throw std::runtime_error(SDL_GetError());
+        serial_ = serial;
+        filter_ = filter;
+        hd_ = hd;
+        source_w_ = w;
+        source_h_ = h;
     }
     SDL_Texture* get() const { return texture_.get(); }
     void invalidate() { texture_.reset(); }
 
 private:
+    void update(int w, int h, SDL_PixelFormat format, Sampling mode, const void* pixels) {
+        serial_ = 0;
+        if (!texture_ || texture_->w != w || texture_->h != h || texture_->format != format) {
+            texture_.reset(
+                SDL_CreateTexture(renderer_, format, SDL_TEXTUREACCESS_STREAMING, w, h));
+            if (!texture_)
+                throw std::runtime_error(SDL_GetError());
+        }
+        auto sampling = mode == Sampling::nearest ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR;
+        if (!SDL_SetTextureScaleMode(texture_.get(), sampling) ||
+            !SDL_UpdateTexture(texture_.get(), nullptr, pixels, w * 4))
+            throw std::runtime_error(SDL_GetError());
+    }
+    std::uint64_t serial_{};
+    Filter filter_{};
+    bool hd_{};
+    int source_w_{}, source_h_{};
+    std::vector<Color> converted_;
     SDL_Renderer* renderer_;
     std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> texture_{nullptr, SDL_DestroyTexture};
     std::vector<Color> scratch_;

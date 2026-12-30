@@ -540,6 +540,13 @@ SDL3 is the proposed platform layer. Select the first graphics backend after a s
 
 For a repeatable 60-second run, report device, build, resolution, refresh rate, p50/p95/p99 frame times, simulation time, GPU time when available, peak memory, uploads and audio underruns. Use 16.67 ms at 60 Hz and 8.33 ms at 120 Hz as frame budgets. Publish supported modes per measured device. Confirm those targets on hardware before advertising support.
 
+### Client adapters used by Prehistorik 2
+
+- `Canvas8` consumes a borrowed 128-glyph font for straight-alpha pixels or records only `UiDraw` commands without a font. Cell geometry is identical. The game supplies its font, menus and hit tests.
+- `DigitalAxes` applies separate stick and trigger thresholds. Clients keep held controls, focus rules and action mappings. Window-normalized and renderer-pixel pointer events share contact classification.
+- `AudioQueue::write` applies the queue plan to mono or stereo float PCM, preserving both sides of audible junctions. A standby producer may skip synthesis within its budget while retaining the last sample. Logical time and mixer state stay in the producer.
+- `Picture::upload_xrgb` accepts opaque packed words. Only CPU expansion requires an RGBA staging buffer. Serial zero forces upload. Texture loss, dimensions, density mode and filter changes invalidate reuse.
+
 ## 9. Verification
 
 ### What can be compared

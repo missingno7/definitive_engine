@@ -1,5 +1,6 @@
 #include <definitive/sdl_host.hpp>
 #include <definitive/sdl_scene.hpp>
+#include <definitive/sdl_picture.hpp>
 using namespace def;
 int main() {
     if (!SDL_Init(SDL_INIT_VIDEO))
@@ -7,6 +8,17 @@ int main() {
     {
         sdl::Display d("scene", 80, 60, 8, 6, false, SDL_WINDOW_HIDDEN);
         sdl::SceneRenderer renderer(d.renderer());
+        sdl::Picture picture(d.renderer());
+        const std::uint32_t rgb[] = {0x00123456, 0xffabcdef, 1, 2};
+        picture.upload_xrgb(2, 2, rgb, Filter::Nearest, false, 1);
+        if (picture.get()->format != SDL_PIXELFORMAT_XRGB8888) return 80;
+        picture.upload_xrgb(2, 2, rgb, Filter::PixelArt, false, 1);
+        if (picture.get()->w <= 2) return 81;
+        picture.upload_xrgb(2, 2, rgb, Filter::PixelArt, true, 1);
+        if (picture.get()->w != 2) return 82;
+        picture.invalidate();
+        picture.upload_xrgb(2, 2, rgb, Filter::PixelArt, true, 1);
+        if (!picture.get()) return 83;
         auto image = [](int w, int h, Color c) {
             return std::make_shared<Image>(w, h, std::vector<Color>(w * h, c));
         };
