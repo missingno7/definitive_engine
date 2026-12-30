@@ -1,4 +1,5 @@
 #pragma once
+#include "diagnostics.hpp"
 #include "framebuffer.hpp"
 #include "sdl_bitmap_overlay.hpp"
 #include "sdl_picture.hpp"
@@ -10,6 +11,7 @@ namespace def::sdl {
 class FramePresenter {
     SDL_Renderer* renderer_;
     FrameAlignment alignment_;
+    Diagnostics* stats_;
     Picture picture_;
     BitmapOverlay overlay_;
     std::vector<BitmapOverlay> stamps_;
@@ -17,8 +19,8 @@ class FramePresenter {
     int output_w_{}, output_h_{}, logical_w_{}, logical_h_{};
 
 public:
-    FramePresenter(SDL_Renderer* renderer, FrameAlignment alignment)
-        : renderer_(renderer), alignment_(alignment), picture_(renderer) {}
+    FramePresenter(SDL_Renderer* renderer, FrameAlignment alignment, Diagnostics* stats = nullptr)
+        : renderer_(renderer), alignment_(alignment), stats_(stats), picture_(renderer) {}
 
     void invalidate() {
         picture_.invalidate();
@@ -37,8 +39,11 @@ public:
             return false;
         const int lw = width / density, lh = height / density;
         const auto r = project_frame({0, 0, w, h}, lw, lh, aspect, mode, alignment_);
-        picture_.upload_xrgb(width, height, pixels.first(std::size_t(width) * std::size_t(height)),
-                             filter, density > 1, serial);
+        {
+            Measure timing(stats_, def::Phase::upload);
+            picture_.upload_xrgb(width, height, pixels.first(std::size_t(width) * std::size_t(height)),
+                                 filter, density > 1, serial);
+        }
         const SDL_FRect dst{r.x, r.y, r.w, r.h};
         if (!SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255) || !SDL_RenderClear(renderer_) ||
             !SDL_RenderTexture(renderer_, picture_.get(), nullptr, &dst))
@@ -55,6 +60,7 @@ public:
         if (!layer || layer->width <= 0 || layer->height <= 0 ||
             layer->argb.size() / std::size_t(layer->width) < std::size_t(layer->height))
             return true;
+        Measure timing(stats_, def::Phase::ui);
         if (!overlay_.draw(renderer_, output_w_, output_h_, *layer)) return false;
         stamps_.resize(layer->stamps.size());
         const float sx = float(output_w_) / float(layer->width);

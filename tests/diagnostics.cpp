@@ -1,9 +1,97 @@
 #include <definitive/host.hpp>
 #include <definitive/replay.hpp>
 #include <sstream>
+#include <thread>
 #include <vector>
 
+namespace {
+void work(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+
+// A long frame has to be explained by phases that do not overlap.
+int slow_frames() {
+    using enum def::Phase;
+    def::Diagnostics stats;
+    { def::Measure off(&stats, render); }
+    stats.step(5);
+    stats.frame(9'000'000, stats.cut());
+    if (stats[render].samples || stats[frame].samples || stats.slowest[0].interval_ns)
+        return 10; // disabled: nothing is collected
+    stats.enabled = true;
+    const auto start = std::chrono::steady_clock::now();
+    {
+        def::Measure outer(&stats, render);
+        work(2);
+        {
+            def::Measure inner(&stats, predict);
+            work(4);
+        }
+        std::thread([&] {
+            auto timing = def::Measure::background(&stats, audio);
+            work(3);
+        }).join();
+    }
+    const auto elapsed = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
+    stats.step(41);
+    stats.step(42);
+    const auto cost = stats.cut();
+    if (cost[predict] < 4'000'000 || cost[render] < 5'000'000 || cost.measured() > elapsed)
+        return 11;
+    if (cost[render] + cost[predict] != stats[render].total_ns) // inclusive total, exclusive parts
+        return 12;
+    if (cost[audio] || stats[audio].samples != 1 || cost.step != 42 || cost.steps != 2)
+        return 13;
+    if (const auto idle = stats.cut(); idle.measured() || idle.steps || idle.step != 42)
+        return 14; // a frame without a step still names the last one
+    for (std::uint64_t i = 1; i <= 40; ++i)
+        stats.frame((i * 7 % 41) * 1'000'000, i == 40 ? cost : def::FrameCost{});
+    for (std::size_t i = 0; i < stats.slowest.size(); ++i)
+        if (stats.slowest[i].interval_ns != (40 - i) * 1'000'000)
+            return 15;
+    std::ostringstream json;
+    stats.write(json);
+    const auto& peak = stats.peaks[static_cast<unsigned>(predict)];
+    if (peak.ns != cost[predict] || peak.step != 42)
+        return 17;
+    if (stats.total.steps != 2 || json.str().find("\"slowest\":[{\"frame\":") == std::string::npos ||
+        json.str().find("\"last_step\":42,\"exclusive_ns\":{\"render\":") == std::string::npos)
+        return 16;
+    return 0;
+}
+
+// The costs of an iteration belong to the interval that contains it, input included.
+int host_frames() {
+    using enum def::Phase;
+    def::Diagnostics stats;
+    stats.enabled = true;
+    int iteration = 0;
+    const auto now = [] {
+        return static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+    };
+    def::run_host(
+        stats, now, [](auto ns) { std::this_thread::sleep_for(std::chrono::nanoseconds(ns)); },
+        [&] {
+            if (++iteration == 3)
+                work(30);
+            return iteration < 6;
+        },
+        [] { return false; }, [&](auto) { stats.step(static_cast<std::uint64_t>(iteration)); },
+        [] { return false; }, [] { return def::Pace{false, 250}; });
+    const auto& slow = stats.slowest[0];
+    if (slow.cost.step != 3 || slow.cost.steps != 1 || slow.cost[input] < 30'000'000)
+        return 20;
+    for (const auto& f : stats.slowest)
+        if (f.cost.measured() > f.interval_ns + 1'000'000)
+            return 21;
+    return stats.total[idle] ? 0 : 22;
+}
+} // namespace
+
 int main() {
+    if (const int result = slow_frames())
+        return result;
+    if (const int result = host_frames())
+        return result;
     def::Diagnostics stats;
     stats.enabled = true;
     std::uint64_t t = 0;

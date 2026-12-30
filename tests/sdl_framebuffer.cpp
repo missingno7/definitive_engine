@@ -1,3 +1,4 @@
+#include <definitive/sdl_pointer.hpp> // also declares a Phase: the headers must work together
 #include <definitive/sdl_framebuffer.hpp>
 #include <array>
 #include <cmath>
@@ -62,5 +63,12 @@ int main() {
         !screen.bitmap(&layer) || pixel(7) != red) return 16;
     stamp.bounds.w = 2;
     if (screen.bitmap(&layer)) return 17;
+
+    Diagnostics stats;
+    stats.enabled = true;
+    sdl::FramePresenter measured(renderer.get(), FrameAlignment::pixel, &stats);
+    layer.stamps = {};
+    if (!measured.draw(frame, Filter::Nearest, FrameScale::fit) || !measured.bitmap(&layer) ||
+        !measured.bitmap(nullptr) || stats[def::Phase::upload].samples != 1 || stats[def::Phase::ui].samples != 1) return 18;
     return 0;
 }

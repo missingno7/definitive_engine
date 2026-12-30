@@ -25,6 +25,7 @@ void run_host(Diagnostics& stats, Now now, Delay delay, Poll poll, Suspended sus
     bool sleeping = suspended(), first = true;
     for (;;) {
         const std::uint64_t start = now();
+        const auto cost = stats.cut();
         {
             Measure input(&stats, Phase::input);
             if (!poll())
@@ -32,11 +33,8 @@ void run_host(Diagnostics& stats, Now now, Delay delay, Poll poll, Suspended sus
         }
         const bool asleep = suspended();
         const auto elapsed = sleeping || asleep || start < last ? 0 : start - last;
-        if (!asleep && !sleeping && !first && stats.enabled) {
-            stats[Phase::frame].add(elapsed);
-            if (elapsed > 50'000'000)
-                ++stats.stalls;
-        }
+        if (!asleep && !sleeping && !first)
+            stats.frame(elapsed, cost);
         last = start;
         first = false;
         sleeping = asleep;
@@ -48,8 +46,10 @@ void run_host(Diagnostics& stats, Now now, Delay delay, Poll poll, Suspended sus
         if (target) {
             const std::uint64_t end = now();
             const auto spent = end >= start ? end - start : 0;
-            if (spent < target)
+            if (spent < target) {
+                Measure idle(&stats, Phase::idle);
                 delay(target - spent);
+            }
         }
     }
 }
