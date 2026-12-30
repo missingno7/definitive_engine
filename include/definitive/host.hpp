@@ -11,7 +11,7 @@ struct Pace {
         if (unpaced)
             return 0;
         if (cap > 0)
-            return std::max<std::uint64_t>(2'000'000, 1'000'000'000 / cap);
+            return std::max<std::uint64_t>(2'000'000, 1'000'000'000ULL / static_cast<std::uint64_t>(cap));
         return vsync ? 2'000'000 : 8'000'000;
     }
 };

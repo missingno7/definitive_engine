@@ -61,6 +61,19 @@ public:
     }
     SDL_Window* window() const { return window_.get(); }
     SDL_Renderer* renderer() const { return renderer_.get(); }
+    void window_size(int& width, int& height) const {
+        width = height = 0;
+        SDL_GetWindowSizeInPixels(window(), &width, &height);
+    }
+    void set_window_size(int width, int height) {
+        if (width <= 0 || height <= 0) return;
+        const float density = SDL_GetWindowPixelDensity(window());
+        const float k = density > 0 ? density : 1.0f;
+        SDL_RestoreWindow(window());
+        if (!SDL_SetWindowSize(window(), static_cast<int>(static_cast<float>(width) / k),
+                               static_cast<int>(static_cast<float>(height) / k)))
+            SDL_ClearError();
+    }
     bool vsync() const { return vsync_; }
     void set_vsync(bool on) {
         waits_ = {};

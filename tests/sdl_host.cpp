@@ -21,6 +21,10 @@ int main() {
         def::sdl::Display display("test", 320, 200, 80, 50, true, SDL_WINDOW_HIDDEN);
         if (display.vsync() || !display.present())
             return 2;
+        display.set_window_size(400, 250);
+        int width{}, height{};
+        display.window_size(width, height);
+        if (width != 400 || height != 250) return 9;
         Device device;
         def::sdl::Lifecycle life(device);
         SDL_Event event{};
