@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <ostream>
@@ -8,6 +9,48 @@
 #include <string_view>
 
 namespace def {
+// One owner's entries in the actual draw stream. Role is a dense index in
+// the game's required set for this pose, independent of painter order.
+struct CompositePart {
+    std::size_t role, order;
+};
+
+enum class CompositeStatus { ready, incomplete, invalid, interleaved };
+enum class CompositeDraw { original, replacement, suppressed };
+
+struct CompositePlan {
+    CompositeStatus status;
+    std::size_t first{}, count{};
+
+    // Resolve resources and effect compatibility once, before drawing any part.
+    // An incompatible pose falls back as a unit, including its margin pieces.
+    CompositeDraw draw(std::size_t order, bool replacement_ready) const {
+        if (!replacement_ready || status != CompositeStatus::ready ||
+            order < first || order - first >= count)
+            return CompositeDraw::original;
+        return order == first ? CompositeDraw::replacement : CompositeDraw::suppressed;
+    }
+};
+
+// Conservative policy for replacing a contiguous run with a single draw.
+// Validate the observed set before culling. A gap may be another object's
+// occluder. Never pull that object in front of or behind the replacement.
+inline CompositePlan plan_composite(std::size_t required, std::span<const CompositePart> parts) {
+    if (!required || parts.size() > required) return {CompositeStatus::invalid};
+    bool gap = false;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        const auto [role, order] = parts[i];
+        if (role >= required || (i && order <= parts[i - 1].order))
+            return {CompositeStatus::invalid};
+        for (std::size_t j = 0; j < i; ++j)
+            if (role == parts[j].role) return {CompositeStatus::invalid};
+        if (i && order - parts[i - 1].order != 1) gap = true;
+    }
+    if (parts.size() < required) return {CompositeStatus::incomplete};
+    if (gap) return {CompositeStatus::interleaved};
+    return {CompositeStatus::ready, parts.front().order, required};
+}
+
 // Borrowed, single-pose inspection data. The game resolves its own joints
 // and procedural offsets. Roles are local to the object, independent of order.
 struct PosePart {

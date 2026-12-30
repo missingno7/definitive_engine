@@ -42,4 +42,26 @@ int main() {
     if (anchored.str().find("\tbody\t\t-\t0\t0\t") == std::string::npos ||
         anchored.str().find("\tright\tbody\t0\t") == std::string::npos)
         return 4;
+
+    // The logical root has no draw slot. Asset IDs may repeat, roles may not.
+    std::array observed{CompositePart{1, 4}, CompositePart{0, 5}};
+    using D = CompositeDraw;
+    using S = CompositeStatus;
+    auto plan = plan_composite(2, observed);
+    if (plan.status != S::ready || plan.draw(3, true) != D::original ||
+        plan.draw(4, true) != D::replacement || plan.draw(5, true) != D::suppressed ||
+        plan.draw(6, true) != D::original || plan.draw(4, false) != D::original ||
+        plan.draw(5, false) != D::original) return 5;
+    if (plan_composite(3, observed).status != S::incomplete ||
+        plan_composite(2, {}).status != S::incomplete ||
+        plan_composite(0, {}).status != S::invalid) return 6;
+    observed[1].order = 6;
+    plan = plan_composite(2, observed);
+    if (plan.status != S::interleaved || plan.draw(4, true) != D::original ||
+        plan.draw(5, true) != D::original || plan.draw(6, true) != D::original) return 7;
+    for (auto bad : {CompositePart{1, 5}, CompositePart{2, 5},
+                     CompositePart{0, 4}, CompositePart{0, 3}}) {
+        observed[1] = bad;
+        if (plan_composite(2, observed).status != S::invalid) return 8;
+    }
 }

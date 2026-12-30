@@ -396,6 +396,12 @@ python -B tools/inspect_poses.py ../pre2_engine/build/native/gorilla-poses.tsv .
 
 The [inspector](../tools/inspect_poses.py) joins object, pose and variant. It reports ordering changes, assets reused by multiple roles and unobserved steps. Coverage is relative to supplied declarations. A missing declaration requires a separate source audit.
 
+#### Testing single-draw replacements
+
+`plan_composite` checks a single owner's required roles against the actual draw stream. Supply dense pose-local role indices in draw order, including the positions occupied by unrelated draws when numbering the stream. Only a complete, unique, contiguous run can collapse to one draw. Resolve resource and effect compatibility once for that publication. On success draw the replacement at the first position and suppress the other members. On failure keep the entire original run. An intervening particle or sprite can affect occlusion even when all roles are present.
+
+The clients exercise this decision in inspection tools and tests. Neither faithful renderer suppresses production draws. Prehistorik 2 maps the gorilla's five roles to the shown page, including the arm swap. Aladdin uses the renderer's merged sprite list. Across 600 ticks at each of 13 wide entries, 54,588 observed poses passed the geometry check and 34 were incomplete. This does not certify art compatibility, matching masks or semantic identity across animation frames.
+
 #### Aladdin evidence and remaining reconstruction work
 
 The Aladdin client defines `ActorPieceId` in `src/game/scene.hpp`. In `src/game/scene_build.cpp`, `emit_actor_pieces` records spawn generation and a projected actor anchor, resolves flips, palette, priority and tile sources, and advances pattern offsets even past culled pieces. `src/render/renderer.cpp` interleaves widescreen pieces and lets the first opaque sprite pixel win before plane composition. A conventional last-writer pass would change the result.
@@ -559,6 +565,7 @@ and exceptional clipped flashes.
 - `AudioQueue::write` applies the queue plan to mono or stereo float PCM, preserving both sides of audible junctions. A standby producer may skip synthesis within its budget while retaining the last sample. Logical time and mixer state stay in the producer.
 - `sdl::AudioOutput` also accepts already sequenced PCM. Its checked depth query distinguishes an empty stream from a failed device. Pause, gain, clear and rate changes report errors so the caller can disable playback while continuing simulation. Aladdin controls its own priming, speed and drift correction. Device frequency changes never retime game events.
 - `Picture::upload_xrgb` accepts opaque packed words. Only CPU expansion requires an RGBA staging buffer. Serial zero forces upload. Texture loss, dimensions, density mode and filter changes invalidate reuse.
+- `sdl::FramePresenter` draws a borrowed `XrgbFrame` and an independent bitmap layer, leaving command UI, readback and swap to the client. Prehistorik 2 selects pixel-aligned bounds and Aladdin preserves fractional centering. The last successful projection maps normalized pointer coordinates back to logical pixels, including captured drags outside the image. Device reset discards both caches and the mapping.
 
 ## 9. Verification
 
