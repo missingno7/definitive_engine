@@ -540,6 +540,16 @@ SDL3 is the proposed platform layer. Select the first graphics backend after a s
 
 For a repeatable 60-second run, report device, build, resolution, refresh rate, p50/p95/p99 frame times, simulation time, GPU time when available, peak memory, uploads and audio underruns. Use 16.67 ms at 60 Hz and 8.33 ms at 120 Hz as frame budgets. Publish supported modes per measured device. Confirm those targets on hardware before advertising support.
 
+### Drawing indexed sprites
+
+`stamp_sprite` borrows tightly packed indices and writes an `IndexSurface`.
+Mirroring precedes clipping. A colour key leaves the destination unchanged.
+Optional silhouette ink replaces visible pixels, including with palette index
+zero. A write mask preserves unrelated destination bits. The caller chooses
+the palette, origin, effect and order. Prehistorik 2 uses this for decoded
+gameplay sprites and retains an independent byte-level reference for validation
+and exceptional clipped flashes.
+
 ### Client adapters used by Prehistorik 2 and Aladdin
 
 - `Canvas8` consumes a borrowed 128-glyph font for straight-alpha pixels or records only `UiDraw` commands without a font. Cell geometry is identical. The game supplies its font, menus and hit tests.

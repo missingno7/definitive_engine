@@ -101,4 +101,22 @@ int main() {
     stamp(surface, -1, 0, image, IndexBlend::Copy, nullptr, -1, 1, 2);
     if (storage != std::array<std::uint8_t, 12>{0, 0, 0, 0, 5, 6, 0, 0, 0, 0, 0, 0})
         return 16;
+
+    const std::array<std::uint8_t, 6> art{1, 0, 3, 0, 4, 5};
+    const IndexedSpriteView pose{art, 3, 2};
+    storage.fill(0xa6);
+    stamp_sprite(surface, -1, 1, pose, {0, true, {}, 15});
+    if (storage[4] != 0xa6 || storage[5] != 0xa1 || storage[8] != 0xa4 || storage[9] != 0xa6)
+        return 17;
+    stamp_sprite(surface, 2, -1, pose, {0, false, 0, 15});
+    stamp_sprite(surface, 2, 2, pose, {1, false, 15});
+    if (storage[2] != 0xa6 || storage[3] != 0xa0 || storage[10] != 0xa6 || storage[11] != 15)
+        return 18;
+    const auto before = storage;
+    stamp_sprite(surface, INT_MIN, INT_MAX, pose);
+    if (storage != before ||
+        !rejects([&] { stamp_sprite(surface, 0, 0, {storage, 4, 3}); }) ||
+        !rejects([&] { stamp_sprite(surface, 0, 0, {art, 3, 1}); }) ||
+        !rejects([&] { stamp_sprite({storage, 2, 2}, 0, 0, pose); }))
+        return 19;
 }

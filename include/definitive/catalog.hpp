@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <span>
 
 namespace def {
@@ -27,6 +28,22 @@ struct IndexSurface {
     int width;
     int height;
 };
+
+struct IndexedSpriteView {
+    ByteView pixels; // Tightly packed, top down. Does not alias the destination.
+    int width;
+    int height;
+};
+
+struct SpriteInk {
+    std::uint8_t transparent = 0;
+    bool mirror = false;
+    std::optional<std::uint8_t> silhouette{};
+    std::uint8_t write_mask = 0xff; // Preserve any destination bits outside the palette.
+};
+
+// Clip after mirroring. Test transparency before substituting the silhouette colour.
+void stamp_sprite(IndexSurface destination, int x, int y, IndexedSpriteView image, SpriteInk ink = {});
 
 enum class IndexBlend { Copy, Xor, Mask };
 

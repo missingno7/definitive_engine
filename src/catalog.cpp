@@ -62,6 +62,32 @@ Sprite indexed_sprite(const IndexedBitmap& image, int width, int height, std::sp
     return {std::move(art), width, height, 0, 0};
 }
 
+void stamp_sprite(IndexSurface dst, int x, int y, IndexedSpriteView image, SpriteInk ink) {
+    if (dst.pixels.size() != pixel_count(dst.width, dst.height) ||
+        image.pixels.size() != pixel_count(image.width, image.height))
+        throw std::invalid_argument("invalid indexed sprite storage");
+    if (overlaps(dst.pixels.data(), dst.pixels.size(), image.pixels.data(), image.pixels.size()))
+        throw std::invalid_argument("indexed sprite buffers overlap");
+    if (x <= -image.width || x >= dst.width || y <= -image.height || y >= dst.height)
+        return;
+
+    const int left = std::max(0, -x);
+    const int right = std::min(image.width, dst.width - x);
+    const int bottom = std::min(image.height, dst.height - y);
+    for (int row = std::max(0, -y); row < bottom; ++row) {
+        const auto* source = image.pixels.data() + row * image.width;
+        auto* output = dst.pixels.data() + (y + row) * dst.width;
+        for (int col = left; col < right; ++col) {
+            const auto index = source[ink.mirror ? image.width - 1 - col : col];
+            if (index == ink.transparent)
+                continue;
+            auto& pixel = output[x + col];
+            pixel = static_cast<std::uint8_t>((pixel & ~ink.write_mask) |
+                                              (ink.silhouette.value_or(index) & ink.write_mask));
+        }
+    }
+}
+
 void stamp(IndexSurface dst, int x, int y, const IndexedBitmap& image, IndexBlend blend,
            const IndexedBitmap* mask, int rows, int top, int bottom, bool linear_spill) {
     const auto image_count = pixel_count(image.width, image.height);
