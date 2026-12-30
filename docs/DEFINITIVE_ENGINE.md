@@ -523,6 +523,20 @@ A standalone editor can reuse the importer, validator and view adapter. Test a t
 
 ## 8. Devices and controls
 
+### Touch controls in the two platform games
+
+`def::touch::Pad<N>` tracks fingers, one fixed or floating stick, button ownership
+and short taps without SDL. The client supplies button circles, enabled controls,
+the stick activation region and the subset of buttons a thumb may slide between.
+Cancellation releases a contact without turning it into a tap. Resizing can
+reclamp a held stick or reset the pad when the layout changes.
+
+Prehistorik 2 consumes the full pad at a game poll and decides when up means a
+jump, strike or climb. Aladdin consumes a button only when the console input
+group containing it is actually read. The high group must not discard a short
+Start press waiting for the low group. Drawing never consumes a press. Switching
+to a menu or losing focus clears gameplay fingers.
+
 ### Input routing
 
 - Map keyboard, gamepad and touch to named actions by player and context. Retain analog values and pointer coordinates where needed. Specify dead zones, repeat and quantization in the adapter that consumes them.
@@ -568,6 +582,21 @@ and exceptional clipped flashes.
 - `sdl::FramePresenter` draws a borrowed `XrgbFrame` and an independent bitmap layer, leaving command UI, readback and swap to the client. Prehistorik 2 selects pixel-aligned bounds and Aladdin preserves fractional centering. The last successful projection maps normalized pointer coordinates back to logical pixels, including captured drags outside the image. Device reset discards both caches and the mapping.
 
 ## 9. Verification
+
+### Portable input recordings
+
+`input_tape.hpp` streams ordered logical input polls between standard C++ streams.
+The header identifies the game, rules revision, original content and initial
+condition. The game supplies the meaning of each poll coordinate and button
+value. Playback must request the same polls in the same order and finish at the
+recorded boundary. Independent playback can use a different frame presentation
+rate, device and audio backend.
+
+Aladdin uses one recording adapter for gameplay, scoped and modal polls. Its
+original visit reader and the Prehistorik 2 demo decoder still own their native
+formats. Replaying a player's input tests repeatability. Claims of equivalence
+to the historical game require independent original observations. Keep daily
+checks small and rerun the complete comparison suite when changing rules.
 
 ### What can be compared
 
