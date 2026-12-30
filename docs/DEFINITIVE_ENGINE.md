@@ -737,7 +737,7 @@ Targeted comparisons only. `simant_definitive` 98f46e7 `tests/engine/test_decisi
 
 Defer spatial work. `skyroads_definitive` 22d0ad6 `src/shell/game_session.cpp` run_game_session and `src/render/gpu/scene_mesh.hpp` build_scene_mesh suggest multiple entry routes and camera-independent uploads. `stunts_recon` c4adf64 `port/random.c` and `docs/native-ready/determinism.md` motivate comparing live seeds at two consecutive race starts. `gp_recon` d685a5c `src/cycles/graphics/track_renderer.asm` computes screen Y in a title-specific path. Verify projection independently before sharing any road code.
 
-**Ownership and cost.** The owner authorized reuse of their own contributions. The bounded span and big-endian word helpers in `include/definitive/bytes.hpp` adapt `aladdin_definitive` de27dac `src/core/bytes.cpp`. Pre2 LICENSE part 2 grants MIT terms for its own contributions, with exclusions including recovered rules and decoders under part 1. Its time units and output stage specialize in that title's oscillator ratios. OpenJazz carries GPL terms and is evidence only. No original game files, recovered tables, emulators or historical compilers enter this build. SDL3 is an optional system dependency under the zlib license. No distribution license is assigned here.
+**Ownership and cost.** The [MIT license](../LICENSE) covers original engine code. The bounded span and big-endian word helpers in `include/definitive/bytes.hpp` adapt `aladdin_definitive` de27dac `src/core/bytes.cpp`. Pre2 LICENSE part 2 grants MIT terms for its own contributions, with exclusions including recovered rules and decoders under part 1. See [NOTICE](../NOTICE.txt) for the adapted portions. OpenJazz carries GPL terms and is evidence only. No original game files, recovered tables, emulators or historical compilers enter this build. SDL3 is an optional system dependency under the zlib license. The engine license does not extend to games, reconstructed code or artwork.
 
 **Order.** Prove the synthetic case, then the SDL host and Vlak SCR import. Try P2 before P1 to measure the cost of the smallest adapter. Run both before stabilizing time or comparison APIs. Move P4 ahead of P3 to challenge live polling early. Then address P3, S1–S2 and P5. Retain game-owned deadlines, named events and published values. Defer universal scheduling, session interfaces, general pack formats and decoder registration.
 
@@ -1064,7 +1064,7 @@ python -B ../vlak_definitive/tools/verify.py ../vlak_definitive/build-release --
 
 ### Dangerous Dave 1 pilot on Windows
 
-The separate `dave_engine` checkout retains the owner's C11 rules, decoders, input mapping and speaker driver from `dave_recon/port` at `17f9682`. Only optional reference tests use the sibling checkout. The production build has no source dependency on it. The original executable supplies data and is never executed.
+The separate `dave_definitive` checkout retains the owner's C11 rules, decoders, input mapping and speaker driver from `dave_recon/port` at `17f9682`. Only optional reference tests use the sibling checkout. The production build has no source dependency on it. The original executable supplies data and is never executed.
 
 - **Simulation.** `src/simulation.cpp` advances the game, logical sound clock and ordered command output. The `dave_logic` executable loads only rules data and the speaker bank from `DAVE.EXE`. Its target has no graphics decoder, SDL or rendering dependency. A speaker busy check can block progress even when no device is open.
 - **Classic output.** `src/session.cpp` imports the decoded art into an [indexed catalog](../include/definitive/catalog.hpp) once and releases the temporary buffers. `src/present.cpp` interprets the original draw order. The engine stamps tiles, glyphs, XOR and masked images, clips rows and [resolves the palette](../include/definitive/indexed.hpp). Dave chooses shifted images, save-under operations, text rules and where horizontal overflow may reach the next row. XOR must clip at the edge. The independent CGA comparison first exposed this distinction at retrace 1,201.
@@ -1088,15 +1088,15 @@ Windows passed 15/15 Dave tests with the capture, 8/8 without SDL and 7/7 in a f
 After extraction the engine passed 27/27 MinGW SDL tests and 21/21 headless tests on both MinGW and MSVC. Pre2 passed 74/74 tests, 35 reference scenarios and 94 PNG comparisons. Vlak passed 3/3 tests, 54 traces and 567 captures. The same client verification commands above apply. With SDL3 and SDL3_ttf discoverable, the additional local commands are
 
 ```powershell
-cmake -S ../dave_engine -B ../dave_engine/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDAVE_DATA=D:/Prog/dave_recon/assets -DDAVE_LEVEL1=D:/Prog/dave_engine/build/original/level1/run1
-cmake --build ../dave_engine/build -j6
-ctest --test-dir ../dave_engine/build --output-on-failure --no-tests=error
-cmake -S ../dave_engine -B ../dave_engine/build-core -G Ninja -DCMAKE_BUILD_TYPE=Release -DDAVE_SDL=OFF -DDAVE_DATA=D:/Prog/dave_recon/assets -DDAVE_LEVEL1=D:/Prog/dave_engine/build/original/level1/run1
-cmake --build ../dave_engine/build-core -j6
-ctest --test-dir ../dave_engine/build-core --output-on-failure --no-tests=error
-cmake -S ../dave_engine -B ../dave_engine/build-independent -G Ninja -DCMAKE_BUILD_TYPE=Release -DDAVE_REFERENCE_TESTS=OFF -DDAVE_DATA=D:/Prog/dave_engine/dist/Dave/gamedata -DDAVE_LEVEL1=D:/Prog/dave_engine/build/original/level1/run1
-cmake --build ../dave_engine/build-independent -j4
-ctest --test-dir ../dave_engine/build-independent --output-on-failure --no-tests=error
+cmake -S ../dave_definitive -B ../dave_definitive/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDAVE_DATA=D:/Prog/dave_recon/assets -DDAVE_LEVEL1=D:/Prog/dave_definitive/build/original/level1/run1
+cmake --build ../dave_definitive/build -j6
+ctest --test-dir ../dave_definitive/build --output-on-failure --no-tests=error
+cmake -S ../dave_definitive -B ../dave_definitive/build-core -G Ninja -DCMAKE_BUILD_TYPE=Release -DDAVE_SDL=OFF -DDAVE_DATA=D:/Prog/dave_recon/assets -DDAVE_LEVEL1=D:/Prog/dave_definitive/build/original/level1/run1
+cmake --build ../dave_definitive/build-core -j6
+ctest --test-dir ../dave_definitive/build-core --output-on-failure --no-tests=error
+cmake -S ../dave_definitive -B ../dave_definitive/build-independent -G Ninja -DCMAKE_BUILD_TYPE=Release -DDAVE_REFERENCE_TESTS=OFF -DDAVE_DATA=D:/Prog/dave_definitive/dist/Dave/gamedata -DDAVE_LEVEL1=D:/Prog/dave_definitive/build/original/level1/run1
+cmake --build ../dave_definitive/build-independent -j4
+ctest --test-dir ../dave_definitive/build-independent --output-on-failure --no-tests=error
 ```
 
 Omit `DAVE_LEVEL1` when the external capture is unavailable. Omit `DAVE_DATA` for asset-free checks. The reference has no separate top-level license for redistribution. The game, commercial data and all captures stay outside this repository.
@@ -1290,7 +1290,7 @@ After each shared change run the affected clients. Use Vlak's 51 scenes for quic
 
 Dave now uses the [same part selection](../include/definitive/sdl_scene.hpp) for native composition and HD drawing. `SceneRenderer::has_part_replacement` checks the current image, compatible clip and effect variants without uploading a texture. It follows removal and rebinding immediately. Whole-object suppression still requires the scene. The client owns the ordering rules for indexed overlaps. No second registry of loaded replacement IDs is needed.
 
-In `dave_engine`, `src/page.cpp` turns HUD changes, glyphs, title pieces, help illustrations, panels and transition art into persistent logical submissions. The live scene draws these alongside world tiles and actors. With an active HD pack the host never copies parts of the classic picture into the scene. The indexed path remains available for comparison and immediate switching. Only explosions currently supply a clip clock.
+In `dave_definitive`, `src/page.cpp` turns HUD changes, glyphs, title pieces, help illustrations, panels and transition art into persistent logical submissions. The live scene draws these alongside world tiles and actors. With an active HD pack the host never copies parts of the classic picture into the scene. The indexed path remains available for comparison and immediate switching. Only explosions currently supply a clip clock.
 
 Three exceptions mattered in the campaign tests.
 
@@ -1322,7 +1322,7 @@ The Dave adapter reads the displayed cells to choose submerged water and horizon
 
 On Windows, `node art/check.js` validates coverage, strip isolation and selected seams. The optional `page_test DATA --verify-hd DIR` repeats the VGA page checks with the actual pack. All 600,363 submissions in 2,635 samples selected 8× artwork or the twelve-frame clip. This covers 274 observed keys, including seeded transitions and ten separately loaded level starts. It does not show that every path through the campaign matches DOS. The longest independent DOS comparison still reaches level five.
 
-With SDL 3.4.16, the engine passed 38/38 checks with SDL and 28/28 headless. Dave passed 23/23 including the pack gate. The installed client with interpolation and the pack produced the same 64,000 indexed bytes as a headless run after 2,400 retraces. The user-facing HD frame is intentionally different.
+With SDL 3.4.16, the engine passed 38/38 checks with SDL and 28/28 headless. [Dave Definitive](https://github.com/missingno7/dave_definitive) passed 24/24 including the version and pack checks. The Windows packaging test extracts a clean ZIP and compares the indexed frame after 2,400 retraces. All 64,000 bytes matched between headless playback and SDL with interpolation and Aqueduct HD. This checks the classic output retained alongside the HD scene. The separate pack test checks the actual replacement selections.
 
 ### Next milestones
 
