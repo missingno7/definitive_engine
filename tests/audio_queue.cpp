@@ -24,5 +24,19 @@ int main() {
     def::AudioQueue normal(48000, 2880, 960);
     if (normal.plan(0, 960, false, stats).pad != 2880)
         return 7;
+    def::AudioQueue output(100, 2, 1);
+    def::QueueStats written;
+    std::vector<float> out;
+    const float stereo[] = {1, -0.5f};
+    const float mono[] = {0, 0, 1};
+    output.write(0, stereo, 2, 4, .001f, out, written);
+    if (out != std::vector<float>{0,0,0,0, 0,0,0,0, 1,-0.5f,0,0}) return 8;
+    output.write(4, mono, 1, 2, .001f, out, written);
+    if (out != std::vector<float>{0,0,1,1} || written.silence_dropped != 1) return 9;
+    output.write(2, stereo, 2, 1, .001f, out, written);
+    if (out != std::vector<float>{0.25f} || written.frames_out != 6) return 10;
+    output.write(2, stereo, 2, 2, .001f, out, written, false, 1);
+    if (!out.empty() || written.frames_out != 8 || written.silence_inserted != 2) return 11;
+    if (!output.write(101, stereo, 2, 2, .001f, out, written) || written.clears != 1) return 12;
     return 0;
 }

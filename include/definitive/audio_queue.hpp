@@ -3,13 +3,16 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <stdexcept>
+#include <vector>
 
 namespace def {
 struct QueueStats {
     std::uint64_t underruns{}, clears{}, pumps_measured{};
     std::size_t queue_min{}, queue_max{};
     int trim{}, trim_min{}, trim_max{};
+    std::uint64_t frames_out{}, silence_inserted{}, silence_dropped{};
 };
 
 // All amounts are PCM frames. Only the producer can decide which samples are
@@ -23,6 +26,7 @@ class AudioQueue {
     std::size_t rate_, target_, period_;
     double average_;
     bool started_{};
+    float previous_l_{}, previous_r_{};
 
 public:
     static constexpr int max_trim_ppm = 1000;
@@ -33,6 +37,17 @@ public:
     }
     bool started() const { return started_; }
     std::size_t target() const { return target_; }
+    // A standby producer may skip synthesis only within this budget.
+    // It still supplies the last frame for the next silence junction.
+    std::size_t standby_budget(std::size_t queued) const {
+        return started_ && queued >= target_ / 2 && queued < 2 * target_ ? 2 * target_ - queued : 0;
+    }
+
+    // One controller per producer. Mono fills all lanes, stereo uses the
+    // front pair or folds to mono. Returns whether to clear the device.
+    bool write(std::size_t queued, std::span<const float> pcm, int source_channels,
+               int output_channels, float silence, std::vector<float>& out, QueueStats& stats,
+               bool audible = true, std::size_t skipped = 0);
     QueuePlan plan(std::size_t queued, std::size_t produced, bool quiet, QueueStats& stats) {
         QueuePlan p{queued};
         if (!started_) {
