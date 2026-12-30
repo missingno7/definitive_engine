@@ -8,6 +8,38 @@
 
 namespace def::sdl {
 
+struct AxisThreshold {
+    int press, release;
+    template<class Emit> void apply(int value, int control, Emit emit) const {
+        if (value >= press) emit(control, true);
+        else if (value < release) emit(control, false);
+    }
+};
+
+// Emits assignments, not edges. The pad's held table deduplicates them
+// together with button events and releases them on focus loss or removal.
+struct DigitalAxes {
+    int left, right, up, down, left_trigger, right_trigger;
+    AxisThreshold stick, trigger;
+
+    template<class Emit> void apply(SDL_GamepadAxis axis, Sint16 raw, Emit emit) const {
+        const int value = raw;
+        switch (axis) {
+        case SDL_GAMEPAD_AXIS_LEFTX:
+            stick.apply(-value, left, emit);
+            stick.apply(value, right, emit);
+            break;
+        case SDL_GAMEPAD_AXIS_LEFTY:
+            stick.apply(-value, up, emit);
+            stick.apply(value, down, emit);
+            break;
+        case SDL_GAMEPAD_AXIS_LEFT_TRIGGER: trigger.apply(value, left_trigger, emit); break;
+        case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER: trigger.apply(value, right_trigger, emit); break;
+        default: break;
+        }
+    }
+};
+
 // Call after SDL_Init. SDL_Quit releases the subsystem with the rest of the host.
 inline bool init_gamepads() {
     if (SDL_InitSubSystem(SDL_INIT_GAMEPAD))

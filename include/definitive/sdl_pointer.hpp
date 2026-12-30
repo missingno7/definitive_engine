@@ -36,40 +36,58 @@ struct Pointer {
     bool finger;
 };
 
-inline std::optional<Pointer> pointer(SDL_Renderer* renderer, SDL_Event event) {
-    auto convert = [&] {
-        if (!SDL_ConvertEventToRenderCoordinates(renderer, &event))
-            throw std::runtime_error(SDL_GetError());
-    };
-    auto pixel = [](float x) { return int(std::floor(x)); };
-    switch (event.type) {
+struct PointerSample {
+    Phase phase;
+    Uint64 id;
+    float x, y;
+    bool finger;
+};
+
+// Mouse buttons retain their number. Synthetic mouse events are ignored.
+// Finger coordinates are already normalized in the unconverted SDL event.
+inline std::optional<PointerSample> pointer_sample(const SDL_Event& e) {
+    switch (e.type) {
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
-        if (event.button.which == SDL_TOUCH_MOUSEID || event.button.button != SDL_BUTTON_LEFT)
-            return {};
-        convert();
-        return Pointer{event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? Phase::down : Phase::up, 0,
-                       pixel(event.button.x), pixel(event.button.y), false};
+        if (e.button.which == SDL_TOUCH_MOUSEID) return {};
+        return PointerSample{e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? Phase::down : Phase::up,
+                             e.button.button, e.button.x, e.button.y, false};
     case SDL_EVENT_MOUSE_MOTION:
-        if (event.motion.which == SDL_TOUCH_MOUSEID)
-            return {};
-        convert();
-        return Pointer{Phase::move, 0, pixel(event.motion.x), pixel(event.motion.y), false};
+        if (e.motion.which == SDL_TOUCH_MOUSEID) return {};
+        return PointerSample{Phase::move, 0, e.motion.x, e.motion.y, false};
     case SDL_EVENT_FINGER_DOWN:
     case SDL_EVENT_FINGER_UP:
     case SDL_EVENT_FINGER_MOTION:
     case SDL_EVENT_FINGER_CANCELED: {
-        if (!screen_contact(event.tfinger.touchID))
-            return {};
-        convert();
-        auto phase = event.type == SDL_EVENT_FINGER_DOWN     ? Phase::down
-                     : event.type == SDL_EVENT_FINGER_UP     ? Phase::up
-                     : event.type == SDL_EVENT_FINGER_MOTION ? Phase::move
-                                                             : Phase::cancel;
-        return Pointer{phase, event.tfinger.fingerID, pixel(event.tfinger.x), pixel(event.tfinger.y), true};
+        if (!screen_contact(e.tfinger.touchID)) return {};
+        auto phase = e.type == SDL_EVENT_FINGER_DOWN ? Phase::down
+                   : e.type == SDL_EVENT_FINGER_UP ? Phase::up
+                   : e.type == SDL_EVENT_FINGER_MOTION ? Phase::move : Phase::cancel;
+        return PointerSample{phase, e.tfinger.fingerID, e.tfinger.x, e.tfinger.y, true};
     }
-    default:
-        return {};
+    default: return {};
     }
+}
+
+inline std::optional<PointerSample> normalized_pointer(SDL_Window* window, const SDL_Event& event) {
+    auto p = pointer_sample(event);
+    if (p && !p->finger) {
+        int w{}, h{};
+        if (!SDL_GetWindowSize(window, &w, &h) || w <= 0 || h <= 0) return {};
+        p->x /= static_cast<float>(w);
+        p->y /= static_cast<float>(h);
+    }
+    return p;
+}
+
+inline std::optional<Pointer> pointer(SDL_Renderer* renderer, SDL_Event event) {
+    auto p = pointer_sample(event);
+    if (!p || (!p->finger && p->phase != Phase::move && p->id != SDL_BUTTON_LEFT)) return {};
+    if (!SDL_ConvertEventToRenderCoordinates(renderer, &event))
+        throw std::runtime_error(SDL_GetError());
+    const bool move = p->phase == Phase::move;
+    const auto x = p->finger ? event.tfinger.x : move ? event.motion.x : event.button.x;
+    const auto y = p->finger ? event.tfinger.y : move ? event.motion.y : event.button.y;
+    return Pointer{p->phase, p->finger ? p->id : 0, int(std::floor(x)), int(std::floor(y)), p->finger};
 }
 } // namespace def::sdl

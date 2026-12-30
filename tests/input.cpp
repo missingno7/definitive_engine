@@ -93,6 +93,37 @@ int main() {
     require(pads.route(e) == -1, "late release cannot reach a replacement pad");
     e.type = SDL_EVENT_KEY_DOWN;
     require(pads.route(e) == -1, "keyboard event bypasses controller routing");
+    constexpr def::sdl::DigitalAxes axes{0,1,2,3,4,5,{16384,11469},{16384,11000}};
+    std::array<bool, 6> states{};
+    auto emit = [&](int i, bool down) { states[i] = down; };
+    axes.apply(SDL_GAMEPAD_AXIS_LEFTX, -32768, emit);
+    axes.apply(SDL_GAMEPAD_AXIS_LEFTX, -11469, emit);
+    require(states[0], "negative extreme and inclusive hold");
+    axes.apply(SDL_GAMEPAD_AXIS_LEFTX, 16384, emit);
+    axes.apply(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 16384, emit);
+    axes.apply(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 11000, emit);
+    require(!states[0] && states[1] && states[5], "reverse and independent trigger");
+    axes.apply(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 10999, emit);
+    require(!states[5], "trigger release");
+    auto* window = SDL_CreateWindow("pointer", 64, 32, SDL_WINDOW_HIDDEN);
+    e = {};
+    e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    e.button.button = SDL_BUTTON_RIGHT;
+    e.button.x = -16;
+    e.button.y = 24;
+    auto point = def::sdl::normalized_pointer(window, e);
+    require(point && point->id == SDL_BUTTON_RIGHT && point->x == -.25f && point->y == .75f,
+            "window coordinates preserve drags beyond the edge");
+    e.button.which = SDL_TOUCH_MOUSEID;
+    require(!def::sdl::normalized_pointer(window, e), "synthetic mouse ignored");
+    e = {};
+    e.type = SDL_EVENT_FINGER_CANCELED;
+    e.tfinger.fingerID = 42;
+    e.tfinger.x = .25f;
+    point = def::sdl::normalized_pointer(window, e);
+    require(point && point->id == 42 && point->x == .25f && point->phase == def::sdl::Phase::cancel,
+            "finger cancellation retains identity and position");
+    SDL_DestroyWindow(window);
     pads.clear();
     require(SDL_DetachVirtualJoystick(b) && SDL_DetachVirtualJoystick(c), "detach remaining controllers");
     SDL_Quit();
