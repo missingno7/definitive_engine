@@ -1,4 +1,5 @@
 #pragma once
+#include "sprite_effect.hpp"
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -8,6 +9,18 @@ namespace def {
 struct Color {
     std::uint8_t r, g, b, a = 255;
     bool operator==(const Color&) const = default;
+};
+
+struct SpriteInks {
+    Color flash{255, 255, 255};
+    Color black{};
+
+    constexpr Color apply(SpriteEffect effect, Color pixel) const {
+        if (effect == SpriteEffect::Normal)
+            return pixel;
+        const auto ink = effect == SpriteEffect::Black ? black : flash;
+        return {ink.r, ink.g, ink.b, pixel.a};
+    }
 };
 
 // Tightly packed, top-down rows. This slice supports cutout alpha only.
@@ -37,11 +50,12 @@ struct Sprite {
 struct Draw {
     Sprite sprite;
     int x, y; // logical pivot position
+    SpriteEffect effect = SpriteEffect::Normal;
 };
 
 // Write in submission order, clipping to the output rectangle.
 void draw(std::span<Color> target, int width, int height, int scale, std::span<const Draw> list,
-          std::span<const Color> palette = {});
+          std::span<const Color> palette = {}, SpriteInks inks = {});
 
 inline constexpr int sample_rate = 48000;
 using Sample = std::shared_ptr<const std::vector<float>>; // mono at sample_rate

@@ -42,6 +42,15 @@ int main() try {
     require(near(middle.objects[1].position.x, 17) && near(middle.objects[1].position.y, 22),
             "attached object follows parent");
     require(middle.objects[0].size == LogicalSize{16, 24}, "logical bounds are preserved");
+    SceneSnapshot hit(3, {}, {{root, 10, {16, 24}, {18, 22}, {}, false, {}, SpriteEffect::Flash},
+                              {attached, 11, {4, 8}, {6, 7}, root, false}});
+    for (double alpha : {0., .5, 1.}) {
+        const auto shown = sample_scene(before, hit, alpha);
+        require(shown.objects[0].effect == SpriteEffect::Flash &&
+                    shown.objects[1].effect == SpriteEffect::Normal &&
+                    sample_scene(hit, after, alpha).objects[0].effect == SpriteEffect::Normal,
+                "effects follow discrete poses and stay local to each part");
+    }
 
     SceneSnapshot slot_reuse(3, {111, 57}, {{reused, 10, {16, 24}, {90, 91}, {}, false}});
     auto reused_sample = sample_scene(before, slot_reuse, 0.5);

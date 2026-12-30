@@ -1,5 +1,6 @@
 #pragma once
 #include "animation.hpp"
+#include "sprite_effect.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -139,6 +140,22 @@ inline const ArtVariant* select_art(std::span<const ArtVariant> variants, std::u
     return best_below ? best_below : smallest;
 }
 
+// Opt in only when all parts may be replaced at the root's draw order.
+// The root position is the top left, independent of the classic sprite pivot.
+struct VisualExtent {
+    std::uint64_t key;
+    LogicalSize size;
+    bool operator==(const VisualExtent&) const = default;
+};
+
+inline VisualExtent sample_extent(VisualExtent from, VisualExtent to, double alpha) {
+    if (from.key != to.key)
+        return to;
+    alpha = sample_alpha(alpha);
+    return {to.key, {std::lerp(from.size.width, to.size.width, alpha),
+                     std::lerp(from.size.height, to.size.height, alpha)}};
+}
+
 struct VisualObject {
     VisualId id;
     std::uint64_t asset = 0;
@@ -148,6 +165,12 @@ struct VisualObject {
     std::optional<VisualId> parent;
     bool discontinuity = false;
     std::optional<AnimationPhase> animation{};
+    SpriteEffect effect = SpriteEffect::Normal;
+    std::optional<EffectPhase> effect_phase{};
+    // Replacement ownership does not imply attachment or shared effects.
+    std::optional<VisualId> owner{};
+    std::optional<VisualExtent> extent{};
+    VisualId visual_owner() const { return owner.value_or(id); }
 };
 
 // Construct snapshots at game-owned publication points. A snapshot owns its records and exposes
@@ -162,16 +185,29 @@ public:
         index_.reserve(objects_.size());
         for (std::size_t i = 0; i < objects_.size(); ++i) {
             const auto& object = objects_[i];
-            if ((object.animation && !std::isfinite(object.animation->cycles)) ||
+            if (object.extent) {
+                const auto [w, h] = object.extent->size;
+                if (object.owner || !(w > 0 && h > 0) || !std::isfinite(w) || !std::isfinite(h))
+                    throw std::invalid_argument("invalid visual extent");
+            }
+            if ((object.effect_phase &&
+                 !(object.effect_phase->progress >= 0 && object.effect_phase->progress <= 1)) ||
+                (object.animation && !std::isfinite(object.animation->cycles)) ||
                 !finite(object.position) || !std::isfinite(object.size.width) ||
                 !std::isfinite(object.size.height) || object.size.width < 0 || object.size.height < 0)
                 throw std::invalid_argument("invalid visual object");
             if (!index_.emplace(object.id, i).second)
                 throw std::invalid_argument("duplicate visual identity");
         }
-        for (const auto& object : objects_)
+        for (const auto& object : objects_) {
             if (object.parent && !index_.contains(*object.parent))
                 throw std::invalid_argument("missing attachment parent");
+            if (object.owner) {
+                const auto* root = find(*object.owner);
+                if (!root || root->owner)
+                    throw std::invalid_argument("expected a direct visual owner");
+            }
+        }
         std::vector<unsigned char> marks(objects_.size());
         for (std::size_t i = 0; i < objects_.size(); ++i)
             visit(i, index_, marks);
@@ -212,6 +248,11 @@ struct PresentedObject {
     LogicalSize size;
     Point2 position; // resolved world-space position, including attachment offsets
     std::optional<AnimationPhase> animation{};
+    SpriteEffect effect = SpriteEffect::Normal;
+    std::optional<EffectPhase> effect_phase{};
+    std::optional<VisualId> owner{};
+    std::optional<VisualExtent> extent{};
+    VisualId visual_owner() const { return owner.value_or(id); }
 };
 
 struct SceneSample {
@@ -226,7 +267,8 @@ SceneSample resolve_scene(const SceneSnapshot& current, Point2 camera, Sample sa
     SceneSample out{current.epoch(), camera, {}};
     out.objects.reserve(current.objects().size());
     for (const auto& object : current.objects()) {
-        out.objects.push_back({object.id, object.asset, object.size, object.position, object.animation});
+        out.objects.push_back({object.id, object.asset, object.size, object.position, object.animation,
+                               object.effect, object.effect_phase, object.owner, object.extent});
         sample(object, out.objects.back());
     }
     std::vector<unsigned char> done(current.objects().size());
@@ -259,9 +301,12 @@ inline SceneSample sample_scene(const SceneSnapshot& previous, const SceneSnapsh
         if (sampler.cut || object.discontinuity)
             return;
         const auto* from = previous.find(object.id);
-        if (!from || from->parent != object.parent)
+        if (!from || from->parent != object.parent || from->owner != object.owner)
             return;
         pose.position = sample_position(from->position, object.position, sampler.alpha);
+        pose.effect_phase = sample_effect(from->effect_phase, pose.effect_phase, sampler.alpha);
+        if (from->extent && pose.extent)
+            pose.extent = sample_extent(*from->extent, *pose.extent, sampler.alpha);
         if (from->animation && pose.animation)
             pose.animation = sample_animation(*from->animation, *pose.animation, sampler.alpha);
     });

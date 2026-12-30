@@ -22,6 +22,14 @@ int main() {
     draw(canvas, 2, 2, 1, items, live);
     if (canvas[2] != live[1] || canvas[3] != live[2] || sprite.image->pixel(0, 1) != original[1])
         return 3;
+    for (auto effect : {SpriteEffect::Flash, SpriteEffect::Black}) {
+        canvas.fill(live[0]);
+        items[0].effect = effect;
+        draw(canvas, 2, 2, 1, items, live, {live[1], live[2]});
+        const auto ink = effect == SpriteEffect::Flash ? live[1] : live[2];
+        if (canvas != std::array<Color, 4>{live[0], live[0], ink, ink})
+            return 12;
+    }
     try {
         Image(2, 1, {0, 0}, {Color{}}, {1});
         return 4;

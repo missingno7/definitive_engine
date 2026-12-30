@@ -78,4 +78,52 @@ int main() {
         motion.sample(2.5, .5).objects.back().animation != mid.animation ||
         motion.current().objects().back().animation != actor.animation)
         return 11;
+
+    // A blink persists through a normal-looking pose and a change of action.
+    actor.effect = SpriteEffect::Black;
+    actor.effect_phase = EffectPhase{EffectKind::Blink, 9, .25};
+    actor.owner = parent.id;
+    const SceneSnapshot start(0, {}, {actor, parent});
+    actor.effect = SpriteEffect::Normal;
+    actor.effect_phase->progress = .75;
+    actor.animation->clip++;
+    actor.asset++;
+    const SceneSnapshot end(0, {}, {actor, parent});
+    const auto middle = sample_scene(start, end, .5).objects.front();
+    if (middle.effect != SpriteEffect::Normal || middle.visual_owner() != parent.id ||
+        middle.effect_phase != EffectPhase{EffectKind::Blink, 9, .5} || middle.animation != actor.animation)
+        return 13;
+    motion.publish(start, 3, 0, stationary);
+    motion.publish(end, 4, 0, stationary);
+    if (motion.sample(4, .5).objects.front().effect_phase != middle.effect_phase)
+        return 14;
+    const auto snaps = [&](VisualObject next) {
+        return sample_scene(start, {0, {}, {next, parent}}, .5).objects.front().effect_phase ==
+               next.effect_phase;
+    };
+    changed = actor;
+    changed.effect_phase->instance++;
+    if (!snaps(changed))
+        return 15;
+    changed = actor;
+    changed.owner.reset();
+    if (!snaps(changed))
+        return 16;
+    changed = actor;
+    changed.effect_phase.reset();
+    if (!snaps(changed) || sample_scene(now, end, 0).objects.front().effect_phase != actor.effect_phase)
+        return 17;
+    for (double value : {nan, -.1, 1.1}) {
+        changed = actor;
+        changed.effect_phase->progress = value;
+        if (!invalid([&] { snaps(changed); }))
+            return 18;
+    }
+    changed = actor;
+    changed.owner = changed.id;
+    if (!invalid([&] { snaps(changed); }))
+        return 19;
+    changed.owner = VisualId{42, 4};
+    if (!invalid([&] { snaps(changed); }))
+        return 20;
 }

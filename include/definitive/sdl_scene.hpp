@@ -5,6 +5,7 @@
 #include "tiles.hpp"
 #include <bitset>
 #include <unordered_map>
+#include <variant>
 
 namespace def::sdl {
 template <class Draw> void with_scene_clip(SDL_Renderer* renderer, Box clip, Draw draw) {
@@ -67,11 +68,20 @@ inline void draw_scrolling_layer(SDL_Renderer* renderer, SDL_Texture* image, Box
     });
 }
 
+// A pass variant follows the pose clock. A lifetime variant follows
+// the object's effect even on normal-looking frames of a blink.
+using EffectTrigger = std::variant<SpriteEffect, EffectKind>;
+struct EffectStrip {
+    EffectTrigger effect;
+    std::vector<std::shared_ptr<const Image>> frames;
+};
+
 struct ClipBinding {
     std::uint64_t id;
     int width, height;
     std::vector<std::shared_ptr<const Image>> frames;
     ClipTimeline timeline{};
+    std::vector<EffectStrip> effects{};
 };
 
 // Cache textures by asset, independently of actor identity. The
@@ -85,35 +95,71 @@ class SceneRenderer {
         bool showing_hd{};
         Filter filter{};
         bool dirty{};
+        std::unique_ptr<Picture> silhouette{};
+    };
+    template <class T> struct Variants {
+        T base;
+        std::unordered_map<EffectTrigger, T> authored{};
+
+        T& select(SpriteEffect& effect) {
+            if (effect != SpriteEffect::Normal) {
+                if (auto it = authored.find(effect); it != authored.end()) {
+                    effect = SpriteEffect::Normal;
+                    return it->second;
+                }
+            }
+            return base;
+        }
     };
     struct Clip {
         ClipTimeline timeline;
-        std::vector<Entry> frames;
+        Variants<std::vector<Entry>> strips;
     };
     SDL_Renderer* renderer_;
-    std::unordered_map<std::uint64_t, Entry> entries_;
+    std::unordered_map<std::uint64_t, Variants<Entry>> entries_;
     std::unordered_map<std::uint64_t, Clip> clips_;
+    std::unordered_map<std::uint64_t, Entry> extents_;
     std::vector<Color> palette_;
+    SpriteInks inks_;
 
     template <class Visit> void each_entry(Visit visit) {
-        for (auto& [id, e] : entries_)
+        for (auto& [key, e] : extents_)
             visit(e);
-        for (auto& [id, clip] : clips_)
-            for (auto& e : clip.frames)
+        for (auto& [id, art] : entries_) {
+            visit(art.base);
+            for (auto& [effect, e] : art.authored)
                 visit(e);
+        }
+        for (auto& [id, clip] : clips_) {
+            std::ranges::for_each(clip.strips.base, visit);
+            for (auto& [effect, frames] : clip.strips.authored)
+                std::ranges::for_each(frames, visit);
+        }
     }
 
-    Entry& select(Entry& base, const std::optional<AnimationPhase>& phase) {
+    Entry& select(Variants<Entry>& art, const PresentedObject& item, SpriteEffect& effect) {
+        const auto& phase = item.animation;
         if (phase) {
             const auto it = clips_.find(phase->clip);
             if (it != clips_.end()) {
-                auto& [timeline, frames] = it->second;
-                const auto& bounds = frames.front().original;
-                if (bounds.width == base.original.width && bounds.height == base.original.height)
+                auto& [timeline, strips] = it->second;
+                const auto& bounds = strips.base.front().original;
+                if (bounds.width == art.base.original.width && bounds.height == art.base.original.height) {
+                    if (item.effect_phase) {
+                        auto timed = strips.authored.find(item.effect_phase->kind);
+                        if (timed != strips.authored.end()) {
+                            effect = SpriteEffect::Normal;
+                            auto& frames = timed->second;
+                            const auto count = static_cast<std::uint32_t>(frames.size());
+                            return frames[ClipTimeline{Playback::Hold}.frame(item.effect_phase->progress, count)];
+                        }
+                    }
+                    auto& frames = strips.select(effect);
                     return frames[timeline.frame(phase->cycles, static_cast<std::uint32_t>(frames.size()))];
+                }
             }
         }
-        return base;
+        return art.select(effect);
     }
 
     void set_palette(std::span<const Color> next) {
@@ -137,45 +183,79 @@ class SceneRenderer {
         palette_.assign(next.begin(), next.end());
     }
 
-    SDL_Texture* texture(Entry& e, bool enhanced, Filter filter) {
+    SDL_Texture* texture(Entry& e, bool enhanced, Filter filter, SpriteEffect effect) {
         const bool hd = enhanced && bool(e.hd);
-        if (!e.texture || e.dirty || hd != e.showing_hd || filter != e.filter) {
+        if (hd != e.showing_hd || filter != e.filter) {
+            e.texture.reset();
+            e.silhouette.reset();
+            e.showing_hd = hd;
+            e.filter = filter;
+        }
+        // The coverage texture is independent of palette RGB and can serve
+        // several actors with different effects in the same frame.
+        const bool solid = effect != SpriteEffect::Normal;
+        auto& picture = solid ? e.silhouette : e.texture;
+        if (!picture || (!solid && e.dirty)) {
             const auto& image = *(hd ? e.hd : e.original.image);
             std::vector<Color> colors;
             colors.reserve(std::size_t(image.width()) * image.height());
             for (int y = 0; y < image.height(); ++y)
-                for (int x = 0; x < image.width(); ++x)
-                    colors.push_back(image.pixel(x, y, palette_));
-            e.dirty = true;
-            if (!e.texture)
-                e.texture = std::make_unique<Picture>(renderer_);
-            e.texture->upload(image.width(), image.height(), colors, scaler(filter), hd);
-            if (!SDL_SetTextureBlendMode(e.texture->get(), SDL_BLENDMODE_BLEND))
-                throw std::runtime_error(SDL_GetError());
-            e.showing_hd = hd;
-            e.filter = filter;
-            e.dirty = false;
+                for (int x = 0; x < image.width(); ++x) {
+                    auto pixel = image.pixel(x, y, palette_);
+                    colors.push_back(solid ? Color{255, 255, 255, pixel.a} : pixel);
+                }
+            if (!picture)
+                picture = std::make_unique<Picture>(renderer_);
+            try {
+                picture->upload(image.width(), image.height(), colors, scaler(filter), hd);
+                if (!SDL_SetTextureBlendMode(picture->get(), SDL_BLENDMODE_BLEND))
+                    throw std::runtime_error(SDL_GetError());
+            } catch (...) {
+                picture.reset();
+                throw;
+            }
+            if (!solid)
+                e.dirty = false;
         }
-        return e.texture->get();
+        if (solid) {
+            const auto ink = inks_.apply(effect, {});
+            if (!SDL_SetTextureColorMod(picture->get(), ink.r, ink.g, ink.b))
+                throw std::runtime_error(SDL_GetError());
+        }
+        return picture->get();
     }
 
 public:
     explicit SceneRenderer(SDL_Renderer* renderer) : renderer_(renderer) {}
+    void set_inks(SpriteInks inks) { inks_ = inks; }
     void bind(std::uint64_t id, Sprite sprite) {
         if (!sprite.image || sprite.width <= 0 || sprite.height <= 0)
             throw std::invalid_argument("invalid sprite");
-        entries_.insert_or_assign(id, Entry{std::move(sprite), {}, {}});
+        entries_.insert_or_assign(id, Variants<Entry>{{std::move(sprite), {}, {}}});
     }
     bool contains(std::uint64_t id) const { return entries_.contains(id); }
-    bool replace(std::uint64_t id, std::shared_ptr<const Image> art) {
+    // The source fills the whole logical rectangle at its sampled dimensions.
+    bool replace_extent(std::uint64_t key, std::shared_ptr<const Image> image) {
+        if (!image)
+            return false;
+        Sprite source{image, image->width(), image->height(), 0, 0};
+        extents_.insert_or_assign(key, Entry{std::move(source), std::move(image), {}});
+        return true;
+    }
+    void remove_extent(std::uint64_t key) { extents_.erase(key); }
+    bool replace(std::uint64_t id, std::shared_ptr<const Image> art,
+                 SpriteEffect effect = SpriteEffect::Normal) {
         auto it = entries_.find(id);
         if (it == entries_.end() || !art)
             return false;
-        auto& e = it->second;
-        if (!replacement_scale(e.original.width, e.original.height, art->width(), art->height()))
+        auto& variants = it->second;
+        const auto& original = variants.base.original;
+        if (!replacement_scale(original.width, original.height, art->width(), art->height()))
             return false;
-        e.hd = std::move(art);
-        e.texture.reset();
+        if (effect == SpriteEffect::Normal)
+            variants.base = Entry{original, std::move(art), {}};
+        else
+            variants.authored.insert_or_assign(effect, Entry{original, std::move(art), {}});
         return true;
     }
     // The adapter supplies one entry per required role/variant, including
@@ -184,21 +264,30 @@ public:
         if (bindings.empty())
             return false;
         decltype(clips_) pending;
-        for (const auto& [id, width, height, frames, timeline] : bindings) {
-            if (width <= 0 || height <= 0 || frames.empty() || frames.size() > 1024 || !frames.front())
-                return false;
-            const auto w = frames.front()->width(), h = frames.front()->height();
-            if ((w != width || h != height) && !replacement_scale(width, height, w, h))
-                return false;
-            auto [it, added] = pending.try_emplace(id, Clip{timeline, {}});
-            if (!added)
-                return false;
-            auto& target = it->second.frames;
-            target.reserve(frames.size());
-            for (const auto& frame : frames) {
-                if (!frame || frame->width() != w || frame->height() != h)
+        for (const auto& [id, width, height, frames, timeline, effects] : bindings) {
+            auto load = [&](const auto& source, std::vector<Entry>& target) {
+                if (source.empty() || source.size() > 1024 || !source.front())
                     return false;
-                target.push_back({{frame, width, height, 0, 0}, frame, {}});
+                const auto w = source.front()->width(), h = source.front()->height();
+                if ((w != width || h != height) && !replacement_scale(width, height, w, h))
+                    return false;
+                target.reserve(source.size());
+                for (const auto& frame : source) {
+                    if (!frame || frame->width() != w || frame->height() != h)
+                        return false;
+                    target.push_back({{frame, width, height, 0, 0}, frame, {}});
+                }
+                return true;
+            };
+            auto [it, added] = pending.try_emplace(id, Clip{timeline, {}});
+            auto& strips = it->second.strips;
+            if (!added || width <= 0 || height <= 0 || !load(frames, strips.base))
+                return false;
+            for (const auto& variant : effects) {
+                const auto effect = variant.effect;
+                if (effect == EffectTrigger{SpriteEffect::Normal} ||
+                    strips.authored.contains(effect) || !load(variant.frames, strips.authored[effect]))
+                    return false;
             }
         }
         clips_.reserve(clips_.size() + pending.size());
@@ -213,7 +302,12 @@ public:
         return replace_clips({&binding, 1});
     }
     void remove_clip(std::uint64_t id) { clips_.erase(id); }
-    void invalidate() { each_entry([](Entry& e) { e.texture.reset(); }); }
+    void invalidate() {
+        each_entry([](Entry& e) {
+            e.texture.reset();
+            e.silhouette.reset();
+        });
+    }
 
     // Clip only this pass. Retain the caller's clip, including on texture upload failure.
     void draw_clipped(const SceneSample& scene, Box viewport, LogicalSize canvas, Box clip, Filter filter,
@@ -227,23 +321,45 @@ public:
             throw std::invalid_argument("invalid scene viewport");
         set_palette(palette);
         const auto sx = viewport.w / canvas.width, sy = viewport.h / canvas.height;
+        // Claim before culling. A child may precede its root or remain onscreen
+        // when the original root sprite is outside the viewport.
+        std::unordered_map<VisualId, Entry*, VisualIdHash> claimed;
+        if (hd && !extents_.empty()) {
+            for (const auto& item : scene.objects)
+                if (item.extent) {
+                    const auto it = extents_.find(item.extent->key);
+                    if (it != extents_.end())
+                        claimed.emplace(item.id, &it->second);
+                }
+        }
         for (const auto& item : scene.objects) {
-            auto& e = entries_.at(item.asset);
-            const auto& sprite = e.original;
-            if (item.size != LogicalSize{double(sprite.width), double(sprite.height)})
-                throw std::invalid_argument("logical bounds differ from sprite");
-            double x = item.position.x - scene.camera.x - sprite.pivot_x;
-            double y = item.position.y - scene.camera.y - sprite.pivot_y;
+            auto effect = item.effect;
+            auto size = item.size;
+            double x = item.position.x - scene.camera.x;
+            double y = item.position.y - scene.camera.y;
+            Entry* art;
+            if (auto match = claimed.find(item.visual_owner()); match != claimed.end()) {
+                if (item.owner)
+                    continue;
+                art = match->second;
+                size = item.extent->size;
+            } else {
+                auto& e = entries_.at(item.asset);
+                const auto& sprite = e.base.original;
+                if (size != LogicalSize{double(sprite.width), double(sprite.height)})
+                    throw std::invalid_argument("logical bounds differ from sprite");
+                x -= sprite.pivot_x;
+                y -= sprite.pivot_y;
+                art = hd ? &select(e, item, effect) : &e.base;
+            }
             const double left = std::round(x * sx), top = std::round(y * sy);
-            const double right = std::round((x + item.size.width) * sx),
-                         bottom = std::round((y + item.size.height) * sy);
+            const double right = std::round((x + size.width) * sx), bottom = std::round((y + size.height) * sy);
             if (!(left < viewport.w && top < viewport.h && right > 0 && bottom > 0 && right > left &&
                   bottom > top))
                 continue;
             SDL_FRect dst{float(viewport.x + left), float(viewport.y + top), float(right - left),
                           float(bottom - top)};
-            auto& art = hd ? select(e, item.animation) : e;
-            if (!SDL_RenderTexture(renderer_, texture(art, hd, filter), nullptr, &dst))
+            if (!SDL_RenderTexture(renderer_, texture(*art, hd, filter, effect), nullptr, &dst))
                 throw std::runtime_error(SDL_GetError());
         }
     }

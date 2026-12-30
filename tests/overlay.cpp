@@ -1,4 +1,5 @@
 #include <array>
+#include <climits>
 #include <definitive/overlay.hpp>
 #include <definitive/touch_geometry.hpp>
 #include <definitive/virtual_keys.hpp>

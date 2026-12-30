@@ -9,6 +9,8 @@ class SceneMotion {
         Point2 from{}, to{};
         double start = 0, duration = 0;
         std::optional<AnimationPhase> previous_animation{};
+        std::optional<EffectPhase> previous_effect{};
+        std::optional<VisualExtent> previous_extent{};
         Point2 at(double time) const {
             return duration > 0 ? sample_position(from, to, (time - start) / duration) : to;
         }
@@ -44,12 +46,14 @@ public:
         paths.reserve(next.objects().size());
         for (auto& obj : next.objects()) {
             auto* old = current_.find(obj.id);
-            bool jump = cut || obj.discontinuity || !old || old->parent != obj.parent;
+            bool jump = cut || obj.discontinuity || !old || old->parent != obj.parent || old->owner != obj.owner;
             auto& path = paths[obj.id];
             if (!jump)
                 path = paths_.at(obj.id);
             path.update(obj.position, time, interval(obj), jump);
             path.previous_animation = jump ? std::nullopt : old->animation;
+            path.previous_effect = jump ? std::nullopt : old->effect_phase;
+            path.previous_extent = jump ? std::nullopt : old->extent;
         }
         current_ = std::move(next);
         paths_ = std::move(paths);
@@ -68,6 +72,9 @@ public:
         return detail::resolve_scene(current_, camera_.at(time), [&](const auto& obj, auto& pose) {
             const auto& path = paths_.at(obj.id);
             pose.position = path.at(time);
+            pose.effect_phase = sample_effect(path.previous_effect, pose.effect_phase, animation_alpha);
+            if (path.previous_extent && pose.extent)
+                pose.extent = sample_extent(*path.previous_extent, *pose.extent, animation_alpha);
             if (animation_alpha != 1 && path.previous_animation && pose.animation)
                 pose.animation = sample_animation(*path.previous_animation, *pose.animation, animation_alpha);
         });

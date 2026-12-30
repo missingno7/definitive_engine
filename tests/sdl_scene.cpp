@@ -147,7 +147,55 @@ int main() {
         if (!sample(true, live, live[1]))
             return 24;
         s.objects[0].animation->clip = 7;
+        // The clip owns its coverage even when loose custom flash art exists.
+        s.objects[0].effect = SpriteEffect::Flash;
+        constexpr Color white{255, 255, 255};
+        if (!renderer.replace(7, indexed(4, 1), SpriteEffect::Flash) ||
+            !sample(true, live, white) || !sample(false, live, white))
+            return 25;
+        renderer.set_inks({live[2], live[1]});
+        if (!sample(true, live, live[2]))
+            return 26;
+        s.objects[0].effect = SpriteEffect::Black;
+        if (!sample(true, live, live[1]))
+            return 27;
+        renderer.invalidate();
+        renderer.set_inks({});
+        if (!sample(true, live, Color{}))
+            return 28;
+        s.objects[0].effect = SpriteEffect::Flash;
+        bundle[0].effects = {{SpriteEffect::Flash, {indexed(4, 1), indexed(4, 2)}}};
+        s.objects[0].animation->cycles = .75;
+        if (!renderer.replace_clips(bundle) || !sample(true, live, live[2]))
+            return 29;
+        s.objects[0].animation->cycles = .25;
+        if (!sample(true, live, live[1]))
+            return 30;
+        bundle[0].effects.push_back({SpriteEffect::Flash, {indexed(2, 2)}});
+        if (renderer.replace_clips(bundle) || !sample(true, live, live[1]))
+            return 31;
+        bundle[0].effects.back() = {SpriteEffect::Black, {nullptr}};
+        if (renderer.replace_clips(bundle) || !sample(true, live, live[1]))
+            return 32;
+        bundle[0].effects.clear();
+        bundle[0].effects.push_back({EffectKind::Blink, {indexed(2, 1), indexed(2, 2)}});
+        s.objects[0].effect = SpriteEffect::Normal;
+        s.objects[0].effect_phase = EffectPhase{EffectKind::Blink, 4, 0};
+        if (!renderer.replace_clips(bundle) || !sample(true, live, live[1]))
+            return 35;
+        s.objects[0].effect_phase->progress = 1;
+        s.objects[0].effect = SpriteEffect::Black;
+        if (!sample(true, live, live[2]) || !sample(false, live, Color{}))
+            return 36;
+        s.objects[0].effect_phase.reset();
+        s.objects[0].effect = SpriteEffect::Flash;
+        bundle[0].effects.clear();
+        if (!renderer.replace_clips(bundle) || !sample(true, live, white))
+            return 33;
         renderer.remove_clip(7);
+        if (!sample(true, live, live[1]) || !sample(false, live, white))
+            return 34;
+        s.objects[0].effect = SpriteEffect::Normal;
         if (!sample(true, live, live[2]))
             return 20;
         if (!renderer.replace(7, image(4, 4, {0, 255, 0})))
@@ -161,6 +209,55 @@ int main() {
         }
         if (SDL_RenderClipEnabled(d.renderer()) || !sample(false, live, live[1]))
             return 11;
+
+        // The beam grows by two links. Its replacement has one transparent
+        // middle band. Neither an earlier nor a later classic link may leak.
+        constexpr Color blue{0, 0, 255}, green{0, 255, 0}, orange{255, 128, 0};
+        renderer.bind(12, {image(1, 1, orange), 1, 1, 0, 0});
+        renderer.bind(13, {image(1, 1, green), 1, 1, 0, 0});
+        const VisualId root{1, 3};
+        auto link = [&](unsigned slot, int x) {
+            VisualObject o{{slot, 3}, 12, {1, 1}, {double(x), 2}, {}};
+            o.owner = root;
+            return o;
+        };
+        auto head = link(1, 3);
+        head.owner.reset();
+        head.extent = VisualExtent{42, {2, 1}};
+        const SceneSnapshot short_beam(0, {}, {head, link(2, 4)});
+        head.position.x = 2;
+        head.extent->size.width = 4;
+        const VisualObject other{{77, 3}, 13, {1, 1}, {4, 2}, {}};
+        const SceneSnapshot long_beam(0, {}, {link(4, 5), other, head, link(2, 3), link(3, 4)});
+        auto beam = sample_scene(short_beam, long_beam, .5);
+        if (beam.objects[2].extent->size.width != 3 || beam.objects[2].position.x != 2.5 ||
+            !renderer.replace_extent(42, std::make_shared<Image>(
+                                             3, 1, std::vector<Color>{blue, {0, 0, 0, 0}, blue})) ||
+            renderer.replace_extent(42, nullptr))
+            return 37;
+        auto pixels = [&](const SceneSample& scene, bool hd, std::array<Color, 5> expected) {
+            SDL_RenderClear(d.renderer());
+            renderer.draw(scene, {0, 0, 80, 60}, {8, 6}, Filter::Nearest, hd);
+            auto* p = SDL_RenderReadPixels(d.renderer(), nullptr);
+            if (!p)
+                return false;
+            std::array<Color, 5> actual{};
+            int i = 0;
+            for (int x : {26, 37, 42, 51, 58}) {
+                auto& c = actual[i++];
+                if (!SDL_ReadSurfacePixel(p, x, 25, &c.r, &c.g, &c.b, &c.a))
+                    throw std::runtime_error(SDL_GetError());
+            }
+            SDL_DestroySurface(p);
+            return expected == actual;
+        };
+        const auto whole = sample_scene(long_beam, long_beam, 1);
+        const std::array classic{orange, orange, orange, orange, orange};
+        if (!pixels(beam, true, {blue, {}, green, blue, {}}) || !pixels(whole, false, classic))
+            return 38;
+        renderer.remove_extent(42);
+        if (!pixels(whole, true, classic))
+            return 39;
     }
     SDL_Quit();
 }

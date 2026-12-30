@@ -66,10 +66,10 @@ Color Image::pixel(int x, int y, std::span<const Color> palette) const {
 }
 
 void draw(std::span<Color> target, int width, int height, int scale, std::span<const Draw> list,
-          std::span<const Color> palette) {
+          std::span<const Color> palette, SpriteInks inks) {
     if (area(width, height) != target.size() || scale < 1 || scale > 64)
         throw std::invalid_argument("invalid render target");
-    for (const auto& [sprite, x, y] : list) {
+    for (const auto& [sprite, x, y, effect] : list) {
         const auto& [image, w, h, px, py] = sprite;
         if (!image)
             throw std::invalid_argument("missing image");
@@ -84,7 +84,7 @@ void draw(std::span<Color> target, int width, int height, int scale, std::span<c
                 int u = int((i - left) * image->width() / (w * scale));
                 auto c = image->pixel(u, v, palette);
                 if (c.a)
-                    target[j * width + i] = c;
+                    target[j * width + i] = inks.apply(effect, c);
             }
         }
     }
