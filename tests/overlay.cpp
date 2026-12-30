@@ -1,6 +1,7 @@
 #include <array>
 #include <definitive/overlay.hpp>
 #include <definitive/touch_geometry.hpp>
+#include <definitive/virtual_keys.hpp>
 #include <stdexcept>
 
 int main() {
@@ -8,7 +9,41 @@ int main() {
         if (!ok)
             throw std::runtime_error("layout invariant");
     };
+    def::VirtualKeyGrid password_keys(30, 10);
+    check(password_keys.cell({100, 200, 320, 96}, 0, 2) == def::Box{100, 200, 30, 30});
+    check(password_keys.cell({100, 200, 320, 96}, 29, 2) == def::Box{388, 264, 30, 30});
+    check(password_keys.hit({100, 200, 320, 96}, 102, 202, 2) == 0);
+    check(!password_keys.hit({100, 200, 320, 96}, 130, 202, 2));
+    check(def::VirtualKeyGrid(40, 10).hit({0, 0, 321, 128}, 32, 1) == 1);
+    check(password_keys.select(29));
+    password_keys.move(1, 0);
+    check(password_keys.selected() == 20);
+    password_keys.move(0, 1);
+    check(password_keys.selected() == 0);
+    def::VirtualKeyGrid name_keys(40, 10, 39);
+    name_keys.move(1, 0);
+    check(name_keys.selected() == 30);
+    name_keys.move(0, 1);
+    check(name_keys.selected() == 0);
+    def::VirtualKeyGrid narrow_keys(12, 10, 10);
+    check(!narrow_keys.hit({0, 0, 200, 40}, 190, 30));
+    check(!def::VirtualKeyGrid(INT_MAX, INT_MAX - 1).hit({0, 0, 200, 40}, 190, 30));
+    narrow_keys.move(1, 0);
+    check(narrow_keys.selected() == 11);
+    narrow_keys.move(1, 0);
+    check(narrow_keys.selected() == 10);
+    narrow_keys.move(0, 1);
+    check(narrow_keys.selected() == 0);
+    password_keys.select(0);
+    password_keys.move(INT_MIN, INT_MIN);
+    check(password_keys.selected() == 12);
     def::Box wide{0, 0, 1920, 1080};
+    auto picture = def::fit_frame(wide, 320, 200, 1);
+    auto middle = def::frame_point(picture, 320, 200, 960, 540);
+    check(middle && middle->x == 160 && middle->y == 100);
+    check(def::frame_point(picture, 320, 200, 0, 0)->x < 0);
+    check(!def::frame_point({0, 0, 0, 1}, 320, 200, 0, 0));
+    check(def::frame_point({4, 8, 320, 240}, 320, 200, 324, 248)->y == 200);
     check(def::fit_frame(wide, 320, 200, 5.0 / 6, true) == def::Box{293, 40, 1333, 1000});
     check(def::fit_frame(wide, 320, 200, 5.0 / 6, false) == def::fit(wide, 4, 3));
     check(def::fit_frame(wide, 320, 240, 1, true) == def::Box{320, 60, 1280, 960});

@@ -40,6 +40,11 @@ enum class FrameScale { fit, integer, stretch };
 Box fit_frame(Box output, int width, int height, double pixel_aspect, FrameScale mode = FrameScale::fit);
 Box fit_frame(Box output, int width, int height, double pixel_aspect, bool integer_scaling);
 
+// Invert the projected frame in output pixels. Keep coordinates outside the
+// picture for captured drags. A button can reject margins with Box::contains.
+struct FramePoint { float x, y; };
+std::optional<FramePoint> frame_point(Box picture, int width, int height, float x, float y);
+
 // Control indices belong to the caller. Supply a fixed logical safe area
 // that excludes permanent navigation. The host converts device coordinates.
 class TouchLayout {

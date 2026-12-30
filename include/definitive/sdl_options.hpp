@@ -154,7 +154,7 @@ public:
         Kind kind{};
         int tab{}, row{}, direction{1};
     };
-    void open() { select_tab(0); }
+    void open(int initial_tab = 0) { select_tab(std::max(initial_tab, 0)); }
     bool waiting() const { return waiting_; }
     int tab() const { return tab_; }
     int column() const { return column_; }

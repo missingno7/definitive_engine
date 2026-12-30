@@ -29,6 +29,18 @@ Box fit(Box out, int w, int h) {
     return {out.x + (out.w - width) / 2, out.y + (out.h - height) / 2, width, height};
 }
 
+std::optional<FramePoint> frame_point(Box picture, int width, int height, float x, float y) {
+    if (picture.w <= 0 || picture.h <= 0 || width <= 0 || height <= 0)
+        return std::nullopt;
+    auto axis = [](float p, int start, int count, int span) {
+        return (p - static_cast<float>(start)) * static_cast<float>(count) / static_cast<float>(span);
+    };
+    FramePoint point{axis(x, picture.x, width, picture.w), axis(y, picture.y, height, picture.h)};
+    if (!std::isfinite(point.x) || !std::isfinite(point.y))
+        return std::nullopt;
+    return point;
+}
+
 Box fit_frame(Box out, int w, int h, double pixel_aspect, bool integer_scaling) {
     return fit_frame(out, w, h, pixel_aspect, integer_scaling ? FrameScale::integer : FrameScale::fit);
 }

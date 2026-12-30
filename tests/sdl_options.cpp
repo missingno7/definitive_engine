@@ -19,6 +19,14 @@ int main() {
         const std::array<Tab, 3> tabs{{{"Graphics", DevicePage::settings, options},
                                        {"Keys", DevicePage::keys},
                                        {"Gamepad", DevicePage::pad}}};
+        editor.open(2);
+        editor.draw(ui, tabs, actions);
+        if (editor.tab() != 2 || editor.waiting())
+            return 25;
+        editor.open(3);
+        editor.layout(ui.safe(), tabs);
+        if (editor.tab() != 0)
+            return 26;
         editor.open();
         editor.draw(ui, tabs, actions);
         auto allow = [](auto value) { return int(value) != int(SDL_SCANCODE_F12); };
