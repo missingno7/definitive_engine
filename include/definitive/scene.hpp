@@ -252,6 +252,7 @@ struct PresentedObject {
     std::optional<EffectPhase> effect_phase{};
     std::optional<VisualId> owner{};
     std::optional<VisualExtent> extent{};
+    std::optional<VisualId> parent{}; // attachment identity, position is already resolved
     VisualId visual_owner() const { return owner.value_or(id); }
 };
 
@@ -268,7 +269,7 @@ SceneSample resolve_scene(const SceneSnapshot& current, Point2 camera, Sample sa
     out.objects.reserve(current.objects().size());
     for (const auto& object : current.objects()) {
         out.objects.push_back({object.id, object.asset, object.size, object.position, object.animation,
-                               object.effect, object.effect_phase, object.owner, object.extent});
+                               object.effect, object.effect_phase, object.owner, object.extent, object.parent});
         sample(object, out.objects.back());
     }
     std::vector<unsigned char> done(current.objects().size());

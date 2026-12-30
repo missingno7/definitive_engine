@@ -348,6 +348,32 @@ Overkill commits the original workspace timer cost before publishing the next sc
 
 Screen effects use the composed game view including HD replacements and the game HUD. Overkill squeezes a [frozen scene](../include/definitive/sdl_transition.hpp) before the platform overlay. A region can use clipping for independent draws. A distortion that samples across a region would need a separate source image. Keep the existing Prehistorik 2 iris, column reveal and page edits in the game until another client needs identical behavior.
 
+#### Inspect a displayed object
+
+Pass an empty vector of [InspectedPart](../include/definitive/inspection.hpp) to [SceneRenderer](../include/definitive/sdl_scene.hpp) for a single draw. The renderer appends submissions in painter order, including suppressed links and culled items. The same selection code that supplies the texture records its source, dimensions, strip index, effective pass and fallback reason. Registered bindings are visible even in classic mode. File discovery and rejected pack files remain client diagnostics. A client with a different renderer can supply records directly. Neither path requires capture during play.
+
+Write the output pixels and records to a new directory with `InspectionWriter`. Finish only after successful verification. The [offline viewer](../tools/inspect_visuals.py) checks completion, pixel counts, identities, attachment chains, whole-object suppression and timing ranges. The HTML embeds game images. Keep captures local. JSON omits pixels and retains 64-bit identifiers as strings. Each frame has one submission per identity. A track and label identify a sample. The slider steps through recorded samples, which may be nonconsecutive. Picking uses projected rectangles before clipping, so it cannot prove that a particular texel reached the screen. Click repeatedly to cycle through overlapping rectangles.
+
+From the engine checkout, with both clients built and their local reference inputs available, run
+
+```powershell
+$env:SDL_VIDEO_DRIVER='dummy'
+$env:SDL_RENDER_DRIVER='software'
+$ok='../overkill_engine/build'
+$pre='../pre2_engine'
+../overkill_engine/build-sdl/overkill.exe --inspect "$ok/data" "$ok/weapon-ground/beam/ega" 333 35 build/beam
+../overkill_engine/build-sdl/overkill.exe --inspect "$ok/data" "$ok/present-fixed/combat/ega" 235 9 build/damage
+& "$pre/build/native/tests/behaviour/pre2-behaviour-test.exe" ../pre2_recon/assets "$pre/tests/behaviour/corpus/boss.txt" --inspect build/gorilla
+python -B tools/inspect_visuals.py Beam=build/beam Damage=build/damage Gorilla=build/gorilla --html build/inspect.html --json build/inspect.json
+python -B -m unittest discover -s tests -p "test_inspect*.py"
+```
+
+Overkill accepts an optional final pack directory. Without it the client looks under `hd/16` beside the executable. In a Windows run with local synthetic test art, 44 classic frames matched the corrected native reference by full 320×200 readback. The beam fixture grants the weapon. Its first beam grew from 2 to 25 links and disappeared on tick 366. Across both enhanced tracks the renderer claimed 66 whole beams and suppressed 928 link submissions, including a new beam in the last midpoint sample. The hull hit at ticks 238–240 selected frames 1, 3 and 5 of a five-frame strip. Intermediate draws selected 2 and 4. The attached exhaust retained its flight clock. HD and midpoint samples have no reference pixels.
+
+Prehistorik 2 exported 12 selected planar pages with 138 sprite submissions. All 60 gorilla parts matched by complete pose. The client's `tests/gorilla_shown.hpp` checks all five published anchors, frame numbers and mirror bits against the placement solver. Missing parts or conflicting role assignments leave the slots unresolved. Operations 6 and 15 have the same pose, so a role match does not establish a script position. The test exercises all 76 variants and rejects incomplete or shifted assemblies. This is diagnostic evidence for a future publication of roles, not a per-frame runtime search. The 42 replay comparisons check gameplay facts. These 12 images are illustrative samples.
+
+The inspection changes passed 38 engine tests with SDL on MinGW, 28 headless tests on both MinGW and MSVC, five Python checks, 95 SDL and 66 headless Overkill tests, 75 Prehistorik 2 tests, 17 Dave tests and three Vlak tests on Windows.
+
 #### Prehistorik 2 evidence
 
 The client's `src/game/boss_pose.cpp` computes joints by parent and child frame including mirror bits. A lowered operation moves the body two pixels but the head and arms only one. `src/game/boss.cpp` uses the last placement for contact, checks attacks against particular roles and advances script jumps without consuming a tick. `src/game/present_sprites.cpp` records descending slots with a normal, black or flashing pass. The level-five tree reuses slots 103–107.

@@ -1,4 +1,5 @@
 #pragma once
+#include "inspection.hpp"
 #include "overlay.hpp"
 #include "scene.hpp"
 #include "sdl_picture.hpp"
@@ -137,8 +138,39 @@ class SceneRenderer {
         }
     }
 
-    Entry& select(Variants<Entry>& art, const PresentedObject& item, SpriteEffect& effect) {
+    // Report registered bindings even in a classic pass. Selection and
+    // compatibility checks still run only in the actual HD draw below.
+    void describe_bindings(InspectedPart& part) const {
+        const auto& item = part.object;
+        auto add = [&](const char* name) {
+            if (!part.available.empty())
+                part.available += ", ";
+            part.available += name;
+        };
+        if (item.extent && extents_.contains(item.extent->key))
+            add("whole");
+        if (item.animation) {
+            if (auto c = clips_.find(item.animation->clip); c != clips_.end()) {
+                add("clip");
+                const auto& effects = c->second.strips.authored;
+                if (effects.contains(EffectKind::Hit)) add("hit");
+                if (effects.contains(EffectKind::Blink)) add("blink");
+                if (effects.contains(SpriteEffect::Flash)) add("flash clip");
+                if (effects.contains(SpriteEffect::Black)) add("black clip");
+            }
+        }
+        if (auto e = entries_.find(item.asset); e != entries_.end()) {
+            if (e->second.base.hd) add("image");
+            if (e->second.authored.contains(SpriteEffect::Flash)) add("flash image");
+            if (e->second.authored.contains(SpriteEffect::Black)) add("black image");
+        }
+    }
+
+    Entry& select(Variants<Entry>& art, const PresentedObject& item, SpriteEffect& effect,
+                  InspectedPart* record) {
         const auto& phase = item.animation;
+        if (record && phase)
+            record->reason = "No clip binding";
         if (phase) {
             const auto it = clips_.find(phase->clip);
             if (it != clips_.end()) {
@@ -151,15 +183,39 @@ class SceneRenderer {
                             effect = SpriteEffect::Normal;
                             auto& frames = timed->second;
                             const auto count = static_cast<std::uint32_t>(frames.size());
-                            return frames[ClipTimeline{Playback::Hold}.frame(item.effect_phase->progress, count)];
+                            const auto index = ClipTimeline{Playback::Hold}.frame(item.effect_phase->progress, count);
+                            if (record) {
+                                record->reason.clear();
+                                record->source = "timed clip";
+                                record->frame = index;
+                                record->frames = count;
+                            }
+                            return frames[index];
                         }
                     }
                     auto& frames = strips.select(effect);
-                    return frames[timeline.frame(phase->cycles, static_cast<std::uint32_t>(frames.size()))];
+                    const auto count = static_cast<std::uint32_t>(frames.size());
+                    const auto index = timeline.frame(phase->cycles, count);
+                    if (record) {
+                        record->reason.clear();
+                        record->source = effect == item.effect ? "clip" : "pass clip";
+                        record->frame = index;
+                        record->frames = count;
+                    }
+                    return frames[index];
                 }
+                if (record)
+                    record->reason = "Clip has incompatible bounds";
             }
         }
-        return art.select(effect);
+        auto& chosen = art.select(effect);
+        if (record) {
+            if (chosen.hd)
+                record->source = effect == item.effect ? "image" : "pass image";
+            else if (record->reason.empty())
+                record->reason = "No image binding";
+        }
+        return chosen;
     }
 
     void set_palette(std::span<const Color> next) {
@@ -311,12 +367,13 @@ public:
 
     // Clip only this pass. Retain the caller's clip, including on texture upload failure.
     void draw_clipped(const SceneSample& scene, Box viewport, LogicalSize canvas, Box clip, Filter filter,
-                      bool hd, std::span<const Color> palette = {}) {
-        with_scene_clip(renderer_, clip, [&] { draw(scene, viewport, canvas, filter, hd, palette); });
+                      bool hd, std::span<const Color> palette = {},
+                      std::vector<InspectedPart>* inspection = nullptr) {
+        with_scene_clip(renderer_, clip, [&] { draw(scene, viewport, canvas, filter, hd, palette, inspection); });
     }
 
     void draw(const SceneSample& scene, Box viewport, LogicalSize canvas, Filter filter, bool hd,
-              std::span<const Color> palette = {}) {
+              std::span<const Color> palette = {}, std::vector<InspectedPart>* inspection = nullptr) {
         if (!(canvas.width > 0 && canvas.height > 0) || viewport.w <= 0 || viewport.h <= 0)
             throw std::invalid_argument("invalid scene viewport");
         set_palette(palette);
@@ -332,17 +389,36 @@ public:
                         claimed.emplace(item.id, &it->second);
                 }
         }
+        SDL_Rect clip{};
+        const bool clipped = inspection && SDL_RenderClipEnabled(renderer_);
+        if (clipped && !SDL_GetRenderClipRect(renderer_, &clip))
+            throw std::runtime_error(SDL_GetError());
         for (const auto& item : scene.objects) {
+            InspectedPart* record = nullptr;
+            if (inspection) {
+                record = &inspection->emplace_back();
+                record->object = item;
+                describe_bindings(*record);
+                if (!hd)
+                    record->reason = "HD disabled";
+            }
             auto effect = item.effect;
             auto size = item.size;
             double x = item.position.x - scene.camera.x;
             double y = item.position.y - scene.camera.y;
             Entry* art;
             if (auto match = claimed.find(item.visual_owner()); match != claimed.end()) {
-                if (item.owner)
+                if (item.owner) {
+                    if (record) {
+                        record->source = "suppressed";
+                        record->reason = "Covered by whole object";
+                    }
                     continue;
+                }
                 art = match->second;
                 size = item.extent->size;
+                if (record)
+                    record->source = "whole";
             } else {
                 auto& e = entries_.at(item.asset);
                 const auto& sprite = e.base.original;
@@ -350,12 +426,35 @@ public:
                     throw std::invalid_argument("logical bounds differ from sprite");
                 x -= sprite.pivot_x;
                 y -= sprite.pivot_y;
-                art = hd ? &select(e, item, effect) : &e.base;
+                art = hd ? &select(e, item, effect, record) : &e.base;
+                if (record && hd && item.extent)
+                    record->reason = "No whole object binding";
             }
             const double left = std::round(x * sx), top = std::round(y * sy);
             const double right = std::round((x + size.width) * sx), bottom = std::round((y + size.height) * sy);
-            if (!(left < viewport.w && top < viewport.h && right > 0 && bottom > 0 && right > left &&
-                  bottom > top))
+            const bool visible = left < viewport.w && top < viewport.h && right > 0 && bottom > 0 &&
+                                 right > left && bottom > top;
+            if (record) {
+                const auto& image = *(hd && art->hd ? art->hd : art->original.image);
+                record->tex_width = image.width();
+                record->tex_height = image.height();
+                record->applied = effect;
+                record->culled = !visible || (clipped && (viewport.x + right <= clip.x ||
+                    viewport.y + bottom <= clip.y || viewport.x + left >= double(clip.x) + clip.w ||
+                    viewport.y + top >= double(clip.y) + clip.h));
+                if (visible) {
+                    auto pixel = [](double value) {
+                        if (!(value >= std::numeric_limits<int>::min() && value <= std::numeric_limits<int>::max()))
+                            throw std::overflow_error("inspection rectangle outside integer range");
+                        return int(value);
+                    };
+                    record->x = pixel(viewport.x + left);
+                    record->y = pixel(viewport.y + top);
+                    record->width = pixel(right - left);
+                    record->height = pixel(bottom - top);
+                }
+            }
+            if (!visible)
                 continue;
             SDL_FRect dst{float(viewport.x + left), float(viewport.y + top), float(right - left),
                           float(bottom - top)};

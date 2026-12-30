@@ -96,10 +96,14 @@ int main() {
         renderer.bind(7, {indexed(2, 1), 2, 2, 1, 1});
         if (!renderer.replace(7, indexed(4, 2)))
             return 5;
+        std::vector<InspectedPart> draws;
         auto sample = [&](bool hd, std::span<const Color> palette, Color expected) {
             SDL_SetRenderDrawColor(d.renderer(), 0, 0, 0, 255);
             SDL_RenderClear(d.renderer());
-            renderer.draw(s, {0, 0, 80, 60}, {20, 10}, Filter::Nearest, hd, palette);
+            draws.clear();
+            renderer.draw(s, {0, 0, 80, 60}, {20, 10}, Filter::Nearest, hd, palette, &draws);
+            if (draws.size() != 1 || draws.front().culled || draws.front().width != 8)
+                return false;
             auto* p = SDL_RenderReadPixels(d.renderer(), nullptr);
             if (!p)
                 return false;
@@ -109,7 +113,8 @@ int main() {
             SDL_DestroySurface(p);
             return ok && a == Color{} && b == expected;
         };
-        if (!sample(false, {}, colors[1]) || !sample(true, {}, colors[2]))
+        if (!sample(false, {}, colors[1]) || draws[0].source != "original" || draws[0].available != "image" ||
+            !sample(true, {}, colors[2]) || draws[0].source != "image" || draws[0].tex_width != 4)
             return 6;
         std::array<Color, 3> live{{{255, 255, 255}, {40, 50, 60}, {70, 80, 90}}};
         if (!sample(true, live, live[2]))
@@ -119,9 +124,13 @@ int main() {
         if (!sample(true, live, live[2]) || !sample(false, live, live[1]) || !sample(false, {}, colors[1]))
             return 8;
         s.objects[0].animation = AnimationPhase{7, .25};
+        if (!renderer.replace_clip(7, 4, 4, {indexed(4, 1)}) || !sample(true, live, live[2]) ||
+            draws[0].source != "image" || draws[0].reason != "Clip has incompatible bounds")
+            return 40;
         if (!renderer.replace_clip(7, 2, 2, {indexed(4, 2), indexed(4, 1), indexed(4, 2)},
                                    {Playback::Hold, {{.25, .5}}}) ||
-            !sample(true, live, live[1]))
+            !sample(true, live, live[1]) || draws[0].source != "clip" || draws[0].frame != 1 ||
+            draws[0].frames != 3 || !draws[0].reason.empty())
             return 17;
         std::swap(live[1], live[2]);
         if (renderer.replace_clip(7, 2, 2, {indexed(4, 2), nullptr}) ||
@@ -185,7 +194,9 @@ int main() {
             return 35;
         s.objects[0].effect_phase->progress = 1;
         s.objects[0].effect = SpriteEffect::Black;
-        if (!sample(true, live, live[2]) || !sample(false, live, Color{}))
+        if (!sample(true, live, live[2]) || draws[0].source != "timed clip" || draws[0].frame != 1 ||
+            draws[0].applied != SpriteEffect::Normal || draws[0].object.effect != SpriteEffect::Black ||
+            !sample(false, live, Color{}) || draws[0].available.find("blink") == std::string::npos)
             return 36;
         s.objects[0].effect_phase.reset();
         s.objects[0].effect = SpriteEffect::Flash;
@@ -237,7 +248,8 @@ int main() {
             return 37;
         auto pixels = [&](const SceneSample& scene, bool hd, std::array<Color, 5> expected) {
             SDL_RenderClear(d.renderer());
-            renderer.draw(scene, {0, 0, 80, 60}, {8, 6}, Filter::Nearest, hd);
+            draws.clear();
+            renderer.draw(scene, {0, 0, 80, 60}, {8, 6}, Filter::Nearest, hd, {}, &draws);
             auto* p = SDL_RenderReadPixels(d.renderer(), nullptr);
             if (!p)
                 return false;
@@ -253,10 +265,15 @@ int main() {
         };
         const auto whole = sample_scene(long_beam, long_beam, 1);
         const std::array classic{orange, orange, orange, orange, orange};
-        if (!pixels(beam, true, {blue, {}, green, blue, {}}) || !pixels(whole, false, classic))
+        if (!pixels(beam, true, {blue, {}, green, blue, {}}) || draws.size() != 5 ||
+            draws[0].source != "suppressed" || draws[1].source != "original" ||
+            draws[2].source != "whole" || draws[2].x != 25 || draws[2].width != 30 ||
+            draws[3].source != "suppressed" || draws[4].source != "suppressed" ||
+            !pixels(whole, false, classic) || draws[2].available != "whole" || draws[2].source != "original")
             return 38;
         renderer.remove_extent(42);
-        if (!pixels(whole, true, classic))
+        if (!pixels(whole, true, classic) || !draws[2].available.empty() ||
+            draws[2].reason != "No whole object binding")
             return 39;
     }
     SDL_Quit();

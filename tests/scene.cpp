@@ -41,6 +41,8 @@ int main() try {
             "world object interpolation");
     require(near(middle.objects[1].position.x, 17) && near(middle.objects[1].position.y, 22),
             "attached object follows parent");
+    require(middle.objects[1].parent == root && middle.objects[1].visual_owner() == attached,
+            "resolved attachment retains its identity independently of visual ownership");
     require(middle.objects[0].size == LogicalSize{16, 24}, "logical bounds are preserved");
     SceneSnapshot hit(3, {}, {{root, 10, {16, 24}, {18, 22}, {}, false, {}, SpriteEffect::Flash},
                               {attached, 11, {4, 8}, {6, 7}, root, false}});

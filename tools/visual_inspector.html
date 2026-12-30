@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visual inspector · Definitive Engine</title>
+<style>
+:root{color-scheme:dark;--bg:#0e1116;--panel:#171c23;--line:#303844;--soft:#aab8c7;--mint:#6ce4c1;--gold:#ffcd77;--mono:13px ui-monospace,Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#eff5f9;font:15px system-ui,sans-serif}
+header,main{max-width:1540px;margin:auto;padding:0 3vw}
+header,.row,.tabs,.bar,footer{display:flex;align-items:center;gap:12px}
+header{height:82px}
+.logo{display:grid;place-items:center;background:var(--mint);color:#142329;font:900 19px monospace;letter-spacing:-2px;border-radius:8px;width:42px;height:42px}
+h1,h2,p{margin:0}
+h1{font-size:21px;letter-spacing:-.6px}
+small,.small{color:var(--soft);font-size:13px}
+.spacer{flex:1}
+button,input,select{font:inherit;color:inherit;border:1px solid var(--line);border-radius:6px;padding:8px 11px;background:#1d242d;min-width:0}
+button,select{cursor:pointer}
+button:hover,select:hover{background:#2c3846}
+button:disabled{opacity:.42;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--gold)}
+select{font-weight:550;max-width:55%}
+main{display:grid;grid-template-columns:minmax(0,1fr) clamp(336px,31vw,440px);gap:18px;padding-bottom:24px}
+section,aside{border:1px solid var(--line);background:var(--panel);border-radius:12px;overflow:hidden}
+section{align-self:start}
+.bar{justify-content:space-between;min-height:56px;padding:10px 16px;flex-wrap:wrap}
+.tabs{gap:4px}
+.tabs button{font-size:13px;border-color:transparent;padding:7px 10px;background:transparent;color:var(--soft)}
+.tabs button:hover{color:white;background:#2c3846}
+button[aria-pressed=true]{background:#24473f;color:var(--mint);border-color:#316457}
+#stage{background:#060809;display:grid;place-items:center;border-block:1px solid var(--line)}
+#picture{position:relative;max-width:100%;width:100%;cursor:crosshair;overflow:hidden}
+img{display:block;width:100%;image-rendering:pixelated}
+#boxes{position:absolute;inset:0;pointer-events:none}
+.rect{position:absolute;outline:1px solid var(--mint);opacity:.75}
+.rect.selected{outline:2px solid var(--gold);opacity:1;box-shadow:0 0 0 3px #0007}
+label{display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--soft);font-size:13px}
+input{accent-color:var(--mint)}
+#time{font:var(--mono);letter-spacing:.1px}
+#slider{flex:1;padding:0;cursor:pointer}
+.transport{padding:10px 16px 16px}
+.transport .row{margin-top:10px}
+#play{min-width:66px}
+#count{min-width:68px;font:var(--mono);text-align:right}
+aside{display:flex;flex-direction:column;min-height:540px;height:calc(100vh - 106px);overflow:auto}
+h2{font-size:17px;font-weight:650;letter-spacing:-.3px}
+#details{padding:16px;border-bottom:1px solid var(--line)}
+#source{color:var(--mint);font:var(--mono);text-transform:uppercase;letter-spacing:.7px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;font:var(--mono);margin:15px 0 0}
+dt{color:var(--soft)}
+dd{margin:0;text-align:right;overflow-wrap:anywhere}
+.jump{background:transparent;color:var(--mint);padding:0;border:0;text-decoration:underline;text-underline-offset:3px}
+#note{margin-top:12px;color:var(--gold);font-size:13px}
+#note:empty{display:none}
+#search{width:45%;font-size:13px}
+#list{overflow:auto;scrollbar-color:#445563 #11161c;min-height:130px}
+.part{display:grid;grid-template-columns:28px 1fr auto;align-items:center;gap:9px;width:100%;border:0;border-top:1px solid #252c35;border-radius:0;text-align:left;background:transparent;padding:9px 16px;font-size:14px}
+.part.active{background:#39332b;box-shadow:inset 3px 0 var(--gold)}
+.part span:first-child,.part span:last-child{font:var(--mono);color:var(--soft)}
+.part span:nth-child(2){overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.part.active span:last-child{color:var(--gold)}
+#legend{font-size:12px;color:var(--soft);padding:10px 16px;background:#11161c;display:flex;justify-content:space-between}
+footer{padding:12px 16px;font-size:12px;color:var(--soft);border-top:1px solid var(--line);margin-top:auto}
+@media(max-width:870px){main{grid-template-columns:1fr}aside{height:auto;min-height:0}#list{max-height:350px}header{height:auto;min-height:75px;flex-wrap:wrap;padding-block:12px}select{max-width:100%}.logo{display:none}}
+@media(max-width:520px){header select{width:100%}.bar{padding:8px}.tabs button{padding:6px}.row{gap:6px}.transport{padding:5px 10px 12px}}
+</style>
+<header>
+<div class="logo">DE</div>
+<div><small>Definitive Engine</small><h1>Visual inspector</h1></div>
+<div class="spacer"></div><select id="capture" aria-label="Capture"></select>
+</header>
+<main>
+<section>
+<div class="bar"><div class="tabs" id="tracks"></div>
+<label><input id="bounds" type="checkbox" checked>Bounds</label>
+<label><input id="group" type="checkbox" checked>Related parts</label></div>
+<div id="stage"><div id="picture"><img id="image" alt="Captured game frame"><div id="boxes"></div></div></div>
+<div class="transport">
+<div class="row"><div id="time"></div><span class="spacer"></span><span id="size" class="small"></span></div>
+<div class="row"><button id="prev" title="Previous sample (left arrow)">‹</button><button id="play">Play</button><button id="next" title="Next sample (right arrow)">›</button>
+<input id="slider" type="range" min="0" value="0" aria-label="Sample"><span id="count"></span></div>
+</div>
+</section>
+<aside>
+<div id="details">
+<div class="row"><h2 id="role"></h2><span class="spacer"></span><span id="source"></span></div>
+<dl id="facts"></dl><p id="note"></p>
+</div>
+<div class="bar"><h2>Draw order</h2><input id="search" type="search" placeholder="Find part or ID" aria-label="Filter submissions"></div>
+<div id="legend"></div><div id="list"></div>
+<footer>Click a rectangle to inspect it. Click again to cycle through overlaps.</footer>
+</aside>
+</main>
+<script>
+'use strict';
+const data = /*CAPTURES*/;
+const el = id => document.getElementById(id);
+function tag(name,value,cls=''){
+  const t=document.createElement(name); t.textContent=value; t.className=cls; return t;
+}
+let frames=[], pos=0, selected='', timer=0, track='';
+const num = n=>Number((+n).toFixed(3));
+const size = (w,h)=>num(w)+' × '+num(h);
+const current = ()=>frames[pos];
+const status = p=>p.source==='suppressed'?'suppressed':p.culled?'culled':p.source;
+function stop(){clearInterval(timer);timer=0;el('play').textContent='Play'}
+function choose(id){
+  selected=id;
+  details();
+}
+function details(){
+  const f=current(), parts=f.parts;
+  const p=parts.find(q=>q.id===selected) || parts.find(q=>q.extent) ||
+          parts.find(q=>q.effect && !q.culled && q.source!=='suppressed') ||
+          parts.find(q=>!q.culled && q.source!=='suppressed') || parts[0];
+  const fields=el('facts'), boxes=el('boxes');
+  boxes.replaceChildren(); fields.replaceChildren();
+  el('role').textContent=p?.role || (p?'Part '+p.id:'No selection');
+  el('source').textContent=p?status(p):'';
+  el('note').textContent=p?.reason || '';
+  if(p){
+    selected=p.id;
+    const siblings=parts.filter(q=>q.owner===p.owner);
+    const add=(k,v,id)=>{
+      const cell=tag('dd',v);
+      if(id && id!==p.id){
+        const button=tag('button',v,'jump');
+        button.onclick=()=>choose(id);
+        cell.replaceChildren(button);
+      }
+      fields.append(tag('dt',k),cell);
+    };
+    add('Identity',p.id+' · asset '+p.asset);
+    add('Owner',p.owner+' · '+siblings.length+(siblings.length===1?' part':' parts'),p.owner);
+    if(p.parent)add('Attached to',p.parent,p.parent);
+    add('Logical',num(p.left)+', '+num(p.top)+'  /  '+size(p.w,p.h));
+    if(p.extent)add('Whole object',size(p.span_w,p.span_h)+' · key '+p.extent);
+    if(p.tex_width)add('Source',size(p.tex_width,p.tex_height)+(p.mirror?' · mirrored':''));
+    if(p.width)add('Output',p.x+', '+p.y+'  /  '+size(p.width,p.height));
+    if(p.clip)add('Clip',p.clip+' #'+p.playback+' · '+num(p.cycles)+' cycles');
+    if(p.available)add('Bindings',p.available);
+    if(p.frames)add('Strip frame',(p.frame+1)+' / '+p.frames);
+    if(p.effect)add('Effect',p.effect+' #'+p.instance+' · '+num(p.progress*100)+'%');
+    add('Classic pass',p.pass);
+    if(p.source!=='suppressed' && !p.culled)add('Applied pass',p.applied);
+    if(el('bounds').checked){
+      for(const q of siblings){
+        if(!q.width || q.culled || (q!==p && !el('group').checked && p.source!=='suppressed'))continue;
+        const b=tag('div','','rect'+(q===p || p.source==='suppressed'?' selected':''));
+        b.style.cssText='left:'+100*q.x/f.width+'%;top:'+100*q.y/f.height+'%;width:'+100*q.width/f.width+'%;height:'+100*q.height/f.height+'%';
+        boxes.append(b);
+      }
+    }
+  }
+  renderList();
+}
+function renderList(){
+  const f=current(), list=el('list'), filter=el('search').value.toLowerCase();
+  const top=list.scrollTop;
+  list.replaceChildren();
+  let suppressed=0,culled=0;
+  for(const p of f.parts){
+    if(p.source==='suppressed')suppressed++;
+    else if(p.culled)culled++;
+    if(![p.role,p.asset,p.id,p.owner,p.effect,p.source,p.available,status(p)].join(' ').toLowerCase().includes(filter))continue;
+    const button=tag('button','','part'+(p.id===selected?' active':''));
+    button.append(tag('span',String(p.order).padStart(2,'0')),tag('span',(p.role||'Part')+' · '+p.asset),
+                  tag('span',status(p)));
+    button.onclick=()=>choose(p.id);
+    list.append(button);
+  }
+  list.scrollTop=top;
+  const a=list.querySelector('.active');
+  if(a && !filter){
+    const row=a.getBoundingClientRect(), box=list.getBoundingClientRect();
+    if(row.top<box.top || row.bottom>box.bottom)list.scrollTop+=row.top-box.top-box.height/2;
+  }
+  el('legend').replaceChildren(tag('span',f.parts.length+' submissions'),tag('span',suppressed+' suppressed · '+culled+' culled'));
+}
+function show(index){
+  pos=Math.max(0,Math.min(index,frames.length-1));
+  const f=current();
+  el('slider').max=frames.length-1; el('slider').value=pos;
+  el('prev').disabled=pos===0;el('next').disabled=pos===frames.length-1;
+  el('time').textContent=f.label; el('size').textContent=size(f.width,f.height);
+  el('count').textContent=(pos+1)+' / '+frames.length;
+  el('image').src=f.image; el('picture').style.aspectRatio=f.width+'/'+f.height;
+  el('picture').style.maxWidth='calc(64vh * '+(f.width/f.height)+')';
+  details();
+}
+function openTrack(value){
+  stop();
+  const all=data[el('capture').selectedIndex].frames, tracks=[...new Set(all.map(f=>f.track))];
+  track=value || tracks[0];
+  const label=frames[pos]?.label;
+  frames=all.filter(f=>f.track===track);
+  el('tracks').replaceChildren(...tracks.map(name=>{
+    const button=tag('button',name);
+    button.setAttribute('aria-pressed',String(name===track));
+    button.onclick=()=>openTrack(name);
+    return button;
+  }));
+  show(value?frames.findIndex(f=>f.label===label):0);
+}
+function pickCapture(){
+  const all=data[el('capture').selectedIndex].frames;
+  const feature=all.flatMap(f=>f.parts).find(p=>p.source==='timed clip' || p.source==='whole');
+  selected='';el('search').value='';frames=[];pos=0;openTrack();
+  if(feature){
+    const index=frames.findIndex(f=>f.parts.some(p=>p.id===feature.id && p.effect===feature.effect));
+    if(index>=0){selected=feature.id;show(index)}
+  }
+  el('list').scrollTop=0;
+}
+function step(n){stop();show(pos+n)}
+el('picture').onclick=e=>{
+  const rect=el('image').getBoundingClientRect(),f=current();
+  const x=(e.clientX-rect.left)*f.width/rect.width,y=(e.clientY-rect.top)*f.height/rect.height;
+  const hits=f.parts.filter(p=>!p.culled && x>=p.x && y>=p.y && x<p.x+p.width && y<p.y+p.height).reverse();
+  if(hits.length)choose(hits[(hits.findIndex(p=>p.id===selected)+1)%hits.length].id);
+};
+el('prev').onclick=()=>step(-1);el('next').onclick=()=>step(1);
+el('play').onclick=()=>{
+  if(timer)return stop();
+  el('play').textContent='Pause';
+  timer=setInterval(()=>show((pos+1)%frames.length),160);
+};
+el('slider').oninput=e=>{stop();show(+e.target.value)};
+el('bounds').onchange=el('group').onchange=details;
+el('search').oninput=renderList;
+document.addEventListener('keydown',e=>{
+  if(e.target.matches('input,select'))return;
+  if(e.key==='ArrowRight')step(1);
+  if(e.key==='ArrowLeft')step(-1);
+});
+el('capture').replaceChildren(...data.map(g=>tag('option',g.name)));
+el('capture').onchange=pickCapture;
+pickCapture();
+</script>
+</html>
