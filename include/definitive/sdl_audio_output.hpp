@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 
 #include <definitive/diagnostics.hpp>
@@ -45,17 +46,21 @@ public:
     [[nodiscard]] int sample_rate() const;
     [[nodiscard]] int channels() const;
     [[nodiscard]] std::span<const Speaker> speaker_layout() const;
-    [[nodiscard]] std::size_t queued_frames() const;
+    // A failed device query is distinct from a drained stream.
+    [[nodiscard]] std::optional<std::size_t> try_queued_frames() const;
+    [[nodiscard]] std::size_t queued_frames() const; // zero if unavailable
     [[nodiscard]] std::int64_t queued_ns() const;
 
     bool queue(std::span<const float> interleaved);
     bool queue(std::span<const std::int16_t> interleaved);
     bool queue(std::span<const Stereo> interleaved);
-    void clear();
-    void pause(bool paused);      // app-level pause, independent of lifecycle suspension
+    bool clear();
+    bool pause(bool paused);      // app-level pause, independent of lifecycle suspension
     void suspend(bool suspended); // lifecycle gate; resume never overrides pause()
     bool update(bool audible, bool mute, std::size_t prefill_frames);
-    void set_gain(float gain);
+    bool set_gain(float gain);
+    // Adjust device consumption only. The client owns its clock and rate controller.
+    bool set_frequency_ratio(float ratio);
     [[nodiscard]] AudioOutputStats stats() const;
     void report(Diagnostics& diagnostics) const;
 

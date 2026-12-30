@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <thread>
 #include <vector>
 
@@ -20,7 +21,14 @@ int main() {
             return 2;
         if (!output.stats().startup_ns || output.stats().startup_timeout || output.queued_frames())
             return 10;
+        if (output.try_queued_frames() != 0 || !output.set_gain(0.5f) ||
+            !output.set_frequency_ratio(1.005f) || output.set_frequency_ratio(0) ||
+            output.set_frequency_ratio(std::numeric_limits<float>::quiet_NaN()) ||
+            !output.set_frequency_ratio(1.0f))
+            return 14;
         output.suspend(true);
+        if (!output.pause(false) || !output.pause(true))
+            return 15;
         output.suspend(false);
         std::array<float, 960> stereo{};
         for (std::size_t i = 0; i < stereo.size(); ++i)
@@ -40,7 +48,7 @@ int main() {
         if (stats.pushes != 1 || stats.pushed_frames != 480 || stats.queue_max_frames < 480 ||
             stats.rejected_samples != 1)
             return 6;
-        output.clear();
+        if (!output.clear()) return 16;
         if (output.queued_frames() != 0 || output.stats().queue_min_frames != 0)
             return 7;
         if (!output.queue(stereo) || !output.update(true, false, 1))
@@ -58,6 +66,13 @@ int main() {
         def::mix_spatial_mono(mono, interleaved, output.speaker_layout(), {100, 100}, {100, 0});
         if (!output.queue(interleaved))
             return 13;
+    }
+    {
+        def::sdl::AudioOutput missing({48000, 9});
+        if (missing.available() || missing.try_queued_frames() || missing.queued_frames() ||
+            missing.clear() || missing.pause(false) || missing.set_gain(0.5f) ||
+            missing.set_frequency_ratio(1.0f) || missing.stats().queue_samples)
+            return 17;
     }
     SDL_Quit();
     std::cout << "SDL PCM queue ok\n";

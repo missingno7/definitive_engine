@@ -556,6 +556,7 @@ and exceptional clipped flashes.
 - `Canvas8::publish` returns a borrowed `UiLayer`. Bitmap versions change on content or size changes. Command layers carry no bitmap storage. Use `layer()` until the next redraw. Both ports use `sdl::BitmapOverlay` to cache a straight-alpha texture independently of picture scaling. Invalidate it on device loss and before destroying the renderer.
 - `DigitalAxes` applies separate stick and trigger thresholds. Clients keep held controls, focus rules and action mappings. Window-normalized and renderer-pixel pointer events share contact classification.
 - `AudioQueue::write` applies the queue plan to mono or stereo float PCM, preserving both sides of audible junctions. A standby producer may skip synthesis within its budget while retaining the last sample. Logical time and mixer state stay in the producer.
+- `sdl::AudioOutput` also accepts already sequenced PCM. Its checked depth query distinguishes an empty stream from a failed device. Pause, gain, clear and rate changes report errors so the caller can disable playback while continuing simulation. Aladdin controls its own priming, speed and drift correction. Device frequency changes never retime game events.
 - `Picture::upload_xrgb` accepts opaque packed words. Only CPU expansion requires an RGBA staging buffer. Serial zero forces upload. Texture loss, dimensions, density mode and filter changes invalidate reuse.
 
 ## 9. Verification

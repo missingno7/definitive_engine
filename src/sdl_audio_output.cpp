@@ -90,8 +90,10 @@ AudioOutput::AudioOutput(AudioOutputConfig config) : impl_(std::make_unique<Impl
         if (impl_->stats.startup_timeout)
             SDL_ClearAudioStream(impl_->stream);
     }
-    if (!config.start_paused)
-        SDL_ResumeAudioStreamDevice(impl_->stream);
+    if (!config.start_paused && !SDL_ResumeAudioStreamDevice(impl_->stream)) {
+        SDL_DestroyAudioStream(impl_->stream);
+        impl_->stream = nullptr;
+    }
 }
 
 AudioOutput::~AudioOutput() {
@@ -105,10 +107,16 @@ int AudioOutput::channels() const { return impl_->channels; }
 std::span<const Speaker> AudioOutput::speaker_layout() const { return impl_->speakers; }
 
 std::size_t AudioOutput::queued_frames() const {
+    return try_queued_frames().value_or(0);
+}
+
+std::optional<std::size_t> AudioOutput::try_queued_frames() const {
     if (!impl_->stream)
-        return 0;
+        return {};
     const int bytes = SDL_GetAudioStreamQueued(impl_->stream);
-    if (bytes <= 0) {
+    if (bytes < 0)
+        return {};
+    if (bytes == 0) {
         if (impl_->observed_nonempty && !impl_->previously_empty)
             ++impl_->stats.empty_transitions;
         impl_->previously_empty = true;
@@ -192,23 +200,26 @@ bool AudioOutput::queue(std::span<const Stereo> samples) {
     return true;
 }
 
-void AudioOutput::clear() {
-    if (impl_->stream && SDL_ClearAudioStream(impl_->stream)) {
-        ++impl_->stats.clears;
-        impl_->observed_nonempty = false;
-        impl_->previously_empty = true;
-    }
+bool AudioOutput::clear() {
+    if (!impl_->stream || !SDL_ClearAudioStream(impl_->stream))
+        return false;
+    ++impl_->stats.clears;
+    impl_->observed_nonempty = false;
+    impl_->previously_empty = true;
+    return true;
 }
 
-void AudioOutput::pause(bool paused) {
+bool AudioOutput::pause(bool paused) {
     if (!impl_->stream)
-        return;
+        return false;
     std::scoped_lock lock(impl_->state_mutex);
+    if (paused == impl_->app_paused)
+        return true;
+    if (!impl_->lifecycle_suspended &&
+        !(paused ? SDL_PauseAudioStreamDevice(impl_->stream) : SDL_ResumeAudioStreamDevice(impl_->stream)))
+        return false;
     impl_->app_paused = paused;
-    if (paused || impl_->lifecycle_suspended)
-        SDL_PauseAudioStreamDevice(impl_->stream);
-    else
-        SDL_ResumeAudioStreamDevice(impl_->stream);
+    return true;
 }
 
 void AudioOutput::suspend(bool suspended) {
@@ -238,9 +249,14 @@ bool AudioOutput::update(bool audible, bool mute, std::size_t prefill_frames) {
     return !impl_->app_paused;
 }
 
-void AudioOutput::set_gain(float gain) {
-    if (impl_->stream)
-        SDL_SetAudioStreamGain(impl_->stream, std::clamp(gain, 0.0f, 1.0f));
+bool AudioOutput::set_gain(float gain) {
+    return impl_->stream && std::isfinite(gain) &&
+           SDL_SetAudioStreamGain(impl_->stream, std::clamp(gain, 0.0f, 1.0f));
+}
+
+bool AudioOutput::set_frequency_ratio(float ratio) {
+    return impl_->stream && std::isfinite(ratio) && ratio > 0 &&
+           SDL_SetAudioStreamFrequencyRatio(impl_->stream, ratio);
 }
 
 AudioOutputStats AudioOutput::stats() const { return impl_->stats; }
