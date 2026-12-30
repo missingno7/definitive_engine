@@ -7,12 +7,13 @@
 
 #include <definitive/diagnostics.hpp>
 #include <definitive/media.hpp>
+#include <definitive/spatial_audio.hpp>
 
 namespace def::sdl {
 
 struct AudioOutputConfig {
     int sample_rate = 0; // zero selects Android's fast mixer hint, then SDL's device rate
-    int channels = 2;
+    int channels = 2; // zero selects the native playback device layout
     bool start_paused = false;
     unsigned ready_timeout_ms = 0;
 };
@@ -43,6 +44,7 @@ public:
     [[nodiscard]] bool available() const;
     [[nodiscard]] int sample_rate() const;
     [[nodiscard]] int channels() const;
+    [[nodiscard]] std::span<const Speaker> speaker_layout() const;
     [[nodiscard]] std::size_t queued_frames() const;
     [[nodiscard]] std::int64_t queued_ns() const;
 

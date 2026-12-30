@@ -16,6 +16,8 @@ public:
     }
 
     Tick target() const { return target_; }
+    // Interpolate published poses with the same remainder that drives simulation.
+    double fraction() const { return double(remainder_) / double(divisor_); }
     Tick advance_ns(std::uint64_t elapsed) {
         // Chunk at the largest interval for which remainder + rate * ns fits.
         auto target = target_;

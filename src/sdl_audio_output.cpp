@@ -6,6 +6,7 @@
 #include <cmath>
 #include <limits>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 namespace def::sdl {
@@ -14,6 +15,7 @@ struct AudioOutput::Impl {
     SDL_AudioStream* stream = nullptr;
     int rate = 0;
     int channels = 0;
+    std::vector<Speaker> speakers;
     mutable AudioOutputStats stats{};
     mutable bool observed_nonempty = false;
     mutable bool previously_empty = false;
@@ -24,11 +26,19 @@ struct AudioOutput::Impl {
 };
 
 AudioOutput::AudioOutput(AudioOutputConfig config) : impl_(std::make_unique<Impl>()) {
-    if (SDL_WasInit(SDL_INIT_AUDIO) == 0 || config.channels < 1 || config.channels > 8 ||
+    if (SDL_WasInit(SDL_INIT_AUDIO) == 0 || config.channels < 0 || config.channels > 8 ||
         config.sample_rate < 0 || config.sample_rate > 192000)
         return;
 
     int rate = config.sample_rate;
+    int channels = config.channels;
+    if (channels == 0) {
+        SDL_AudioSpec device{};
+        if (!SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &device, nullptr) ||
+            device.channels < 1 || device.channels > 8)
+            return;
+        channels = device.channels;
+    }
 #if defined(__ANDROID__)
     // GameActivity knows the fast mixer rate before SDL's playback device is opened.
     if (const char* hz = SDL_GetHint(SDL_HINT_AUDIO_FREQUENCY); !rate && hz) {
@@ -49,15 +59,18 @@ AudioOutput::AudioOutput(AudioOutputConfig config) : impl_(std::make_unique<Impl
     }
     if (rate < 8000 || rate > 192000)
         return;
+    // Build the layout before opening a stream. Invalid channel counts were rejected above.
+    auto speakers = standard_speaker_layout(channels);
     SDL_AudioSpec want{};
     want.format = SDL_AUDIO_F32;
-    want.channels = config.channels;
+    want.channels = channels;
     want.freq = rate;
     impl_->stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &want, nullptr, nullptr);
     if (!impl_->stream)
         return;
     impl_->rate = rate;
-    impl_->channels = config.channels;
+    impl_->channels = channels;
+    impl_->speakers = std::move(speakers);
     impl_->app_paused = config.start_paused;
     // Opening SDL's stream does not mean its worker has completed initialization.
     // Probe with one silent frame before the application starts its clock.
@@ -65,7 +78,7 @@ AudioOutput::AudioOutput(AudioOutputConfig config) : impl_(std::make_unique<Impl
         const auto start = SDL_GetTicksNS();
         const float silence[8]{};
         const bool sent =
-            SDL_PutAudioStreamData(impl_->stream, silence, config.channels * int(sizeof(float))) &&
+            SDL_PutAudioStreamData(impl_->stream, silence, channels * int(sizeof(float))) &&
             SDL_FlushAudioStream(impl_->stream) && SDL_ResumeAudioStreamDevice(impl_->stream);
         const auto budget = std::uint64_t(config.ready_timeout_ms) * 1'000'000;
         while (sent && SDL_GetAudioStreamQueued(impl_->stream) > 0 && SDL_GetTicksNS() - start < budget)
@@ -89,6 +102,7 @@ AudioOutput::~AudioOutput() {
 bool AudioOutput::available() const { return impl_->stream != nullptr; }
 int AudioOutput::sample_rate() const { return impl_->rate; }
 int AudioOutput::channels() const { return impl_->channels; }
+std::span<const Speaker> AudioOutput::speaker_layout() const { return impl_->speakers; }
 
 std::size_t AudioOutput::queued_frames() const {
     if (!impl_->stream)

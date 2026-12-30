@@ -9,7 +9,7 @@
 namespace def::sdl {
 // Cache textures by asset, independently of actor identity. The
 // viewport maps logical coordinates to physical pixels, including non-square
-// pixels. Caller owns the render target and any playfield clip rectangle.
+// pixels. A playfield may be smaller than the canvas used for projection.
 class SceneRenderer {
     struct Entry {
         Sprite original;
@@ -88,6 +88,34 @@ public:
     void invalidate() {
         for (auto& [key, entry] : entries_)
             entry.texture.reset();
+    }
+
+    // Clip only this pass. Retain the caller's clip, including on texture upload failure.
+    void draw_clipped(const SceneSample& scene, Box viewport, LogicalSize canvas, Box clip, Filter filter,
+                      bool hd, std::span<const Color> palette = {}) {
+        if (clip.w <= 0 || clip.h <= 0)
+            return;
+        SDL_Rect area{clip.x, clip.y, clip.w, clip.h}, previous{};
+        const bool enabled = SDL_RenderClipEnabled(renderer_);
+        if (enabled) {
+            if (!SDL_GetRenderClipRect(renderer_, &previous))
+                throw std::runtime_error(SDL_GetError());
+            SDL_Rect intersection{};
+            if (!SDL_GetRectIntersection(&previous, &area, &intersection))
+                return;
+            area = intersection;
+        }
+        if (!SDL_SetRenderClipRect(renderer_, &area))
+            throw std::runtime_error(SDL_GetError());
+        const auto* restore = enabled ? &previous : nullptr;
+        try {
+            draw(scene, viewport, canvas, filter, hd, palette);
+        } catch (...) {
+            SDL_SetRenderClipRect(renderer_, restore);
+            throw;
+        }
+        if (!SDL_SetRenderClipRect(renderer_, restore))
+            throw std::runtime_error(SDL_GetError());
     }
 
     void draw(const SceneSample& scene, Box viewport, LogicalSize canvas, Filter filter, bool hd,

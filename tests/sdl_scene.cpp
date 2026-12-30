@@ -32,6 +32,22 @@ int main() {
             SDL_DestroySurface(p);
             renderer.invalidate();
         }
+        SDL_Rect outer{6, 0, 40, 60}, restored{};
+        if (!SDL_SetRenderClipRect(d.renderer(), &outer) || !SDL_RenderClear(d.renderer()))
+            return 12;
+        renderer.draw_clipped(s, {0, 0, 80, 60}, {20, 10}, {0, 7, 80, 4}, Filter::Nearest, false);
+        auto* pass = SDL_RenderReadPixels(d.renderer(), nullptr);
+        if (!pass)
+            return 13;
+        auto red = [&](int x, int y) {
+            Color c{};
+            return SDL_ReadSurfacePixel(pass, x, y, &c.r, &c.g, &c.b, &c.a) && c.r == 255;
+        };
+        const bool clipped = red(6, 7) && !red(5, 7) && !red(6, 6) && !red(6, 11);
+        SDL_DestroySurface(pass);
+        if (!clipped || !SDL_GetRenderClipRect(d.renderer(), &restored) || !SDL_RectsEqual(&outer, &restored))
+            return 14;
+        SDL_SetRenderClipRect(d.renderer(), nullptr);
         std::vector<Color> colors{{0, 0, 0, 0}, {17, 0, 0}, {0, 18, 0}};
         auto indexed = [&](int side, std::uint8_t index) {
             std::vector<std::uint8_t> pixels(side * side, index);
@@ -67,11 +83,12 @@ int main() {
             return 9;
         renderer.draw(s, {0, 0, 80, 60}, {20, 10}, Filter::Nearest, true, live);
         try {
-            renderer.draw(s, {0, 0, 80, 60}, {20, 10}, Filter::Nearest, false, std::span(live).first(1));
+            renderer.draw_clipped(s, {0, 0, 80, 60}, {20, 10}, {0, 1, 80, 58}, Filter::Nearest, false,
+                                  std::span(live).first(1));
             return 10;
         } catch (const std::invalid_argument&) {
         }
-        if (!sample(false, live, live[1]))
+        if (SDL_RenderClipEnabled(d.renderer()) || !sample(false, live, live[1]))
             return 11;
     }
     SDL_Quit();

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <iostream>
 #include <thread>
+#include <vector>
 
 int main() {
     if (!SDL_Init(SDL_INIT_AUDIO)) {
@@ -46,6 +47,17 @@ int main() {
             return 8;
         if (output.update(true, true, 1) || output.queued_frames() != 0)
             return 9;
+    }
+    {
+        def::sdl::AudioOutput output({48000, 0, true, 500});
+        if (!output.available() || output.channels() < 1 || output.channels() > 8 ||
+            output.speaker_layout().size() != std::size_t(output.channels()))
+            return 12;
+        const std::array<std::int16_t, 2> mono{1000, -1000};
+        std::vector<float> interleaved(std::size_t(output.channels()) * mono.size());
+        def::mix_spatial_mono(mono, interleaved, output.speaker_layout(), {100, 100}, {100, 0});
+        if (!output.queue(interleaved))
+            return 13;
     }
     SDL_Quit();
     std::cout << "SDL PCM queue ok\n";

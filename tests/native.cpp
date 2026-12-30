@@ -51,7 +51,11 @@ int main() {
     if (a.target() != 60000 || a.target() != b.advance_ns(1001000000000ULL))
         return 1;
     def::Clock ms(1000);
-    if (ms.advance_ns(999999) || ms.advance_ns(1) != 1 || ms.advance_ns(0) != 1)
+    if (ms.fraction() != 0 || ms.advance_ns(500000) || ms.fraction() != 0.5 ||
+        ms.advance_ns(499999) || ms.advance_ns(1) != 1 || ms.fraction() != 0 || ms.advance_ns(0) != 1)
+        return 1;
+    def::Clock rational(1193182, 32768);
+    if (rational.advance_ns(1'000'000'000) != 36 || rational.fraction() != 13534.0 / 32768)
         return 1;
     def::Clock long_run(4000000000U);
     if (long_run.advance_ns(6000000000ULL) != 24000000000ULL)

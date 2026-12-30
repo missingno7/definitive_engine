@@ -1044,6 +1044,30 @@ From the client directory, run `python -B tools/export_scene.py D:/Games/DOS/dos
 
 The pilot replays the sprite pass over captured terrain and stars. It excludes the HUD, final bank transfer, level banks, later remaps, game simulation and sound. Sprite interpolation uses observed slots and breaks on gaps, changed artwork or large jumps. The next comparison needs actual spawn generations, level data, star placement and sound events from the game. Keep adapter memory layout confined to offline verification.
 
+### Live Overkill opening encounter and positional sound
+
+The separate `D:/Prog/overkill_engine` client now has two executables. The earlier scene inspector still tests the three adapters. The playable `overkill.exe` starts in the first encounter at normal difficulty and ends at the approach to the first ground turret. It runs from imported data alone. The Windows package in `dist/Overkill` contains no reference frames, input traces or DOS executable.
+
+- The game owns movement, collision probes, ordered shot and enemy updates, the formation, hit points, energy drops, fuel, lives and score. The first map has 13 × 288 cells and independent collision material. The camera advances a pixel at a time, stops during the encounter and waits 100 ticks after the last enemy leaves. The HUD writes the score before combat and updates the energy gauge on alternating pages. These rules stay in the client.
+- A single 16-color path uses indexed tile art, star positions and the four common sprite banks. The engine clips interpolated sprites to the 208 × 192 playfield and restores any outer clip. Dave uses the same operation to protect its status bars. The ship exhaust follows its parent. Shot slots use generations and a restart changes the scene epoch. `Clock::fraction()` provides the remainder of the game's 1193182/32768 Hz clock for interpolation. Gameplay never reads interpolated poses or replacement pixels.
+- The game selects PC speaker effects, sequences their two voices and supplies a source position. `mix_spatial_mono` adds mono PCM into an interleaved buffer with constant-power gains around a listener facing negative Y. `AudioOutputConfig::channels = 0` selects the default playback device's channel count at open. The default configuration remains stereo. Standard layouts from mono through 7.1 use SDL channel order and exclude LFE from panning. This covers horizontal direction. Elevation, HRTF, room acoustics and attenuation remain open.
+
+The Windows comparison uses the supplied native reference at `c3ffc1f` with sound disabled. The driver consumes only recorded buttons and compares the resulting map row, energy, fuel, lives and every index of the 320 × 200 screen. A second pass reads SDL software output and compares it with those indices resolved through the client palette. Interpolation and HD replacements are off for these checks.
+
+| Route | Exact frames in each pass | Coverage |
+|---|---:|---|
+| Combat | 827 | Continuous fire, enemy trajectories and ship destruction |
+| Flight | 875 | Vertical movement, intermittent fire and an energy pickup |
+| Clear | 379 | Formation destroyed, scroll resumes, two projectiles meet terrain |
+
+With the private fixtures present, the Windows client passed 24/24 SDL and 15/15 headless tests. The reference's own `python -B tests/host/combat.py --no-build` and `python -B tests/host/player_frame.py --no-build` passed 3,392 and 182 bounded comparisons with the original ASM routines. These are separate checks on the reference. Direct end-to-end comparison of this client with a running DOS release remains open.
+
+Engine tests passed 31/31 with MinGW SDL and 25/25 headless with each of MinGW and MSVC. The spatial tests sweep 360 directions for each of eight channel counts and check front, side, rear and LFE routing. The Windows default device exposed two channels at 48 kHz. The packaged client submitted 32,338 PCM frames during a 300-frame WASAPI smoke run. A physical surround listening test and sample-level sound comparison remain open.
+
+The Raspberry Pi 5 (AArch64, GCC 12.2) passed all 25 engine and 15 client headless tests. The SM-T580 tablet ran the native clock and spatial audio binaries and the client's player, world, terrain and index comparisons (NDK 28.2, armeabi-v7a, API 21). All 2,081 indexed frames matched on both devices. These runs exclude on-device SDL presentation, touch input and sound playback.
+
+To repeat the live tests, run the client's `tools/prepare.py` and `tools/export_scene.py` as described in its README. Configure with `-DOK_CAPTURES=...` for a non-default combat capture, then run `cmake --build build-sdl -j6` and `ctest --test-dir build-sdl --output-on-failure --no-tests=error`. Repeat with `-DOK_SDL=OFF` in `build-core`. Keep the original inspector checks when adding terrain enemies, level progression and checkpoint recovery.
+
 ### Next milestones
 
 | Step | Useful result | Acceptance |
@@ -1052,7 +1076,7 @@ The pilot replays the sprite pass over captured terrain and stars. It excludes t
 | 2. First data adapter | Vlak SCR tiles and title strip verified locally. | Synthetic tests run without the data. Promote a codec only after a compatible second consumer appears. |
 | 3. Prehistorik 2 and Vlak | Both games use the host interfaces above. | P1, P2, V1 and V4 exercised externally. Keep the existing comparators as controls. |
 | 4. Dangerous Dave 1 | Independent C11 rules, verified classic rendering and an optional scene with HD sprites. | Extend DOS comparisons to later levels, overlaps, sound waits and repeated title entries. |
-| 5. Overkill | One combat sequence verified against three outputs of the [native port](https://github.com/missingno7/overkill_recon/blob/main/docs/host-port.md). | Replace captured backgrounds with game-owned level and star commands. Compare live state, palette events and sound at checkpoints. |
+| 5. Overkill | Three live opening routes and a separate three-adapter inspector verified against the [native port](https://github.com/missingno7/overkill_recon/blob/main/docs/host-port.md). | Continue through the ground turrets, verify respawn and weapon upgrades, then follow the level script to its exit. |
 | 6. Aladdin, Secret Agent and DuckTales | Bind a real visual, inspect unbound pieces, test campaign entry and check a sound wait. | P3, S1–S2, P5 and V2 before S3–S5. G1 is optional. |
 | 7. Portability and scope review | Compare desktop and handheld input, device recovery, checkpoints and traces. Publish coverage by game and device. | V3, V5 and V6 within the supported hardware matrix. Record missing coverage explicitly. |
 
