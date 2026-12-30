@@ -22,6 +22,10 @@ public:
     // Versions identify content, including zero. A failed upload must be retried
     // even when the next draw has the same version and dimensions.
     bool draw(SDL_Renderer* renderer, int output_width, int output_height, const UiLayer& layer) {
+        return draw_at(renderer, {0, 0, float(output_width), float(output_height)}, layer);
+    }
+
+    bool draw_at(SDL_Renderer* renderer, const SDL_FRect& destination, const UiLayer& layer) {
         const auto width = layer.width;
         const auto height = layer.height;
         const auto argb = layer.argb;
@@ -49,7 +53,6 @@ public:
             }
             version_ = version;
         }
-        const SDL_FRect destination{0, 0, static_cast<float>(output_width), static_cast<float>(output_height)};
         return SDL_RenderTexture(renderer, texture_.get(), nullptr, &destination);
     }
 };

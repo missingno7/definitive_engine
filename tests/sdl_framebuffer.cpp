@@ -50,5 +50,17 @@ int main() {
     if (screen.window_to_frame(0, 0) || !screen.draw(frame, Filter::Nearest, FrameScale::stretch) ||
         !screen.bitmap(&layer) || pixel(0) != red || pixel(7) != green) return 12;
     if (screen.draw({5, 5, pixels}, Filter::Nearest, FrameScale::fit)) return 13;
+    std::array<std::uint32_t, 1> dot{0xff000000u | blue};
+    UiStamp stamp{{0, 0, 1, 1}, dot, 0};
+    layer.stamps = {&stamp, 1};
+    if (!screen.bitmap(&layer) || pixel(0) != blue || pixel(4) != green) return 14;
+    stamp.bounds.x = 1;
+    dot[0] = 0xff000000u | red; // no version bump, still cached
+    if (!screen.bitmap(&layer) || pixel(0) != red || pixel(7) != blue) return 15;
+    screen.invalidate();
+    if (!screen.draw(frame, Filter::Nearest, FrameScale::stretch) ||
+        !screen.bitmap(&layer) || pixel(7) != red) return 16;
+    stamp.bounds.w = 2;
+    if (screen.bitmap(&layer)) return 17;
     return 0;
 }

@@ -2,6 +2,7 @@
 #include "framebuffer.hpp"
 #include "sdl_bitmap_overlay.hpp"
 #include "sdl_picture.hpp"
+#include <vector>
 
 namespace def::sdl {
 // Draw into the current output. Leave the final swap to the caller so it
@@ -11,6 +12,7 @@ class FramePresenter {
     FrameAlignment alignment_;
     Picture picture_;
     BitmapOverlay overlay_;
+    std::vector<BitmapOverlay> stamps_;
     FrameBounds bounds_{};
     int output_w_{}, output_h_{}, logical_w_{}, logical_h_{};
 
@@ -21,6 +23,7 @@ public:
     void invalidate() {
         picture_.invalidate();
         overlay_.invalidate();
+        stamps_.clear();
         bounds_ = {};
     }
 
@@ -52,7 +55,17 @@ public:
         if (!layer || layer->width <= 0 || layer->height <= 0 ||
             layer->argb.size() / std::size_t(layer->width) < std::size_t(layer->height))
             return true;
-        return overlay_.draw(renderer_, output_w_, output_h_, *layer);
+        if (!overlay_.draw(renderer_, output_w_, output_h_, *layer)) return false;
+        stamps_.resize(layer->stamps.size());
+        const float sx = float(output_w_) / float(layer->width);
+        const float sy = float(output_h_) / float(layer->height);
+        for (std::size_t i = 0; i < stamps_.size(); ++i) {
+            const auto& stamp = layer->stamps[i];
+            const auto [x, y, w, h] = stamp.bounds;
+            if (!stamps_[i].draw_at(renderer_, {sx * float(x), sy * float(y), sx * float(w), sy * float(h)},
+                                    {w, h, stamp.argb, stamp.version})) return false;
+        }
+        return true;
     }
 
     // Keep margin coordinates for captured drags.

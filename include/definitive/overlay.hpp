@@ -29,6 +29,14 @@ struct UiDraw {
     Align align = Align::center;
 };
 
+// Position in parent bitmap coordinates. Pixel versions are local to a stable
+// slot in the list. Moving an unchanged stamp does not invalidate either bitmap.
+struct UiStamp {
+    Box bounds;
+    std::span<const std::uint32_t> argb{};
+    std::uint64_t version{};
+};
+
 // Borrowed until the producer redraws. Coordinates cover the output, including
 // the margins around the game. A producer supplies either pixels or commands.
 struct UiLayer {
@@ -36,6 +44,7 @@ struct UiLayer {
     std::span<const std::uint32_t> argb{};
     std::uint64_t version{};
     std::span<const UiDraw> drawing{};
+    std::span<const UiStamp> stamps{}; // optional foreground of a bitmap layer
 };
 
 // Fit a game picture inside an output rectangle, preserving its display aspect.

@@ -585,6 +585,12 @@ and exceptional clipped flashes.
 
 ### Portable input recordings
 
+Bitmap clients using `FramePresenter` can attach small foreground images
+(`UiStamp`) to a cached UI layer. Each slot has a pixel version independent
+of its position in canvas coordinates. Aladdin moves its virtual stick this
+way. Dragging no longer rebuilds or uploads the 864x540 control surface.
+Device resets invalidate both textures and positions may clip at the edge.
+
 `input_tape.hpp` streams ordered logical input polls between standard C++ streams.
 The header identifies the game, rules revision, original content and initial
 condition. The game supplies the meaning of each poll coordinate and button
