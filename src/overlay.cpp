@@ -30,14 +30,22 @@ Box fit(Box out, int w, int h) {
 }
 
 Box fit_frame(Box out, int w, int h, double pixel_aspect, bool integer_scaling) {
-    if (!integer_scaling && pixel_aspect == 1.0)
+    return fit_frame(out, w, h, pixel_aspect, integer_scaling ? FrameScale::integer : FrameScale::fit);
+}
+
+Box fit_frame(Box out, int w, int h, double pixel_aspect, FrameScale mode) {
+    if (mode == FrameScale::fit && pixel_aspect == 1.0)
         return fit(out, w, h);
     validate_dimensions(out, w, h);
     const double width = w * pixel_aspect;
     if (!(width > 0) || !std::isfinite(width))
         throw std::invalid_argument("invalid pixel aspect");
+    if (mode == FrameScale::stretch)
+        return out;
+    if (mode != FrameScale::fit && mode != FrameScale::integer)
+        throw std::invalid_argument("invalid frame scale");
     double scale = std::min(out.w / width, double(out.h) / h);
-    if (integer_scaling && scale >= 1.0)
+    if (mode == FrameScale::integer && scale >= 1.0)
         scale = std::floor(scale);
     const int fw = int(std::clamp(std::round(width * scale), 1.0, double(out.w)));
     const int fh = int(std::clamp(std::round(h * scale), 1.0, double(out.h)));

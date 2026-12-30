@@ -1,3 +1,4 @@
+#include <definitive/sdl_host.hpp>
 #include <definitive/sdl_touch_editor.hpp>
 
 namespace {
@@ -34,4 +35,43 @@ int main() {
     editor.pointer(layout, event(Phase::down, 810, 50));
     if (!editor.pointer(layout, event(Phase::up, 810, 50)) || !layout.hidden(0))
         return 5;
+
+    if (!SDL_Init(SDL_INIT_VIDEO))
+        return 6;
+    {
+        Display window("Floating touch", 320, 200, 320, 200, false, SDL_WINDOW_HIDDEN);
+        Overlay ui(window.renderer());
+        def::TouchLayout picture({0, 0, 320, 200}, {{10, 20, 50, 50}, {260, 20, 50, 50}});
+        picture.project({0, 0, 320, 200}, 1);
+        TouchEditor floating_editor(0);
+        const std::array<std::string_view, 2> labels{"Move", "Fire"};
+        auto pixel = [&](int x, int y) {
+            std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> image(
+                SDL_RenderReadPixels(window.renderer(), nullptr), SDL_DestroySurface);
+            Uint8 r{}, g{}, b{}, a{};
+            if (!image || !SDL_ReadSurfacePixel(image.get(), x, y, &r, &g, &b, &a))
+                return def::Color{};
+            return def::Color{r, g, b, a};
+        };
+        SDL_SetRenderDrawColor(window.renderer(), 0, 0, 0, 255);
+        SDL_RenderClear(window.renderer());
+        floating_editor.draw(ui, picture, labels, {}, {}, true);
+        if (pixel(35, 45) != def::Color{0, 0, 0, 255})
+            return 7;
+
+        SDL_SetRenderDrawColor(window.renderer(), 0, 0, 0, 255);
+        SDL_RenderClear(window.renderer());
+        floating_editor.draw(ui, picture, labels, {}, FloatingStickState{true, 120, 100, 140, 100, 36}, true);
+        if (pixel(120, 100) == def::Color{0, 0, 0, 255} || pixel(140, 100) == def::Color{0, 0, 0, 255})
+            return 8;
+
+        picture.begin();
+        SDL_SetRenderDrawColor(window.renderer(), 0, 0, 0, 255);
+        SDL_RenderClear(window.renderer());
+        floating_editor.draw(ui, picture, labels, {}, {}, true);
+        if (pixel(35, 45) == def::Color{0, 0, 0, 255})
+            return 9;
+        picture.finish(false);
+    }
+    SDL_Quit();
 }

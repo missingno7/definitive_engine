@@ -48,6 +48,45 @@ int main() {
         if (!clipped || !SDL_GetRenderClipRect(d.renderer(), &restored) || !SDL_RectsEqual(&outer, &restored))
             return 14;
         SDL_SetRenderClipRect(d.renderer(), nullptr);
+        // A terrain stripe and an adjacent sprite share both edges, including
+        // half steps, noninteger output scaling and replacement sprite art.
+        sdl::Picture terrain(d.renderer());
+        std::vector<Color> stripe(11, {0, 0, 0});
+        stripe[4] = stripe[5] = {255, 0, 0};
+        terrain.upload(1, 11, stripe, scaler(Filter::Nearest));
+        // At a half step the top of a two-texel logical row is outside the clip.
+        std::vector<Color> hd_rows(22, {0, 0, 0});
+        hd_rows[0] = {255, 0, 0};
+        hd_rows[1] = {0, 255, 0};
+        sdl::Picture hd_terrain(d.renderer());
+        hd_terrain.upload(1, 22, hd_rows, scaler(Filter::Nearest));
+        SDL_RenderClear(d.renderer());
+        sdl::draw_scrolling_layer(d.renderer(), hd_terrain.get(), {0, 2, 40, 40}, 10, 11, -.5);
+        auto* cropped = SDL_RenderReadPixels(d.renderer(), nullptr);
+        Color top{};
+        if (!cropped || !SDL_ReadSurfacePixel(cropped, 2, 2, &top.r, &top.g, &top.b, &top.a) || top.g != 255)
+            return 17;
+        SDL_DestroySurface(cropped);
+        for (int h : {53, 60})
+            for (double offset : {-1.0, -0.75, -0.5, -0.25, 0.0}) {
+                SDL_RenderClear(d.renderer());
+                sdl::draw_scrolling_layer(d.renderer(), terrain.get(), {0, 0, 40, h}, 10, 11, offset);
+                SceneSample joined{1, {}, {{{1, 1}, 7, {2, 2}, {11, 5 + offset}}}};
+                renderer.draw(joined, {0, 0, 80, h}, {20, 10}, Filter::Nearest, true);
+                auto* frame = SDL_RenderReadPixels(d.renderer(), nullptr);
+                if (!frame)
+                    return 15;
+                bool aligned = true;
+                for (int y = 0; y < h; ++y) {
+                    Color left{}, right{};
+                    aligned &= SDL_ReadSurfacePixel(frame, 39, y, &left.r, &left.g, &left.b, &left.a) &&
+                               SDL_ReadSurfacePixel(frame, 40, y, &right.r, &right.g, &right.b, &right.a) &&
+                               left.r == right.g;
+                }
+                SDL_DestroySurface(frame);
+                if (!aligned)
+                    return 16;
+            }
         std::vector<Color> colors{{0, 0, 0, 0}, {17, 0, 0}, {0, 18, 0}};
         auto indexed = [&](int side, std::uint8_t index) {
             std::vector<std::uint8_t> pixels(side * side, index);

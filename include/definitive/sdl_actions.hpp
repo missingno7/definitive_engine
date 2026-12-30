@@ -5,7 +5,9 @@
 #include "sdl_pointer.hpp"
 #include <algorithm>
 #include <bitset>
+#include <cmath>
 #include <sstream>
+#include <stdexcept>
 #include <variant>
 
 namespace def::sdl {
@@ -16,28 +18,47 @@ struct ActionBinding {
     std::string_view label;
     SDL_Scancode key, alternate = SDL_SCANCODE_UNKNOWN;
     SDL_GamepadButton button = SDL_GAMEPAD_BUTTON_INVALID;
+    SDL_GamepadButton alternate_button = SDL_GAMEPAD_BUTTON_INVALID;
 };
 
 template <class Action> struct Directions {
     Action left, right, up, down;
 };
 
+// Output-pixel activation area and travel for a virtual left stick. Its
+// center is planted at the first contact and remains there until release.
+struct FloatingStick {
+    std::size_t control{};
+    Box area{};
+    int radius = 72;
+    float dead_zone = 0.28f;
+    float threshold = 0.34f;
+};
+
+struct FloatingStickState {
+    bool active{};
+    int x{}, y{}, knob_x{}, knob_y{}, radius{};
+};
+
 template <class Action, std::size_t N> class Actions {
     using Mask = std::bitset<N>;
     using Keys = std::array<std::array<SDL_Scancode, 2>, N>;
-    using Buttons = std::array<std::array<SDL_GamepadButton, 1>, N>;
+    using Buttons = std::array<std::array<SDL_GamepadButton, 2>, N>;
     std::array<ActionBinding, N> defaults_;
     Keys keys_{};
     Buttons buttons_{};
     std::optional<Directions<Action>> stick_;
     struct Pad {
-        Mask buttons, x, y;
+        std::array<Mask, 2> buttons;
+        Mask x, y;
     };
     struct Contact {
         std::optional<std::size_t> control;
         Uint64 id{};
         bool finger{};
         Mask active;
+        bool floating{};
+        int x{}, y{}, knob_x{}, knob_y{}, radius{};
     };
     std::array<Pad, Gamepads<>::capacity()> pads_{};
     std::array<Contact, 16> contacts_{};
@@ -46,7 +67,7 @@ template <class Action, std::size_t N> class Actions {
     void merge() {
         Mask next = first_ | second_;
         for (const auto& pad : pads_)
-            next |= pad.buttons | pad.x | pad.y;
+            next |= pad.buttons[0] | pad.buttons[1] | pad.x | pad.y;
         for (const auto& p : contacts_)
             next |= p.active;
         pressed_ |= next & ~held_;
@@ -72,7 +93,7 @@ public:
         clear();
         for (std::size_t i = 0; i < N; ++i) {
             keys_[i] = {defaults_[i].key, defaults_[i].alternate};
-            buttons_[i] = {defaults_[i].button};
+            buttons_[i] = {defaults_[i].button, defaults_[i].alternate_button};
         }
     }
     void clear() {
@@ -95,7 +116,7 @@ public:
     bool pressed(Action a) const { return pressed_.test(id(a)); }
     bool released(Action a) const { return released_.test(id(a)); }
     ActionBinding binding(std::size_t i) const {
-        return {defaults_.at(i).label, keys_[i][0], keys_[i][1], buttons_[i][0]};
+        return {defaults_.at(i).label, keys_[i][0], keys_[i][1], buttons_[i][0], buttons_[i][1]};
     }
     bool bind(std::size_t i, std::size_t slot, SDL_Scancode key) {
         if (key <= SDL_SCANCODE_UNKNOWN || key >= SDL_SCANCODE_COUNT ||
@@ -104,12 +125,35 @@ public:
         clear();
         return true;
     }
-    bool bind(std::size_t i, SDL_GamepadButton button) {
+    bool bind(std::size_t i, std::size_t slot, SDL_GamepadButton button) {
         if (button < 0 || button >= SDL_GAMEPAD_BUTTON_COUNT ||
-            !rebind(buttons_, i, 0, button, SDL_GAMEPAD_BUTTON_INVALID))
+            !rebind(buttons_, i, slot, button, SDL_GAMEPAD_BUTTON_INVALID))
             return false;
         clear();
         return true;
+    }
+    bool bind(std::size_t i, SDL_GamepadButton button) { return bind(i, 0, button); }
+    bool unbind_key(std::size_t i, std::size_t slot) {
+        if (!rebind(keys_, i, slot, SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UNKNOWN))
+            return false;
+        clear();
+        return true;
+    }
+    bool unbind_button(std::size_t i, std::size_t slot) {
+        if (!rebind(buttons_, i, slot, SDL_GAMEPAD_BUTTON_INVALID, SDL_GAMEPAD_BUTTON_INVALID))
+            return false;
+        clear();
+        return true;
+    }
+    void reset_keys() {
+        for (std::size_t i = 0; i < N; ++i)
+            keys_[i] = {defaults_[i].key, defaults_[i].alternate};
+        clear();
+    }
+    void reset_buttons() {
+        for (std::size_t i = 0; i < N; ++i)
+            buttons_[i] = {defaults_[i].button, defaults_[i].alternate_button};
+        clear();
     }
     // The host chooses which events reach this context. Ignore repeats after
     // a focus change and require a fresh press after a clear or rebind.
@@ -126,7 +170,8 @@ public:
             if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
                 if (auto i =
                         action_for(buttons_, SDL_GamepadButton(e.gbutton.button), SDL_GAMEPAD_BUTTON_INVALID))
-                    pad.buttons.set(*i, e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
+                    pad.buttons[buttons_[*i][0] == SDL_GamepadButton(e.gbutton.button) ? 0 : 1].set(
+                        *i, e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
             } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && stick_) {
                 if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX)
                     pad.x = axis(e.gaxis.value, 12000, stick_->left, stick_->right);
@@ -141,19 +186,55 @@ public:
     // One gesture owns one button or two-axis pad until release. A dragged
     // pad may extend beyond its bounds without turning into a button press.
     using Control = std::variant<Action, Directions<Action>>;
-    void pointer(const Pointer& p, const TouchLayout& layout, std::span<const Control> controls) {
+    FloatingStickState floating_stick() const {
+        for (const auto& contact : contacts_)
+            if (contact.control && contact.floating)
+                return {true, contact.x, contact.y, contact.knob_x, contact.knob_y, contact.radius};
+        return {};
+    }
+
+    void pointer(const Pointer& p, const TouchLayout& layout, std::span<const Control> controls,
+                 std::optional<FloatingStick> floating = {}) {
         if (layout.editing() || controls.size() != layout.boxes().size())
             return;
+        if (floating &&
+            (floating->control >= controls.size() || floating->area.w <= 0 || floating->area.h <= 0 ||
+             floating->radius <= 0 || !std::isfinite(floating->dead_zone) ||
+             !std::isfinite(floating->threshold) || floating->dead_zone < 0 ||
+             floating->dead_zone >= floating->threshold || floating->threshold > 1 ||
+             !std::holds_alternative<Directions<Action>>(controls[floating->control])))
+            throw std::invalid_argument("invalid floating touch stick");
         auto found = std::ranges::find_if(
             contacts_, [&](const auto& c) { return c.control && c.id == p.id && c.finger == p.finger; });
         if (p.phase == Phase::down) {
             auto hit = layout.screen_hit(p.x, p.y);
-            if (!hit || found != contacts_.end())
+            if (found != contacts_.end())
+                return;
+            bool use_floating = false;
+            if (floating && (!hit || *hit == floating->control)) {
+                // The editable pad sets the stick radius. Its old hit box
+                // must not remain a second invisible source of directions.
+                if (layout.hidden(floating->control) || !floating->area.contains(p.x, p.y) ||
+                    floating_stick().active)
+                    return;
+                hit = floating->control;
+                use_floating = true;
+            }
+            if (!hit)
                 return;
             found = std::ranges::find_if(contacts_, [](const auto& c) { return !c.control; });
             if (found == contacts_.end())
                 return;
-            *found = {*hit, p.id, p.finger, {}};
+            *found = {*hit,
+                      p.id,
+                      p.finger,
+                      {},
+                      use_floating,
+                      use_floating ? p.x : 0,
+                      use_floating ? p.y : 0,
+                      use_floating ? p.x : 0,
+                      use_floating ? p.y : 0,
+                      use_floating ? std::max(1, floating->radius) : 0};
         }
         if (found == contacts_.end())
             return;
@@ -163,8 +244,34 @@ public:
             const auto i = *found->control;
             auto box = layout.screen(i);
             if (auto move = std::get_if<Directions<Action>>(&controls[i])) {
-                found->active = axis(p.x - box.x - box.w / 2, box.w / 8, move->left, move->right) |
-                                axis(p.y - box.y - box.h / 2, box.h / 8, move->up, move->down);
+                int dx = p.x - box.x - box.w / 2;
+                int dy = p.y - box.y - box.h / 2;
+                int radius = std::max(box.w, box.h) / 2;
+                float dead = 0.28f, threshold = 0.34f;
+                if (found->floating) {
+                    dx = p.x - found->x;
+                    dy = p.y - found->y;
+                    radius = found->radius;
+                    const double distance = std::hypot(double(dx), double(dy));
+                    if (distance > radius) {
+                        const double ratio = radius / distance;
+                        dx = int(std::lround(dx * ratio));
+                        dy = int(std::lround(dy * ratio));
+                    }
+                    found->knob_x = found->x + dx;
+                    found->knob_y = found->y + dy;
+                    if (floating && floating->control == i) {
+                        dead = std::clamp(floating->dead_zone, 0.0f, 0.95f);
+                        threshold = std::clamp(floating->threshold, dead, 1.0f);
+                    }
+                }
+                const double distance = std::hypot(double(dx), double(dy));
+                const int cutoff = int(std::ceil(radius * threshold));
+                found->active.reset();
+                if (distance >= radius * dead) {
+                    found->active |= axis(dx, cutoff, move->left, move->right);
+                    found->active |= axis(dy, cutoff, move->up, move->down);
+                }
             } else {
                 found->active.set(id(std::get<Action>(controls[i])), box.contains(p.x, p.y));
             }
@@ -173,9 +280,9 @@ public:
     }
     std::string save() const {
         std::ostringstream out;
-        out << "bindings-v1";
+        out << "bindings-v2";
         for (std::size_t i = 0; i < N; ++i)
-            out << ' ' << keys_[i][0] << ' ' << keys_[i][1] << ' ' << buttons_[i][0];
+            out << ' ' << keys_[i][0] << ' ' << keys_[i][1] << ' ' << buttons_[i][0] << ' ' << buttons_[i][1];
         return out.str();
     }
     // Stored rows belong to one game/schema. Reject the entire edit on
@@ -183,16 +290,18 @@ public:
     template <class Allow> bool restore(std::string_view text, Allow allow) {
         std::istringstream in{std::string(text)};
         std::string tag;
-        if (!(in >> tag) || tag != "bindings-v1")
+        if (!(in >> tag) || (tag != "bindings-v1" && tag != "bindings-v2"))
             return false;
+        const bool legacy = tag == "bindings-v1";
         Keys keys{};
         Buttons buttons{};
         std::bitset<SDL_SCANCODE_COUNT> seen;
         std::bitset<SDL_GAMEPAD_BUTTON_COUNT> used;
         for (std::size_t i = 0; i < N; ++i) {
-            int a, b, c;
-            if (!(in >> a >> b >> c) || a < 0 || b < 0 || a >= SDL_SCANCODE_COUNT ||
-                b >= SDL_SCANCODE_COUNT || c < -1 || c >= SDL_GAMEPAD_BUTTON_COUNT)
+            int a, b, c, d = -1;
+            if (!(in >> a >> b >> c) || (!legacy && !(in >> d)) || a < 0 || b < 0 ||
+                a >= SDL_SCANCODE_COUNT || b >= SDL_SCANCODE_COUNT || c < -1 ||
+                c >= SDL_GAMEPAD_BUTTON_COUNT || d < -1 || d >= SDL_GAMEPAD_BUTTON_COUNT)
                 return false;
             for (int k : {a, b}) {
                 if (!k)
@@ -201,13 +310,14 @@ public:
                     return false;
                 seen.set(k);
             }
-            if (c >= 0) {
-                if (used.test(c) || !allow(SDL_GamepadButton(c)))
-                    return false;
-                used.set(c);
-            }
+            for (int button : {c, d})
+                if (button >= 0) {
+                    if (used.test(button) || !allow(SDL_GamepadButton(button)))
+                        return false;
+                    used.set(button);
+                }
             keys[i] = {SDL_Scancode(a), SDL_Scancode(b)};
-            buttons[i] = {SDL_GamepadButton(c)};
+            buttons[i] = {SDL_GamepadButton(c), SDL_GamepadButton(d)};
         }
         if (in >> tag)
             return false;

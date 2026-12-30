@@ -13,6 +13,14 @@ int main() {
     check(def::fit_frame(wide, 320, 200, 5.0 / 6, false) == def::fit(wide, 4, 3));
     check(def::fit_frame(wide, 320, 240, 1, true) == def::Box{320, 60, 1280, 960});
     check(def::fit_frame({4, 8, 160, 140}, 320, 240, 1, true) == def::Box{4, 18, 160, 120});
+    using def::FrameScale;
+    check(def::fit_frame(wide, 320, 200, 1) == def::Box{96, 0, 1728, 1080});
+    check(def::fit_frame(wide, 320, 200, 1, FrameScale::integer) == def::Box{160, 40, 1600, 1000});
+    check(def::fit_frame(wide, 320, 200, 5.0 / 6, FrameScale::stretch) == wide);
+    const def::Box tablet{0, 0, 1920, 1200}, small{9, 17, 200, 110};
+    check(def::fit_frame(tablet, 320, 200, 1) == tablet);
+    check(def::fit_frame(small, 320, 200, 1, FrameScale::stretch) == small);
+    check(def::fit_frame(small, 320, 200, 1, FrameScale::integer) == def::fit(small, 320, 200));
     try {
         def::fit_frame(wide, 320, 200, 0, true);
         return 2;

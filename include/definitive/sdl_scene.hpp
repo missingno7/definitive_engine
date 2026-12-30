@@ -7,6 +7,66 @@
 #include <unordered_map>
 
 namespace def::sdl {
+template <class Draw> void with_scene_clip(SDL_Renderer* renderer, Box clip, Draw draw) {
+    if (clip.w <= 0 || clip.h <= 0)
+        return;
+    SDL_Rect area{clip.x, clip.y, clip.w, clip.h}, previous{};
+    const bool enabled = SDL_RenderClipEnabled(renderer);
+    if (enabled) {
+        if (!SDL_GetRenderClipRect(renderer, &previous))
+            throw std::runtime_error(SDL_GetError());
+        SDL_Rect intersection{};
+        if (!SDL_GetRectIntersection(&previous, &area, &intersection))
+            return;
+        area = intersection;
+    }
+    if (!SDL_SetRenderClipRect(renderer, &area))
+        throw std::runtime_error(SDL_GetError());
+    const auto* restore = enabled ? &previous : nullptr;
+    try {
+        draw();
+    } catch (...) {
+        SDL_SetRenderClipRect(renderer, restore);
+        throw;
+    }
+    if (!SDL_SetRenderClipRect(renderer, restore))
+        throw std::runtime_error(SDL_GetError());
+}
+
+// A vertically scrolling bitmap includes enough extra source rows to fill
+// the viewport at both ends of a step. Snap its boundaries just like sprites.
+// Batch consecutive rows of equal height, including the integer-scale case.
+inline void draw_scrolling_layer(SDL_Renderer* renderer, SDL_Texture* image, Box viewport, int logical_height,
+                                 int source_rows, double offset) {
+    if (!renderer || !image || logical_height <= 0 || source_rows <= 0 || viewport.w <= 0 ||
+        viewport.h <= 0 || !std::isfinite(offset) || offset < -source_rows || offset > logical_height ||
+        image->h % source_rows)
+        throw std::invalid_argument("invalid scrolling layer");
+    const double scale = double(viewport.h) / logical_height;
+    const int stride = image->h / source_rows;
+    // Clip after projection so a partially visible HD row is cropped at the edge.
+    with_scene_clip(renderer, viewport, [&] {
+        const auto edge = [&](int row) { return std::round((offset + row) * scale); };
+        for (int first = 0; first < source_rows;) {
+            const double top = edge(first);
+            if (top >= viewport.h)
+                break;
+            int next = first + 1;
+            const double height = edge(next) - top;
+            while (next < source_rows && edge(next + 1) - edge(next) == height)
+                ++next;
+            if (height && edge(next) > 0) {
+                SDL_FRect src{0, float(first * stride), float(image->w), float((next - first) * stride)};
+                SDL_FRect dst{float(viewport.x), float(viewport.y + top), float(viewport.w),
+                              float(edge(next) - top)};
+                if (!SDL_RenderTexture(renderer, image, &src, &dst))
+                    throw std::runtime_error(SDL_GetError());
+            }
+            first = next;
+        }
+    });
+}
+
 // Cache textures by asset, independently of actor identity. The
 // viewport maps logical coordinates to physical pixels, including non-square
 // pixels. A playfield may be smaller than the canvas used for projection.
@@ -93,29 +153,7 @@ public:
     // Clip only this pass. Retain the caller's clip, including on texture upload failure.
     void draw_clipped(const SceneSample& scene, Box viewport, LogicalSize canvas, Box clip, Filter filter,
                       bool hd, std::span<const Color> palette = {}) {
-        if (clip.w <= 0 || clip.h <= 0)
-            return;
-        SDL_Rect area{clip.x, clip.y, clip.w, clip.h}, previous{};
-        const bool enabled = SDL_RenderClipEnabled(renderer_);
-        if (enabled) {
-            if (!SDL_GetRenderClipRect(renderer_, &previous))
-                throw std::runtime_error(SDL_GetError());
-            SDL_Rect intersection{};
-            if (!SDL_GetRectIntersection(&previous, &area, &intersection))
-                return;
-            area = intersection;
-        }
-        if (!SDL_SetRenderClipRect(renderer_, &area))
-            throw std::runtime_error(SDL_GetError());
-        const auto* restore = enabled ? &previous : nullptr;
-        try {
-            draw(scene, viewport, canvas, filter, hd, palette);
-        } catch (...) {
-            SDL_SetRenderClipRect(renderer_, restore);
-            throw;
-        }
-        if (!SDL_SetRenderClipRect(renderer_, restore))
-            throw std::runtime_error(SDL_GetError());
+        with_scene_clip(renderer_, clip, [&] { draw(scene, viewport, canvas, filter, hd, palette); });
     }
 
     void draw(const SceneSample& scene, Box viewport, LogicalSize canvas, Filter filter, bool hd,

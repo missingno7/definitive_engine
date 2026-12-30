@@ -1,6 +1,7 @@
 #pragma once
 
 #include <definitive/overlay.hpp>
+#include <definitive/sdl_actions.hpp>
 #include <definitive/sdl_overlay.hpp>
 #include <definitive/sdl_pointer.hpp>
 
@@ -25,7 +26,8 @@ public:
         : dpad_(dpad), mirror_pair_(mirror_pair) {}
 
     void draw(Overlay& ui, TouchLayout& layout, std::span<const std::string_view> labels,
-              std::span<const bool> pressed = {}) {
+              std::span<const bool> pressed = {}, std::optional<FloatingStickState> floating = {},
+              bool floating_enabled = false) {
         if (layout.editing())
             ui.fill(ui.output(), {2, 6, 14, 140});
         const auto controls = layout.boxes();
@@ -35,6 +37,11 @@ public:
         for (std::size_t i = 0; i < count; ++i) {
             if (!layout.editing() && layout.hidden(i))
                 continue;
+            if (dpad_ && *dpad_ == i && floating_enabled && !layout.editing()) {
+                if (floating && floating->active)
+                    draw_floating(ui, *floating, Uint8(layout.opacity() * 255 / 100));
+                continue;
+            }
             const auto b = layout.screen(i);
             const bool active = i < pressed.size() && pressed[i];
             const bool focus = layout.editing() && selected_ == i;
@@ -192,6 +199,25 @@ private:
         Color color{230, 243, 255, ink};
         ui.fill({cx - t / 2, cy - unit, t, 2 * unit}, color, t / 3);
         ui.fill({cx - unit, cy - t / 2, 2 * unit, t}, color, t / 3);
+    }
+    static void draw_floating(Overlay& ui, FloatingStickState stick, Uint8 ink) {
+        const int radius = std::max(1, stick.radius);
+        const int knob = std::max(1, radius * 2 / 5);
+        ui.fill({stick.x - radius, stick.y - radius, 2 * radius, 2 * radius},
+                {15, 27, 42, Uint8(ink * 3 / 4)}, radius);
+        std::vector<UiDraw> ring{{UiDraw::Kind::ring,
+                                  {stick.x - radius, stick.y - radius, 2 * radius, 2 * radius},
+                                  0xBBD8EEFFu,
+                                  {},
+                                  std::max(2.f, radius * .035f)}};
+        ui.paint(ui.output().w, ui.output().h, ring);
+        ui.fill({stick.knob_x - knob, stick.knob_y - knob, 2 * knob, 2 * knob}, {107, 190, 242, ink}, knob);
+        std::vector<UiDraw> knob_ring{{UiDraw::Kind::ring,
+                                       {stick.knob_x - knob, stick.knob_y - knob, 2 * knob, 2 * knob},
+                                       0xF5FAFFFFu,
+                                       {},
+                                       std::max(2.f, knob * .06f)}};
+        ui.paint(ui.output().w, ui.output().h, knob_ring);
     }
     void draw_toolbar(Overlay& ui, Box safe, const TouchLayout& layout) const {
         const auto bar = toolbar(safe);

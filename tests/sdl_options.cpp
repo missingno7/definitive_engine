@@ -10,45 +10,61 @@ int main() {
     {
         Display window("Options", 800, 600, 320, 200, false, SDL_WINDOW_HIDDEN);
         Overlay ui(window.renderer());
-        using Editor = BindingEditor<Command, 2>;
+        using Editor = Settings<Command, 2>;
         Editor editor;
         Actions<Command, 2> actions(
             {{{"Run", SDL_SCANCODE_R, SDL_SCANCODE_UNKNOWN, SDL_GAMEPAD_BUTTON_WEST},
               {"Jump", SDL_SCANCODE_SPACE, SDL_SCANCODE_UNKNOWN, SDL_GAMEPAD_BUTTON_SOUTH}}});
+        std::array<Option, 1> options{{{"Aspect", "Square"}}};
+        const std::array<Tab, 3> tabs{{{"Graphics", DevicePage::settings, options},
+                                       {"Keys", DevicePage::keys},
+                                       {"Gamepad", DevicePage::pad}}};
         editor.open();
-        editor.draw(ui, actions);
+        editor.draw(ui, tabs, actions);
         auto allow = [](auto value) { return int(value) != int(SDL_SCANCODE_F12); };
         auto press = [&](SDL_GamepadButton b) {
             SDL_Event e{};
             e.gbutton.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
             e.gbutton.button = Uint8(b);
-            return editor.event(e, {}, actions, allow);
+            return editor.event(e, {}, actions, allow, tabs);
         };
         auto accept = [&] { return press(SDL_GAMEPAD_BUTTON_SOUTH); };
-        press(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+        if (press(SDL_GAMEPAD_BUTTON_DPAD_LEFT).direction != -1)
+            return 8;
+        press(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+        editor.draw(ui, tabs, actions);
+        press(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+        if (editor.tab() != 1 || editor.column() != 1)
+            return 9;
         accept();
         if (!editor.waiting())
             return 2;
         SDL_Event e{};
         e.key.type = SDL_EVENT_KEY_DOWN;
         e.key.scancode = SDL_SCANCODE_F12;
-        editor.event(e, {}, actions, allow);
+        editor.event(e, {}, actions, allow, tabs);
         if (!editor.waiting() || actions.binding(0).key != SDL_SCANCODE_R)
             return 3;
-        editor.event({}, Pointer{Phase::down, 4, 0, 0, true}, actions, allow);
+        editor.event({}, Pointer{Phase::down, 4, 0, 0, true}, actions, allow, tabs);
         if (editor.waiting())
             return 4;
-        press(SDL_GAMEPAD_BUTTON_DPAD_UP);
         accept();
+        e.key.scancode = SDL_SCANCODE_Z;
+        if (editor.event(e, {}, actions, allow, tabs).kind != Editor::Kind::changed ||
+            actions.binding(0).alternate != SDL_SCANCODE_Z)
+            return 10;
+        e.key.scancode = SDL_SCANCODE_DELETE;
+        editor.event(e, {}, actions, allow, tabs);
+        if (actions.binding(0).alternate != SDL_SCANCODE_UNKNOWN)
+            return 11;
+        press(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+        editor.draw(ui, tabs, actions);
         accept();
-        editor.draw(ui, actions);
-        press(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
-        accept();
-        if (!editor.waiting() || accept() != Editor::Result::changed ||
+        if (!editor.waiting() || accept().kind != Editor::Kind::changed ||
             actions.binding(0).button != SDL_GAMEPAD_BUTTON_SOUTH ||
             actions.binding(1).button != SDL_GAMEPAD_BUTTON_WEST)
             return 5;
-        if (press(SDL_GAMEPAD_BUTTON_EAST) != Editor::Result::close)
+        if (press(SDL_GAMEPAD_BUTTON_EAST).kind != Editor::Kind::back)
             return 6;
         Options list;
         list.layout({0, 0, 800, 600}, 3);

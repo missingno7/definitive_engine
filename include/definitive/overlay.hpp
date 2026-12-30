@@ -32,8 +32,12 @@ struct UiDraw {
 // Fit a game picture inside an output rectangle, preserving its display aspect.
 Box fit(Box output, int aspect_width, int aspect_height);
 
-// Pixel aspect is width / height. Integer scaling keeps whole multiples of
-// the logical row count where possible. Pass display dimensions for square pixels.
+// Apply to the logical game frame before projecting sprites. Overlay coordinates
+// and replacement texture dimensions do not participate in this calculation.
+enum class FrameScale { fit, integer, stretch };
+// Pixel aspect is width / height. Integer mode snaps the vertical scale when
+// at least one full frame fits. Smaller outputs fall back to proportional fit.
+Box fit_frame(Box output, int width, int height, double pixel_aspect, FrameScale mode = FrameScale::fit);
 Box fit_frame(Box output, int width, int height, double pixel_aspect, bool integer_scaling);
 
 // Control indices belong to the caller. Supply a fixed logical safe area
@@ -50,7 +54,10 @@ public:
     bool grab(std::uint64_t id, int x, int y);
     void move(std::uint64_t id, int x, int y);
     void release(std::uint64_t id);
-    void lost() { drag_.reset(); capture_.cancel(); }
+    void lost() {
+        drag_.reset();
+        capture_.cancel();
+    }
     // Hosts reserve essential navigation outside the editable controls.
     int opacity() const { return (editing_ ? draft_style_ : style_).opacity; }
     int percent(std::size_t i) const { return (editing_ ? draft_style_ : style_).items.at(i).size; }

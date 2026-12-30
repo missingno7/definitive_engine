@@ -27,7 +27,8 @@ std::array<def::sdl::ActionBinding, action_count> defaults() {
              {"Move up", SDL_SCANCODE_W, SDL_SCANCODE_UP, SDL_GAMEPAD_BUTTON_DPAD_UP},
              {"Move down", SDL_SCANCODE_S, SDL_SCANCODE_DOWN, SDL_GAMEPAD_BUTTON_DPAD_DOWN},
              {"Fire", SDL_SCANCODE_SPACE, SDL_SCANCODE_LCTRL, SDL_GAMEPAD_BUTTON_SOUTH},
-             {"Upgrade", SDL_SCANCODE_TAB, SDL_SCANCODE_UNKNOWN, SDL_GAMEPAD_BUTTON_EAST},
+             {"Upgrade", SDL_SCANCODE_TAB, SDL_SCANCODE_UNKNOWN, SDL_GAMEPAD_BUTTON_EAST,
+              SDL_GAMEPAD_BUTTON_NORTH},
              {"Pause", SDL_SCANCODE_P, SDL_SCANCODE_UNKNOWN, SDL_GAMEPAD_BUTTON_START}}};
 }
 
@@ -115,6 +116,19 @@ void test_sources_and_edges() {
     actions.event(button(SDL_EVENT_GAMEPAD_BUTTON_UP, SDL_GAMEPAD_BUTTON_DPAD_LEFT), 1);
     require(actions.released(Action::left), "remaining pad release clears the action");
 
+    actions.consume();
+    actions.event(button(SDL_EVENT_GAMEPAD_BUTTON_DOWN, SDL_GAMEPAD_BUTTON_EAST), 0);
+    actions.event(button(SDL_EVENT_GAMEPAD_BUTTON_DOWN, SDL_GAMEPAD_BUTTON_NORTH), 0);
+    require(actions.held(Action::upgrade) && actions.pressed(Action::upgrade),
+            "two buttons on one pad map to one action");
+    actions.consume();
+    actions.event(button(SDL_EVENT_GAMEPAD_BUTTON_UP, SDL_GAMEPAD_BUTTON_EAST), 0);
+    require(actions.held(Action::upgrade) && !actions.released(Action::upgrade),
+            "one bound button can release without dropping the other");
+    actions.event(button(SDL_EVENT_GAMEPAD_BUTTON_UP, SDL_GAMEPAD_BUTTON_NORTH), 0);
+    require(!actions.held(Action::upgrade) && actions.released(Action::upgrade),
+            "last bound button release ends the action");
+
     actions.event(key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_P));
     actions.clear();
     require(!actions.held(Action::pause) && !actions.pressed(Action::pause) &&
@@ -131,15 +145,29 @@ void test_bindings_round_trip() {
     require(actions.bind(4, 0, SDL_SCANCODE_A), "key rebind succeeds");
     require(actions.binding(4).key == SDL_SCANCODE_A && actions.binding(0).key == SDL_SCANCODE_SPACE,
             "rebind moves duplicate assignment transactionally");
-    require(actions.bind(5, SDL_GAMEPAD_BUTTON_WEST), "gamepad rebind succeeds");
+    require(actions.bind(5, 0, SDL_GAMEPAD_BUTTON_WEST), "gamepad rebind succeeds");
+    require(actions.bind(5, 1, SDL_GAMEPAD_BUTTON_NORTH), "secondary gamepad rebind succeeds");
     const auto saved = actions.save();
+    require(saved.starts_with("bindings-v2"), "secondary pad bindings use version two");
 
     Controls restored(defaults());
     auto allow = [](auto) { return true; };
     require(restored.restore(saved, allow), "saved bindings restore");
     require(restored.save() == saved && restored.binding(4).key == SDL_SCANCODE_A &&
-                restored.binding(5).button == SDL_GAMEPAD_BUTTON_WEST,
+                restored.binding(5).button == SDL_GAMEPAD_BUTTON_WEST &&
+                restored.binding(5).alternate_button == SDL_GAMEPAD_BUTTON_NORTH,
             "restored mappings round trip");
+
+    std::ostringstream legacy;
+    legacy << "bindings-v1";
+    for (std::size_t i = 0; i < action_count; ++i) {
+        const auto b = actions.binding(i);
+        legacy << ' ' << int(b.key) << ' ' << int(b.alternate) << ' ' << int(b.button);
+    }
+    Controls old(defaults());
+    require(old.restore(legacy.str(), allow) && old.binding(5).button == SDL_GAMEPAD_BUTTON_WEST &&
+                old.binding(5).alternate_button == SDL_GAMEPAD_BUTTON_INVALID,
+            "version one binding preferences are supported");
 
     const auto before = restored.save();
     require(!restored.restore("bindings-v2", allow), "unknown binding version rejected");
@@ -154,6 +182,54 @@ void test_bindings_round_trip() {
     require(!restored.bind(0, 2, SDL_SCANCODE_Q), "out-of-range key slot rejected");
     require(!restored.bind(0, 0, SDL_SCANCODE_UNKNOWN), "unknown key rejected");
     require(!restored.bind(0, SDL_GAMEPAD_BUTTON_INVALID), "invalid gamepad button rejected");
+    require(restored.unbind_button(5, 1) &&
+                restored.binding(5).alternate_button == SDL_GAMEPAD_BUTTON_INVALID,
+            "secondary gamepad binding can be cleared");
+    require(restored.unbind_key(5, 1) && restored.binding(5).alternate == SDL_SCANCODE_UNKNOWN,
+            "alternate key binding can be cleared");
+    restored.reset_buttons();
+    require(restored.binding(5).button == SDL_GAMEPAD_BUTTON_EAST &&
+                restored.binding(5).alternate_button == SDL_GAMEPAD_BUTTON_NORTH,
+            "controller defaults reset independently");
+}
+
+void test_floating_stick() {
+    using namespace def::sdl;
+    def::TouchLayout layout({0, 0, 100, 100}, {{60, 60, 35, 35}, {55, 5, 40, 40}});
+    std::array<Controls::Control, 2> controls{
+        Directions<Action>{Action::left, Action::right, Action::up, Action::down}, Action::fire};
+    Controls actions(defaults());
+    const FloatingStick stick{0, {0, 0, 75, 100}, 40};
+    actions.pointer({Phase::down, 5, 90, 90, true}, layout, controls, stick);
+    require(!actions.held(Action::right) && !actions.held(Action::down),
+            "old pad outside activation area stays inactive");
+    actions.pointer({Phase::down, 1, 20, 50, true}, layout, controls, stick);
+    auto state = actions.floating_stick();
+    require(state.active && state.x == 20 && state.y == 50 && state.knob_x == 20 && state.knob_y == 50,
+            "first contact plants a hidden joystick at the thumb");
+    actions.pointer({Phase::move, 1, 30, 50, true}, layout, controls, stick);
+    require(!actions.held(Action::right), "floating joystick respects its dead zone");
+    actions.pointer({Phase::move, 1, 35, 50, true}, layout, controls, stick);
+    require(actions.held(Action::right) && actions.pressed(Action::right),
+            "floating joystick crosses the per-axis threshold");
+    actions.pointer({Phase::move, 1, 100, 50, true}, layout, controls, stick);
+    state = actions.floating_stick();
+    require(state.knob_x == state.x + state.radius, "floating knob stops at its circular edge");
+    actions.pointer({Phase::down, 2, 70, 20, true}, layout, controls, stick);
+    require(actions.held(Action::fire), "button inside the activation region keeps priority over the stick");
+    actions.pointer({Phase::up, 1, 100, 50, true}, layout, controls, stick);
+    require(!actions.floating_stick().active && actions.held(Action::fire) && actions.released(Action::right),
+            "releasing one finger drops only its joystick");
+    actions.pointer({Phase::cancel, 2, 70, 20, true}, layout, controls, stick);
+    require(actions.released(Action::fire), "cancel releases the second contact");
+    actions.pointer({Phase::down, 3, 20, 50, false}, layout, controls, stick);
+    require(actions.floating_stick().active, "mouse and finger share floating-stick handling");
+    actions.cancel_pointers();
+    layout.begin();
+    layout.toggle(0);
+    layout.finish(true);
+    actions.pointer({Phase::down, 4, 20, 50, true}, layout, controls, stick);
+    require(!actions.floating_stick().active, "hiding the pad disables the floating stick");
 }
 
 void test_pointer_controls() {
@@ -196,4 +272,5 @@ int main() {
     test_sources_and_edges();
     test_bindings_round_trip();
     test_pointer_controls();
+    test_floating_stick();
 }
