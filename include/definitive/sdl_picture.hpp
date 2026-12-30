@@ -55,7 +55,7 @@ public:
     // A nonzero serial must change with the source contents.
     void upload_xrgb(int w, int h, std::span<const std::uint32_t> source, Filter filter,
                      bool hd, std::uint64_t serial) {
-        if (w <= 0 || h <= 0 || source.size() != std::size_t(w) * h)
+        if (w <= 0 || h <= 0 || source.size() != std::size_t(w) * std::size_t(h))
             throw std::invalid_argument("invalid XRGB frame");
         if (serial && texture_ && serial == serial_ && filter == filter_ && hd == hd_ &&
             w == source_w_ && h == source_h_) return;

@@ -9,6 +9,9 @@ public:
     using Font = std::uint8_t[128][8];
     explicit Canvas8(const Font* font = nullptr) : font_(font) {}
     bool commands() const { return !font_; }
+    // Publish once after drawing. Reuse layer() while controls are unchanged.
+    UiLayer publish();
+    UiLayer layer() const { return {width_, height_, published_, version_, drawing_}; }
     void resize(int width, int height);
     int width() const { return width_; }
     int height() const { return height_; }
@@ -34,6 +37,9 @@ private:
     std::vector<std::uint32_t> pixels_;
     std::vector<def::UiDraw> drawing_;
     const Font* font_;
+    std::vector<std::uint32_t> published_;
+    std::uint64_t version_{};
+    bool resized_{};
 };
 
 }  // namespace def

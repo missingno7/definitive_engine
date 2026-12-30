@@ -5,7 +5,17 @@
 
 namespace def {
 
+UiLayer Canvas8::publish() {
+    if (commands() || resized_ || published_ != pixels_) {
+        published_ = pixels_;
+        ++version_;
+        resized_ = false;
+    }
+    return layer();
+}
+
 void Canvas8::resize(int width, int height) {
+    resized_ = resized_ || width_ != width || height_ != height;
     drawing_.clear();
     width_ = std::max(0, width);
     height_ = std::max(0, height);

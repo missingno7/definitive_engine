@@ -29,6 +29,15 @@ struct UiDraw {
     Align align = Align::center;
 };
 
+// Borrowed until the producer redraws. Coordinates cover the output, including
+// the margins around the game. A producer supplies either pixels or commands.
+struct UiLayer {
+    int width{}, height{};
+    std::span<const std::uint32_t> argb{};
+    std::uint64_t version{};
+    std::span<const UiDraw> drawing{};
+};
+
 // Fit a game picture inside an output rectangle, preserving its display aspect.
 Box fit(Box output, int aspect_width, int aspect_height);
 

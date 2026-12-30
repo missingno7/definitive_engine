@@ -15,6 +15,15 @@ int main() {
         raster.at(4, 4) != 0xffffffff || raster.at(5, 5)) return 2;
     if (!commands.pixels().empty() || commands.drawing().size() != 4 ||
         commands.drawing()[3].label != ">") return 3;
+    const auto first = raster.publish();
+    if (first.argb.size() != 36 || !first.drawing.empty() ||
+        raster.publish().version != first.version) return 4;
+    raster.clear();
+    if (raster.publish().version == first.version) return 5;
+    const auto blank = raster.layer();
+    raster.resize(9, 4);
+    if (raster.publish().version == blank.version) return 6;
+    if (!commands.publish().argb.empty() || commands.layer().drawing.size() != 4) return 7;
     commands.clear();
     raster.clear();
     return !commands.drawing().empty() || raster.at(0, 0);
