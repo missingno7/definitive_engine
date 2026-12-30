@@ -1286,6 +1286,14 @@ The game owns screen order, difficulty tables, enemy logic, score ordering, name
 
 After each shared change run the affected clients. Use Vlak's 51 scenes for quick regression checks, Prehistorik 2 for interpolation, wide views and HD artwork, and Dave for graphics-independent rules and sound waits. Before another full port, close the Overkill session and first level, run the Dave campaign check, and validate input and display changes on desktop and ARM. Finish the Overkill campaign before starting another production integration. A narrow Aladdin animation or attachment probe is useful earlier only if it answers an outstanding engine question.
 
+### Dave HD coverage trial
+
+After the next verified Overkill convoy and pickup route, use the existing Dave client to test a complete local art pack. Start in VGA with the recorded first level through the entrance to level two. Keep the viewport, simulation, input and sound clocks fixed. Use newly drawn high-resolution artwork and at least one animation with a different frame count. Exercise HD and interpolation independently.
+
+The current client replaces the playfield only. `src/window.hpp` still copies rows [0, 16) and [166, 200) from the classic picture. `src/scene.cpp` excludes menus, completion, warp, ending and score entry. Only explosions publish a clip clock. Inventory the required visuals by role and screen, then report missing bindings, unexpected classic draws and unvisited states separately. Include the HUD, glyphs and level transition in the first playable trial. Add a later encounter for enemies and projectile overlaps that the first route misses.
+
+Compare gameplay facts and ordered events with HD on and off, compare logical submissions at equal times and keep the original pixel checks on the classic path. Verify scrolling seams, overlap rules, restarts and live switching. Expand to the campaign and remaining screens before claiming complete HD coverage. Keep the art and game-specific visual mappings with the client. Extract shared features when a real missing capability blocks the trial.
+
 ### Next milestones
 
 | Step | Useful result | Acceptance |
