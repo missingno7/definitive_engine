@@ -1,4 +1,5 @@
 #pragma once
+#include "animation.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -146,6 +147,7 @@ struct VisualObject {
     Point2 position;
     std::optional<VisualId> parent;
     bool discontinuity = false;
+    std::optional<AnimationPhase> animation{};
 };
 
 // Construct snapshots at game-owned publication points. A snapshot owns its records and exposes
@@ -160,7 +162,8 @@ public:
         index_.reserve(objects_.size());
         for (std::size_t i = 0; i < objects_.size(); ++i) {
             const auto& object = objects_[i];
-            if (!finite(object.position) || !std::isfinite(object.size.width) ||
+            if ((object.animation && !std::isfinite(object.animation->cycles)) ||
+                !finite(object.position) || !std::isfinite(object.size.width) ||
                 !std::isfinite(object.size.height) || object.size.width < 0 || object.size.height < 0)
                 throw std::invalid_argument("invalid visual object");
             if (!index_.emplace(object.id, i).second)
@@ -208,6 +211,7 @@ struct PresentedObject {
     std::uint64_t asset = 0;
     LogicalSize size;
     Point2 position; // resolved world-space position, including attachment offsets
+    std::optional<AnimationPhase> animation{};
 };
 
 struct SceneSample {
@@ -217,16 +221,19 @@ struct SceneSample {
 };
 
 namespace detail {
-template <class Position>
-SceneSample resolve_scene(const SceneSnapshot& current, Point2 camera, Position position) {
+template <class Sample>
+SceneSample resolve_scene(const SceneSnapshot& current, Point2 camera, Sample sample) {
     SceneSample out{current.epoch(), camera, {}};
     out.objects.reserve(current.objects().size());
-    std::vector<Point2> resolved(current.objects().size());
+    for (const auto& object : current.objects()) {
+        out.objects.push_back({object.id, object.asset, object.size, object.position, object.animation});
+        sample(object, out.objects.back());
+    }
     std::vector<unsigned char> done(current.objects().size());
     auto resolve = [&](auto&& self, std::size_t i) -> Point2 {
+        auto& p = out.objects[i].position;
         if (done[i])
-            return resolved[i];
-        Point2 p = position(current.objects()[i]);
+            return p;
         if (current.objects()[i].parent) {
             const auto* parent_object = current.find(*current.objects()[i].parent);
             const auto parent = static_cast<std::size_t>(parent_object - current.objects().data());
@@ -235,12 +242,10 @@ SceneSample resolve_scene(const SceneSnapshot& current, Point2 camera, Position 
             p.y += base.y;
         }
         done[i] = 1;
-        return resolved[i] = p;
+        return p;
     };
-    for (std::size_t i = 0; i < current.objects().size(); ++i) {
-        const auto& object = current.objects()[i];
-        out.objects.push_back({object.id, object.asset, object.size, resolve(resolve, i)});
-    }
+    for (std::size_t i = 0; i < current.objects().size(); ++i)
+        resolve(resolve, i);
     return out;
 }
 } // namespace detail
@@ -250,13 +255,15 @@ SceneSample resolve_scene(const SceneSnapshot& current, Point2 camera, Position 
 inline SceneSample sample_scene(const SceneSnapshot& previous, const SceneSnapshot& current, double alpha) {
     const PoseSampler sampler = sample_pose(previous.camera(), current.camera(), alpha, 0,
                                             previous.epoch() != current.epoch() || current.discontinuity());
-    return detail::resolve_scene(current, sampler.camera, [&](const VisualObject& object) {
-        if (!sampler.cut && !object.discontinuity) {
-            const auto* from = previous.find(object.id);
-            if (from && from->parent == object.parent)
-                return sample_position(from->position, object.position, sampler.alpha);
-        }
-        return object.position;
+    return detail::resolve_scene(current, sampler.camera, [&](const VisualObject& object, PresentedObject& pose) {
+        if (sampler.cut || object.discontinuity)
+            return;
+        const auto* from = previous.find(object.id);
+        if (!from || from->parent != object.parent)
+            return;
+        pose.position = sample_position(from->position, object.position, sampler.alpha);
+        if (from->animation && pose.animation)
+            pose.animation = sample_animation(*from->animation, *pose.animation, sampler.alpha);
     });
 }
 

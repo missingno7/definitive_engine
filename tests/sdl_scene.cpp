@@ -118,6 +118,24 @@ int main() {
         std::swap(live[1], live[2]);
         if (!sample(true, live, live[2]) || !sample(false, live, live[1]) || !sample(false, {}, colors[1]))
             return 8;
+        s.objects[0].animation = AnimationPhase{7, .25};
+        if (!renderer.replace_clip(7, 2, 2, {indexed(4, 2), indexed(4, 1), indexed(4, 2)},
+                                   {Playback::Hold, {{.25, .5}}}) ||
+            !sample(true, live, live[1]))
+            return 17;
+        std::swap(live[1], live[2]);
+        if (renderer.replace_clip(7, 2, 2, {indexed(4, 2), nullptr}) ||
+            renderer.replace_clip(7, 2, 2, {indexed(4, 2), indexed(2, 1)}) ||
+            renderer.replace_clip(7, 2, 2, {}) || !sample(true, live, live[1]))
+            return 18;
+        s.objects[0].animation->cycles = 2;
+        renderer.invalidate();
+        if (!sample(true, live, live[2]) || !sample(false, live, live[1]) ||
+            !renderer.replace_clip(7, 2, 2, {indexed(2, 1)}) || !sample(true, live, live[1]))
+            return 19;
+        renderer.remove_clip(7);
+        if (!sample(true, live, live[2]))
+            return 20;
         if (!renderer.replace(7, image(4, 4, {0, 255, 0})))
             return 9;
         renderer.draw(s, {0, 0, 80, 60}, {20, 10}, Filter::Nearest, true, live);

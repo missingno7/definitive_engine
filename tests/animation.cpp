@@ -1,0 +1,76 @@
+#include <definitive/motion.hpp>
+using namespace def;
+
+int main() {
+    const ClipTimeline loop;
+    const ClipTimeline hold(Playback::Hold, {{.25, .5}, {.75, .875}});
+    if (loop.frame(-.125, 8) != 7 || loop.frame(3, 5) != 0 || hold.frame(1, 11) != 10 ||
+        hold.time(-1) != 0 || hold.time(2) != 1 || hold.time(.25) != .5 || hold.time(.5) != .6875 ||
+        hold.frame(.25, 30) != 15 || hold.frame(.25, 4) != 2)
+        return 1;
+    auto invalid = [](auto f) {
+        try {
+            f();
+            return false;
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+    };
+    const auto nan = std::numeric_limits<double>::quiet_NaN();
+    if (!invalid([&] { loop.frame(0, 0); }) || !invalid([&] { loop.time(nan); }) ||
+        !invalid([&] { ClipTimeline(Playback::Loop, {{.5, .3}, {.5, .6}}); }) ||
+        !invalid([&] { ClipTimeline(Playback::Loop, {{.2, .5}, {.7, .4}}); }) ||
+        !invalid([&] { ClipTimeline(Playback::Loop, {{nan, .5}}); }) ||
+        !invalid([&] { ClipTimeline(Playback::Loop, {{.5, 1}}); }))
+        return 2;
+    const VisualObject parent{{1, 0}, 7, {}, {4, 1}, {}};
+    VisualObject actor{{2, 1}, 4, {}, {1, 0}, parent.id, false, AnimationPhase{8, .875}};
+    const SceneSnapshot old(0, {}, {parent, actor});
+    actor.asset = 5;
+    actor.animation->cycles = 1.125;
+    const SceneSnapshot now(0, {}, {parent, actor});
+    const auto mid = sample_scene(old, now, .5).objects.back();
+    if (mid.asset != 5 || mid.position != Point2{5, 1} || mid.animation->cycles != 1 ||
+        sample_scene(now, old, .25).objects.back().animation->cycles != 1.0625 ||
+        sample_animation({1, .5}, {1, 4.5}, .5).cycles != 2.5)
+        return 3;
+    auto cut = [&](VisualObject next, int epoch = 0, bool jump = false) {
+        SceneSnapshot snapshot(epoch, {}, {parent, next}, jump);
+        return sample_scene(old, snapshot, .25).objects.back().animation == next.animation;
+    };
+    if (!cut(actor, 1) || !cut(actor, 0, true))
+        return 4;
+    auto changed = actor;
+    changed.id.generation++;
+    if (!cut(changed))
+        return 5;
+    changed = actor;
+    changed.parent.reset();
+    if (!cut(changed))
+        return 6;
+    changed = actor;
+    changed.discontinuity = true;
+    if (!cut(changed))
+        return 7;
+    changed = actor;
+    changed.animation->instance++;
+    if (!cut(changed))
+        return 8;
+    changed = actor;
+    changed.animation->clip++;
+    if (!cut(changed))
+        return 9;
+    changed.animation->cycles = nan;
+    if (!invalid([&] { cut(changed); }))
+        return 10;
+
+    SceneMotion motion;
+    auto stationary = [](const auto&) { return 0; };
+    motion.publish(old, 1, 0, stationary);
+    motion.publish(now, 2, 0, stationary);
+    if (motion.sample(2.5, .5).objects.back().animation != mid.animation ||
+        motion.sample(2).objects.back().animation != actor.animation ||
+        motion.sample(2.5, .5).objects.back().animation != mid.animation ||
+        motion.current().objects().back().animation != actor.animation)
+        return 11;
+}

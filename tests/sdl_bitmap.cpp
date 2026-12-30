@@ -41,6 +41,78 @@ int main() {
         fallback->pixel(0, 1) != def::Color{3, 5, 7} ||
         sprite_replacement("sheet-test", base, custom, 0, {}))
         return 10;
+
+    const char* strip_indexed = "strip-test.idx.bmp";
+    SurfacePtr strip(SDL_CreateSurface(4, 2, SDL_PIXELFORMAT_INDEX8), SDL_DestroySurface);
+    if (!strip)
+        return 11;
+    auto* strip_palette = SDL_CreateSurfacePalette(strip.get());
+    if (!strip_palette || !SDL_SetPaletteColors(strip_palette, palette, 0, 2))
+        return 12;
+    auto* strip_pixels = static_cast<std::uint8_t*>(strip->pixels);
+    for (int y = 0; y < 2; ++y) {
+        auto* strip_row = strip_pixels + y * strip->pitch;
+        strip_row[0] = 0;
+        strip_row[1] = 1;
+        strip_row[2] = 1;
+        strip_row[3] = 0;
+    }
+    if (!SDL_SaveBMP(strip.get(), strip_indexed))
+        return 13;
+    auto frames = sprite_strip("strip-test", 1, 1, custom, 0, {56, 23, 45});
+    // An out-of-range index in the final frame must reject the entire strip.
+    strip_pixels[3] = 2;
+    if (!SDL_SaveBMP(strip.get(), strip_indexed) ||
+        !sprite_strip("strip-test", 1, 1, custom, 0, {56, 23, 45}).empty())
+        return 24;
+    std::remove(strip_indexed);
+    if (frames.size() != 2 || frames[0]->width() != 2 || frames[0]->height() != 2 ||
+        frames[0]->pixel(0, 0).a != 0 || frames[0]->pixel(1, 0) != custom[1] ||
+        frames[1]->pixel(0, 1) != custom[1])
+        return 14;
+
+    const char* invalid_strip = "strip-test.idx.bmp";
+    SurfacePtr malformed(SDL_CreateSurface(3, 2, SDL_PIXELFORMAT_INDEX8), SDL_DestroySurface);
+    if (!malformed || !SDL_CreateSurfacePalette(malformed.get()) || !SDL_SaveBMP(malformed.get(), invalid_strip))
+        return 15;
+    SurfacePtr rgb_strip(SDL_CreateSurface(4, 2, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
+    if (!rgb_strip)
+        return 16;
+    auto* rgb_pixels = static_cast<std::uint8_t*>(rgb_strip->pixels);
+    for (int y = 0; y < 2; ++y) {
+        auto* rgb_row = rgb_pixels + y * rgb_strip->pitch;
+        for (int x = 0; x < 4; ++x) {
+            const auto color = x < 2 ? SDL_Color{56, 23, 45, 255} : SDL_Color{3, 5, 7, 255};
+            std::ranges::copy(std::array{color.r, color.g, color.b, color.a}, rgb_row + 4 * x);
+        }
+    }
+    if (!SDL_SaveBMP(rgb_strip.get(), "strip-test.bmp"))
+        return 17;
+    auto rgb_frames = sprite_strip("strip-test", 1, 1, std::span(custom).first(1), 1, {56, 23, 45});
+    std::remove(invalid_strip);
+    std::remove("strip-test.bmp");
+    if (rgb_frames.size() != 2 || rgb_frames[0]->width() != 2 || rgb_frames[0]->pixel(0, 0).a != 0 ||
+        rgb_frames[1]->pixel(0, 0) != def::Color{3, 5, 7})
+        return 18;
+
+    SurfacePtr one_x(SDL_CreateSurface(2, 1, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
+    if (!one_x)
+        return 19;
+    auto* one_x_pixels = static_cast<std::uint8_t*>(one_x->pixels);
+    std::fill_n(one_x_pixels, 8, 255);
+    if (!SDL_SaveBMP(one_x.get(), "strip-test.bmp"))
+        return 20;
+    auto one_x_frames = sprite_strip("strip-test", 1, 1, custom, {}, {});
+    std::remove("strip-test.bmp");
+    if (one_x_frames.size() != 2 || one_x_frames[0]->width() != 1 || one_x_frames[1]->width() != 1)
+        return 21;
+
+    if (!SDL_SaveBMP(malformed.get(), "strip-test.idx.bmp"))
+        return 22;
+    const auto rejected = sprite_strip("strip-test", 1, 1, custom, {}, {});
+    std::remove("strip-test.idx.bmp");
+    if (!rejected.empty())
+        return 23;
     if (indexed.pixels != std::vector<std::uint8_t>{0, 1, 1, 0} || !wrong.pixels.empty())
         return 5;
     const def::Color a{56, 23, 45}, b{3, 5, 7};

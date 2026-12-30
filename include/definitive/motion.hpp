@@ -8,6 +8,7 @@ class SceneMotion {
     struct Path {
         Point2 from{}, to{};
         double start = 0, duration = 0;
+        std::optional<AnimationPhase> previous_animation{};
         Point2 at(double time) const {
             return duration > 0 ? sample_position(from, to, (time - start) / duration) : to;
         }
@@ -48,6 +49,7 @@ public:
             if (!jump)
                 path = paths_.at(obj.id);
             path.update(obj.position, time, interval(obj), jump);
+            path.previous_animation = jump ? std::nullopt : old->animation;
         }
         current_ = std::move(next);
         paths_ = std::move(paths);
@@ -56,12 +58,19 @@ public:
         valid_ = true;
     }
 
-    SceneSample sample(double time) const {
+    // Animation follows the publication interval even on a stationary object.
+    // Position paths can have longer, game-specific intervals.
+    SceneSample sample(double time, double animation_alpha = 1) const {
         if (!std::isfinite(time))
             throw std::invalid_argument("invalid scene time");
         time = std::max(last_, time);
-        return detail::resolve_scene(current_, camera_.at(time),
-                                     [&](const VisualObject& obj) { return paths_.at(obj.id).at(time); });
+        animation_alpha = sample_alpha(animation_alpha);
+        return detail::resolve_scene(current_, camera_.at(time), [&](const auto& obj, auto& pose) {
+            const auto& path = paths_.at(obj.id);
+            pose.position = path.at(time);
+            if (animation_alpha != 1 && path.previous_animation && pose.animation)
+                pose.animation = sample_animation(*path.previous_animation, *pose.animation, animation_alpha);
+        });
     }
 };
 } // namespace def

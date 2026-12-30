@@ -79,9 +79,35 @@ class SceneRenderer {
         Filter filter{};
         bool dirty{};
     };
+    struct Clip {
+        ClipTimeline timeline;
+        std::vector<Entry> frames;
+    };
     SDL_Renderer* renderer_;
     std::unordered_map<std::uint64_t, Entry> entries_;
+    std::unordered_map<std::uint64_t, Clip> clips_;
     std::vector<Color> palette_;
+
+    template <class Visit> void each_entry(Visit visit) {
+        for (auto& [id, e] : entries_)
+            visit(e);
+        for (auto& [id, clip] : clips_)
+            for (auto& e : clip.frames)
+                visit(e);
+    }
+
+    Entry& select(Entry& base, const std::optional<AnimationPhase>& phase) {
+        if (phase) {
+            const auto it = clips_.find(phase->clip);
+            if (it != clips_.end()) {
+                auto& [timeline, frames] = it->second;
+                const auto& bounds = frames.front().original;
+                if (bounds.width == base.original.width && bounds.height == base.original.height)
+                    return frames[timeline.frame(phase->cycles, static_cast<std::uint32_t>(frames.size()))];
+            }
+        }
+        return base;
+    }
 
     void set_palette(std::span<const Color> next) {
         if (next.size() > 256)
@@ -94,13 +120,13 @@ class SceneRenderer {
         for (std::size_t i = 0; i < std::max(next.size(), palette_.size()); ++i)
             if (i >= next.size() || i >= palette_.size() || next[i] != palette_[i])
                 changed.set(i);
-        for (auto& [id, e] : entries_) {
+        each_entry([&](Entry& e) {
             if (!e.texture)
-                continue;
+                return;
             auto indices = (e.showing_hd ? e.hd : e.original.image)->used_indices();
             if (std::any_of(indices.begin(), indices.end(), [&](auto i) { return changed[i]; }))
                 e.dirty = true;
-        }
+        });
         palette_.assign(next.begin(), next.end());
     }
 
@@ -145,10 +171,26 @@ public:
         e.texture.reset();
         return true;
     }
-    void invalidate() {
-        for (auto& [key, entry] : entries_)
-            entry.texture.reset();
+    // Validate a complete replacement before releasing any live textures.
+    bool replace_clip(std::uint64_t id, int width, int height,
+                      std::vector<std::shared_ptr<const Image>> frames, ClipTimeline timeline = {}) {
+        if (width <= 0 || height <= 0 || frames.empty() || frames.size() > 1024 || !frames.front())
+            return false;
+        const auto w = frames.front()->width(), h = frames.front()->height();
+        if ((w != width || h != height) && !replacement_scale(width, height, w, h))
+            return false;
+        Clip clip{std::move(timeline), {}};
+        clip.frames.reserve(frames.size());
+        for (auto& frame : frames) {
+            if (!frame || frame->width() != w || frame->height() != h)
+                return false;
+            clip.frames.push_back({{frame, width, height, 0, 0}, std::move(frame), {}});
+        }
+        clips_.insert_or_assign(id, std::move(clip));
+        return true;
     }
+    void remove_clip(std::uint64_t id) { clips_.erase(id); }
+    void invalidate() { each_entry([](Entry& e) { e.texture.reset(); }); }
 
     // Clip only this pass. Retain the caller's clip, including on texture upload failure.
     void draw_clipped(const SceneSample& scene, Box viewport, LogicalSize canvas, Box clip, Filter filter,
@@ -177,7 +219,8 @@ public:
                 continue;
             SDL_FRect dst{float(viewport.x + left), float(viewport.y + top), float(right - left),
                           float(bottom - top)};
-            if (!SDL_RenderTexture(renderer_, texture(e, hd, filter), nullptr, &dst))
+            auto& art = hd ? select(e, item.animation) : e;
+            if (!SDL_RenderTexture(renderer_, texture(art, hd, filter), nullptr, &dst))
                 throw std::runtime_error(SDL_GetError());
         }
     }

@@ -3,6 +3,7 @@
 #include "media.hpp"
 #include "tiles.hpp"
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -70,6 +71,78 @@ inline std::shared_ptr<const Image> indexed_cutout_bitmap(const char* path, int 
     if (transparent)
         colors[*transparent].a = 0;
     return std::make_shared<Image>(source.width, source.height, std::move(source.pixels), std::move(colors));
+}
+
+// Load a complete horizontal strip. Each image contains one frame at the
+// inferred source density, including one-times sheets for temporal replacements.
+inline std::vector<std::shared_ptr<const Image>> sprite_strip(
+    const std::filesystem::path& stem, int width, int height, std::span<const Color> palette,
+    std::optional<std::uint8_t> transparent, Color key) {
+    if (width <= 0 || height <= 0 || width > 8192 || height > 8192)
+        return {};
+
+    for (bool indexed : {true, false}) {
+        auto file = stem;
+        file += indexed ? ".idx.bmp" : ".bmp";
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(file, ec))
+            continue;
+        auto utf8 = file.u8string();
+        const auto* path = reinterpret_cast<const char*>(utf8.c_str());
+        SurfacePtr source(SDL_LoadBMP(path), SDL_DestroySurface);
+        if (!source)
+            continue;
+        const int frame_scale = source->h / height;
+        if (source->w > 8192 || source->h > 8192 || frame_scale < 1 || frame_scale > 8 ||
+            source->h != height * frame_scale || source->w % (width * frame_scale) ||
+            source->w / (width * frame_scale) < 1 || source->w / (width * frame_scale) > 1024 ||
+            (indexed && (source->format != SDL_PIXELFORMAT_INDEX8 || palette.empty() || palette.size() > 256 ||
+                         (transparent && *transparent >= palette.size()))))
+            continue;
+
+        const int frame_width = width * frame_scale;
+        const int frame_height = height * frame_scale;
+        const int count = source->w / frame_width;
+        std::vector<std::shared_ptr<const Image>> frames;
+        frames.reserve(count);
+        if (indexed) {
+            const auto* sheet = static_cast<const std::uint8_t*>(source->pixels);
+            std::vector<Color> colors(palette.begin(), palette.end());
+            if (transparent)
+                colors[*transparent].a = 0;
+            for (int frame = 0; frame < count; ++frame) {
+                std::vector<std::uint8_t> pixels(std::size_t(frame_width) * frame_height);
+                for (int y = 0; y < frame_height; ++y)
+                    std::copy_n(sheet + std::size_t(y) * source->pitch + frame * frame_width,
+                                frame_width, pixels.data() + std::size_t(y) * frame_width);
+                if (std::ranges::any_of(pixels, [&](auto index) { return index >= palette.size(); }))
+                    break;
+                frames.push_back(std::make_shared<Image>(frame_width, frame_height, std::move(pixels), colors));
+            }
+            if (frames.size() != std::size_t(count))
+                continue;
+        } else {
+            SurfacePtr rgba(SDL_ConvertSurface(source.get(), SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
+            if (!rgba)
+                continue;
+            for (int frame = 0; frame < count; ++frame) {
+                std::vector<Color> pixels(std::size_t(frame_width) * frame_height);
+                for (int y = 0; y < frame_height; ++y) {
+                    const auto* row = static_cast<const std::uint8_t*>(rgba->pixels) + y * rgba->pitch;
+                    for (int x = 0; x < frame_width; ++x) {
+                        auto& pixel = pixels[std::size_t(y) * frame_width + x];
+                        const auto* rgba_pixel = row + (frame * frame_width + x) * 4;
+                        pixel = {rgba_pixel[0], rgba_pixel[1], rgba_pixel[2], 255};
+                        if (pixel.r == key.r && pixel.g == key.g && pixel.b == key.b)
+                            pixel.a = 0;
+                    }
+                }
+                frames.push_back(std::make_shared<Image>(frame_width, frame_height, std::move(pixels)));
+            }
+        }
+        return frames;
+    }
+    return {};
 }
 
 // Loose desktop art packs use an explicit suffix so existing paletted BMPs
