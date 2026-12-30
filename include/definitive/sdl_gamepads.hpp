@@ -1,7 +1,7 @@
 #pragma once
 
-// Optional SDL3 device lifetime helper. Each application keeps its own action
-// mapping and held-button state while sharing connection and handle ownership.
+#include "pad.hpp"
+#include <memory>
 #include <SDL3/SDL.h>
 #include <array>
 #include <cstddef>
@@ -40,6 +40,81 @@ struct DigitalAxes {
     }
 };
 
+inline bool pad_button(SDL_GamepadButton button, PadControl& control) {
+    switch (button) {
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: control = PadControl::dpad_up; return true;
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: control = PadControl::dpad_down; return true;
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: control = PadControl::dpad_left; return true;
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: control = PadControl::dpad_right; return true;
+    case SDL_GAMEPAD_BUTTON_SOUTH: control = PadControl::south; return true;
+    case SDL_GAMEPAD_BUTTON_EAST: control = PadControl::east; return true;
+    case SDL_GAMEPAD_BUTTON_WEST: control = PadControl::west; return true;
+    case SDL_GAMEPAD_BUTTON_NORTH: control = PadControl::north; return true;
+    case SDL_GAMEPAD_BUTTON_BACK: control = PadControl::back; return true;
+    case SDL_GAMEPAD_BUTTON_GUIDE: control = PadControl::guide; return true;
+    case SDL_GAMEPAD_BUTTON_START: control = PadControl::start; return true;
+    case SDL_GAMEPAD_BUTTON_LEFT_STICK: control = PadControl::left_stick; return true;
+    case SDL_GAMEPAD_BUTTON_RIGHT_STICK: control = PadControl::right_stick; return true;
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: control = PadControl::left_shoulder; return true;
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: control = PadControl::right_shoulder; return true;
+    default: return false;
+    }
+}
+
+// Keep one per connected device. The client decides how to map each edge to
+// actions and whether focus loss needs synthetic releases or a silent reset.
+class DigitalPad {
+    std::array<bool, static_cast<std::size_t>(PadControl::count)> held_{};
+
+    template<class Emit> void set(PadControl control, bool down, Emit emit) {
+        auto& held = held_[static_cast<std::size_t>(control)];
+        if (held == down) return;
+        held = down;
+        emit(control, down);
+    }
+
+public:
+    template<class Emit> void button(SDL_GamepadButton button, bool down, Emit emit) {
+        PadControl control{};
+        if (pad_button(button, control)) set(control, down, emit);
+    }
+
+    template<class Emit> void axis(SDL_GamepadAxis axis, Sint16 raw, Emit emit) {
+        constexpr DigitalAxes axes{
+            static_cast<int>(PadControl::stick_left), static_cast<int>(PadControl::stick_right),
+            static_cast<int>(PadControl::stick_up), static_cast<int>(PadControl::stick_down),
+            static_cast<int>(PadControl::left_trigger), static_cast<int>(PadControl::right_trigger),
+            {16384, 11469}, {16384, 11000}};
+        axes.apply(axis, raw, [&](int index, bool down) {
+            set(static_cast<PadControl>(index), down, emit);
+        });
+    }
+
+    template<class Emit> void release(Emit emit) {
+        for (std::size_t i = 0; i < held_.size(); ++i)
+            set(static_cast<PadControl>(i), false, emit);
+    }
+};
+
+struct GamepadDeleter {
+    void operator()(SDL_Gamepad* pad) const noexcept { SDL_CloseGamepad(pad); }
+};
+using GamepadHandle = std::unique_ptr<SDL_Gamepad, GamepadDeleter>;
+
+inline GamepadHandle open_gamepad(SDL_JoystickID id) {
+    return GamepadHandle{SDL_OpenGamepad(id)};
+}
+
+template<class Open> void enumerate_gamepads(Open open) {
+    int count = 0;
+    std::unique_ptr<SDL_JoystickID, decltype(&SDL_free)> ids(SDL_GetGamepads(&count), SDL_free);
+    if (!ids) {
+        SDL_ClearError();
+        return;
+    }
+    for (int i = 0; i < count; ++i) open(ids.get()[i]);
+}
+
 // Call after SDL_Init. SDL_Quit releases the subsystem with the rest of the host.
 inline bool init_gamepads() {
     if (SDL_InitSubSystem(SDL_INIT_GAMEPAD))
@@ -51,23 +126,9 @@ inline bool init_gamepads() {
 
 template <std::size_t Capacity = 4> class Gamepads {
 public:
-    Gamepads() = default;
-    ~Gamepads() { clear(); }
-    Gamepads(const Gamepads&) = delete;
-    Gamepads& operator=(const Gamepads&) = delete;
-    Gamepads(Gamepads&& other) noexcept : pads_(other.pads_) { other.pads_.fill(nullptr); }
-    Gamepads& operator=(Gamepads&& other) noexcept {
-        if (this != &other) {
-            clear();
-            pads_ = other.pads_;
-            other.pads_.fill(nullptr);
-        }
-        return *this;
-    }
-
     int slot(SDL_JoystickID id) const noexcept {
         for (std::size_t i = 0; i < Capacity; ++i)
-            if (pads_[i] != nullptr && SDL_GetGamepadID(pads_[i]) == id)
+            if (pads_[i] != nullptr && SDL_GetGamepadID(pads_[i].get()) == id)
                 return static_cast<int>(i);
         return -1;
     }
@@ -80,7 +141,7 @@ public:
         for (std::size_t i = 0; i < Capacity; ++i) {
             if (pads_[i] != nullptr)
                 continue;
-            pads_[i] = SDL_OpenGamepad(id);
+            pads_[i] = open_gamepad(id);
             return pads_[i] == nullptr ? -1 : static_cast<int>(i);
         }
         return -1;
@@ -91,8 +152,7 @@ public:
         const int i = slot(id);
         if (i < 0)
             return -1;
-        SDL_CloseGamepad(pads_[static_cast<std::size_t>(i)]);
-        pads_[static_cast<std::size_t>(i)] = nullptr;
+        pads_[static_cast<std::size_t>(i)].reset();
         return i;
     }
 
@@ -114,19 +174,15 @@ public:
         }
     }
 
-    SDL_Gamepad* get(std::size_t i) const noexcept { return i < Capacity ? pads_[i] : nullptr; }
+    SDL_Gamepad* get(std::size_t i) const noexcept { return i < Capacity ? pads_[i].get() : nullptr; }
     static constexpr std::size_t capacity() noexcept { return Capacity; }
 
     void clear() noexcept {
-        for (auto& pad : pads_) {
-            if (pad != nullptr)
-                SDL_CloseGamepad(pad);
-            pad = nullptr;
-        }
+        for (auto& pad : pads_) pad.reset();
     }
 
 private:
-    std::array<SDL_Gamepad*, Capacity> pads_{};
+    std::array<GamepadHandle, Capacity> pads_{};
 };
 
 } // namespace def::sdl

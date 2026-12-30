@@ -1,5 +1,7 @@
 #include <definitive/bindings.hpp>
 #include <definitive/sdl_gamepads.hpp>
+#include <vector>
+#include <utility>
 #include <definitive/sdl_pointer.hpp>
 
 #include <array>
@@ -75,6 +77,32 @@ int main() {
         return id;
     };
     const auto a = attach(), b = attach();
+    unsigned found = 0;
+    def::sdl::enumerate_gamepads([&](SDL_JoystickID id) { if (id == a || id == b) ++found; });
+    require(found == 2, "enumerate already attached controllers");
+    {
+        using C = def::PadControl;
+        def::sdl::DigitalPad first, second;
+        std::vector<std::pair<C, bool>> edges;
+        auto emit = [&](C control, bool down) { edges.emplace_back(control, down); };
+        first.button(SDL_GAMEPAD_BUTTON_SOUTH, true, emit);
+        first.button(SDL_GAMEPAD_BUTTON_SOUTH, true, emit);
+        first.button(SDL_GAMEPAD_BUTTON_INVALID, true, emit);
+        first.axis(SDL_GAMEPAD_AXIS_LEFTY, -32768, emit);
+        first.axis(SDL_GAMEPAD_AXIS_LEFTY, -11469, emit);
+        first.axis(SDL_GAMEPAD_AXIS_LEFTY, -11468, emit);
+        first.axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 16383, emit);
+        first.axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 16384, emit);
+        first.axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 11000, emit);
+        second.button(SDL_GAMEPAD_BUTTON_SOUTH, true, emit);
+        first.release(emit);
+        first.release(emit);
+        first.button(SDL_GAMEPAD_BUTTON_SOUTH, true, emit);
+        second.release(emit);
+        require(edges == decltype(edges){{C::south,true},{C::stick_up,true},{C::stick_up,false},
+                {C::right_trigger,true},{C::south,true},{C::south,false},{C::right_trigger,false},
+                {C::south,true},{C::south,false}}, "independent pad edges and ordered focus recovery");
+    }
     SDL_Event e{};
     e.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
     e.gaxis.which = a;
