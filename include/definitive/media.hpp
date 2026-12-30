@@ -23,7 +23,7 @@ struct SpriteInks {
     }
 };
 
-// Tightly packed, top-down rows. This slice supports cutout alpha only.
+// Tightly packed, top-down rows. RGBA is straight alpha. Indexed art uses cutout masks.
 class Image {
 public:
     Image(int w, int h, std::vector<Color> rgba);

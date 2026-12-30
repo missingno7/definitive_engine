@@ -17,6 +17,13 @@ template <class F> void rejects(F f, std::string_view message) {
 }
 
 void imports() {
+    const auto glass = std::make_shared<def::Image>(1, 1, std::vector<def::Color>{{255, 0, 0, 128}});
+    const def::Draw layer[] = {{{glass, 3, 1, 0, 0}, 0, 0}};
+    def::Color surface[] = {{0, 0, 255}, {0, 0, 255, 128}, {0, 0, 255, 0}};
+    def::draw(surface, 3, 1, 1, layer);
+    require(surface[0] == def::Color{128, 0, 127} && surface[1] == def::Color{170, 0, 85, 192} &&
+                surface[2] == def::Color{255, 0, 0, 128},
+            "straight alpha over opaque, translucent and empty pixels");
     auto p = generate(false);
     auto h = generate(true);
     auto m = import_base(p);

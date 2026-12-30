@@ -57,6 +57,41 @@ inline std::shared_ptr<const Image> cutout_bitmap(const char* path, int width, i
     return std::make_shared<Image>(source.width, source.height, std::move(source.pixels));
 }
 
+// PNGs carry their own straight alpha. The color key applies only to painted BMPs.
+inline SurfacePtr load_png(const char* path) {
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    return SurfacePtr(SDL_LoadPNG(path), SDL_DestroySurface);
+#else
+    (void)path;
+    return SurfacePtr(nullptr, SDL_DestroySurface);
+#endif
+}
+
+inline std::shared_ptr<const Image> alpha_png(const char* path, int width, int height) {
+    auto source = load_png(path);
+    if (!source || width <= 0 || height <= 0 || !TileGrid{width, height, 1}.factor(source->w, source->h, 8))
+        return {};
+    SurfacePtr rgba(SDL_ConvertSurface(source.get(), SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
+    if (!rgba)
+        return {};
+    std::vector<Color> pixels(std::size_t(rgba->w) * rgba->h);
+    for (int y = 0; y < rgba->h; ++y) {
+        const auto* row = static_cast<const std::uint8_t*>(rgba->pixels) + y * rgba->pitch;
+        for (int x = 0; x < rgba->w; ++x) {
+            const auto* p = row + x * 4;
+            pixels[std::size_t(y) * rgba->w + x] = {p[0], p[1], p[2], p[3]};
+        }
+    }
+    return std::make_shared<Image>(rgba->w, rgba->h, std::move(pixels));
+}
+
+enum class SpriteFile { Indexed, Png, Painted };
+inline constexpr SpriteFile sprite_files[] = {SpriteFile::Indexed, SpriteFile::Png, SpriteFile::Painted};
+inline std::filesystem::path sprite_path(std::filesystem::path stem, SpriteFile format) {
+    stem += format == SpriteFile::Indexed ? ".idx.bmp" : format == SpriteFile::Png ? ".png" : ".bmp";
+    return stem;
+}
+
 // The BMP's indices address the game's palette. Its embedded RGB values
 // are editor previews and never participate in the transparency test.
 inline std::shared_ptr<const Image> indexed_cutout_bitmap(const char* path, int width, int height,
@@ -81,15 +116,16 @@ inline std::vector<std::shared_ptr<const Image>> sprite_strip(
     if (width <= 0 || height <= 0 || width > 8192 || height > 8192)
         return {};
 
-    for (bool indexed : {true, false}) {
-        auto file = stem;
-        file += indexed ? ".idx.bmp" : ".bmp";
+    for (const auto format : sprite_files) {
+        const bool indexed = format == SpriteFile::Indexed;
+        const bool png = format == SpriteFile::Png;
+        const auto file = sprite_path(stem, format);
         std::error_code ec;
         if (!std::filesystem::is_regular_file(file, ec))
             continue;
         auto utf8 = file.u8string();
         const auto* path = reinterpret_cast<const char*>(utf8.c_str());
-        SurfacePtr source(SDL_LoadBMP(path), SDL_DestroySurface);
+        auto source = png ? load_png(path) : SurfacePtr(SDL_LoadBMP(path), SDL_DestroySurface);
         if (!source)
             continue;
         const int frame_scale = source->h / height;
@@ -132,8 +168,9 @@ inline std::vector<std::shared_ptr<const Image>> sprite_strip(
                     for (int x = 0; x < frame_width; ++x) {
                         auto& pixel = pixels[std::size_t(y) * frame_width + x];
                         const auto* rgba_pixel = row + (frame * frame_width + x) * 4;
-                        pixel = {rgba_pixel[0], rgba_pixel[1], rgba_pixel[2], 255};
-                        if (pixel.r == key.r && pixel.g == key.g && pixel.b == key.b)
+                        pixel = {rgba_pixel[0], rgba_pixel[1], rgba_pixel[2],
+                                 png ? rgba_pixel[3] : std::uint8_t{255}};
+                        if (!png && pixel.r == key.r && pixel.g == key.g && pixel.b == key.b)
                             pixel.a = 0;
                     }
                 }
@@ -150,16 +187,18 @@ inline std::vector<std::shared_ptr<const Image>> sprite_strip(
 inline std::shared_ptr<const Image> sprite_replacement(const std::filesystem::path& stem, const Sprite& base,
                                                        std::span<const Color> palette,
                                                        std::optional<std::uint8_t> transparent, Color key) {
-    for (bool indexed : {true, false}) {
-        auto file = stem;
-        file += indexed ? ".idx.bmp" : ".bmp";
+    for (const auto format : sprite_files) {
+        const bool indexed = format == SpriteFile::Indexed;
+        const bool png = format == SpriteFile::Png;
+        const auto file = sprite_path(stem, format);
         std::error_code ec;
         if (!std::filesystem::is_regular_file(file, ec))
             continue;
         auto utf8 = file.u8string();
         auto path = reinterpret_cast<const char*>(utf8.c_str());
         auto art = indexed ? indexed_cutout_bitmap(path, base.width, base.height, palette, transparent)
-                           : cutout_bitmap(path, base.width, base.height, key);
+                           : png ? alpha_png(path, base.width, base.height)
+                                 : cutout_bitmap(path, base.width, base.height, key);
         if (art)
             return art;
         SDL_Log("Ignoring invalid sprite replacement %s", path);

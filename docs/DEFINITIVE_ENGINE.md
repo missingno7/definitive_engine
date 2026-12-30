@@ -870,7 +870,7 @@ ctest --test-dir build-vs -C Release --output-on-failure
 | Working code | Boundary and current limits |
 |---|---|
 | [Core](../include/definitive/core.hpp) and [bounded reads](../include/definitive/bytes.hpp) | Tick and ordinal, typed input and event values, checked slices and big-endian words. The game owns clock semantics, poll timing and simultaneous decisions. |
-| [Media](../src/media.cpp) | Immutable resources by shared ownership. CPU draws in submission order, clips, samples nearest and accepts opaque or transparent pixels. The mixer plays 48 kHz mono float one-shots. Linear balance keeps center at full gain in each channel, attenuates the opposite channel toward each side and clamps the final sum. A playing voice owns its original sample. |
+| [Media](../src/media.cpp) | Immutable resources by shared ownership. CPU draws in submission order, clips, samples nearest and composites straight-alpha RGBA over the destination. Indexed sprites keep their binary coverage masks. The mixer plays 48 kHz mono float one-shots. Linear balance keeps center at full gain in each channel, attenuates the opposite channel toward each side and clamps the final sum. A playing voice owns its original sample. |
 | [Touch layout](../src/overlay.cpp) | Device-independent hit tests, one captured editor pointer, safe bounds, overlap prevention, reset, cancel and apply. Restore validates all positions before committing. The [SDL pointer adapter](../include/definitive/sdl_pointer.hpp) converts mouse and finger coordinates and suppresses duplicate events. Hosts own navigation, labels, hotkeys, file storage, focus and pause. |
 | [Clock](../include/definitive/clock.hpp) | Accumulates nanoseconds at a rational rate with integer remainder. Each game chooses its units, advances to deadlines and decides whether to pause. |
 | [Plane expansion](../src/planar.cpp) and [indexed drawing](../src/indexed.cpp) | One to eight consecutive MSB-first planes with row padding, least significant plane first. Persistent byte indices, checked rectangular copies, opaque and XOR glyphs, explicit palette resolution. Both the SCR inspector and the separate game use the same decoder. |
@@ -906,7 +906,7 @@ For Android and KMSDRM, use fullscreen from startup. The KMS mode policy follows
 
 #### Fixture formats and acceptance
 
-All fixture words are big-endian. The example creates the inputs in memory. Base art contains two 16-bit dimensions (16 by 16), an 8-bit palette count from 1 to 16, RGBA palette bytes and one index per pixel. HD art starts with 64 by 64 and carries RGBA bytes directly. Both use a 16 by 16 logical footprint and pivot (8,8). Sound begins with a 16-bit frame count and contains unsigned 8-bit mono or signed 16-bit mono at 48 kHz. Base and replacement last 18,000 and 42,000 frames. One game step lasts 12,000 frames. Entry type comes from the game binding. Exact sizes and cutout alpha are required.
+All fixture words are big-endian. The example creates the inputs in memory. Base art contains two 16-bit dimensions (16 by 16), an 8-bit palette count from 1 to 16, RGBA palette bytes and one index per pixel. HD art starts with 64 by 64 and carries RGBA bytes directly. Both use a 16 by 16 logical footprint and pivot (8,8). Sound begins with a 16-bit frame count and contains unsigned 8-bit mono or signed 16-bit mono at 48 kHz. Base and replacement last 18,000 and 42,000 frames. One game step lasts 12,000 frames. Entry type comes from the game binding. Both formats require exact sizes. Indexed palettes use cutout alpha. RGBA art can use the full alpha range.
 
 | Check on 29 December 2026 | Observed result |
 |---|---|
@@ -1134,7 +1134,7 @@ The renderer compares palette values, including changes made in place. It marks 
 | Pre2 | Existing level-specific indexed sheets | 16 by 16 tiles at 2×–4×. The presenter supplies the displayed palette including intermediate fades. The original sprite blitter still owns mirroring, overreads and flashes. |
 | Dave | `hd/<mode>/<id>.idx.bmp` then `<id>.bmp` | Indexed sprites use transparent index zero. Painted art retains its magenta key. Missing or invalid alternatives fall back to the original. |
 
-The [indexed BMP loader](../include/definitive/sdl_bitmap.hpp) accepts SDL INDEX8 surfaces. Artists can use the embedded palette for previews. Only the index bytes reach the live game palette. Existing assets keep their previous meaning. The optional desktop sprite loader tries `.idx.bmp` then `.bmp`. The client supplies the file stem, palette and cutout keys.
+The [indexed BMP loader](../include/definitive/sdl_bitmap.hpp) accepts SDL INDEX8 surfaces. Artists can use the embedded palette for previews. Only the index bytes reach the live game palette. Existing assets keep their previous meaning. The optional desktop sprite loader tries `.idx.bmp`, `.png` (SDL 3.4+) and `.bmp` in order for images and horizontal strips. PNG carries straight alpha. RGB keys apply only to painted BMPs. The client supplies the file stem, palette and cutout keys.
 
 Verification used the Windows commands above. MinGW passed 30/30 engine tests with SDL and 24/24 headless. MSVC passed 24/24 headless. The SDL tests change a palette in place, toggle replacement density, restore the original colors and reject a malformed alternative without losing the painted fallback.
 
@@ -1308,11 +1308,21 @@ The client uses the engine's floating stick, touch editor and [virtual key grid]
 
 The routes share a prefix. Both runners check 17 fields, waits and sound requests. The SDL check also compares the 320 × 200 unscaled scene with the indexed client after each input sample, including the initial sample. That gave 17,860 comparisons on the longest route. The longest capture has no PNG palettes. The shorter two have nine and ten respectively.
 
-`page_test DATA --manifest build/observed-art.tsv` lists observed stems, dimensions and submission counts. Each display mode had 2,635 comparisons, including 63 HUD-only checks, 240 simulation steps from each separately loaded level, ten level exits, four warp entrances, help, settings, pause, defeat, initials and the ending. The exits, warps and score cases use seeded state. Repeating the draws with generated 2× page images checked identifiers, order, bounds, phases and replacement selection. The manifest contains 274 distinct keys per mode. Unvisited poses and final artwork remain open.
+`page_test DATA --manifest build/observed-art.tsv` lists observed stems, dimensions and submission counts. Each display mode had 2,635 comparisons, including 63 HUD-only checks, 240 simulation steps from each separately loaded level, ten level exits, four warp entrances, help, settings, pause, defeat, initials and the ending. The exits, warps and score cases use seeded state. Repeating the draws with generated 2× page images checked identifiers, order, bounds, phases and replacement selection. The manifest contains 274 distinct keys per mode.
 
 Windows MinGW passed 38/38 SDL and 28/28 headless engine checks. Dave passed 22/22 SDL, 12/12 without SDL and 14/14 with the reference source checkout disabled. From the client checkout, set `DAVE_DATA` and the optional `DAVE_LEVEL1`, `DAVE_ROUTE_123` and `DAVE_ROUTE_5` CMake paths to local data and individual capture directories. Use `cmake --build build -j6` and `ctest --test-dir build -j2 --output-on-failure --no-tests=error`.
 
 The installed SDL executable ran 2,400 retraces with interpolation, stereo and a synthetic HD pack. Its final 64,000 indexed bytes matched the headless run. The longest DOS route clears levels 1–4 and returns from the warp to level 5. Continue from that point through the remaining doors and the ending. Use the resulting coverage to validate new artwork and alternate clip lengths. Retain the classic image checks, compare logical submissions across HD switches, and identify unvisited poses before claiming full pack coverage.
+
+### Dave VGA artwork validation
+
+The optional Aqueduct HD pack in the Dave checkout exercises full RGBA coverage. The offline vector build produces 381 PNGs and copies three background paintings. A 16 × 16 logical tile occupies 128 × 128 texels. The SDL and CPU paths preserve intermediate alpha values, including the edges of a recolored silhouette. CPU composition uses straight source-over with destination alpha. The indexed draw path is unchanged. The engine has no runtime dependency on the artwork build tools.
+
+The Dave adapter reads the displayed cells to choose submerged water and horizontal connections on vertical girders. Missing alternatives retain the ordinary tile. The same sampled camera drives the landscape. The game places a backing surface behind text windows because a transparent space no longer clears what is behind it. Original and HD filters have separate preferences. Keep the map interpretation in the client until another game demonstrates the same neighbour rules.
+
+On Windows, `node art/check.js` validates coverage, strip isolation and selected seams. The optional `page_test DATA --verify-hd DIR` repeats the VGA page checks with the actual pack. All 600,363 submissions in 2,635 samples selected 8× artwork or the twelve-frame clip. This covers 274 observed keys, including seeded transitions and ten separately loaded level starts. It does not show that every path through the campaign matches DOS. The longest independent DOS comparison still reaches level five.
+
+With SDL 3.4.16, the engine passed 38/38 checks with SDL and 28/28 headless. Dave passed 23/23 including the pack gate. The installed client with interpolation and the pack produced the same 64,000 indexed bytes as a headless run after 2,400 retraces. The user-facing HD frame is intentionally different.
 
 ### Next milestones
 

@@ -18,12 +18,20 @@ void check_alpha(std::span<const Color> colors) {
         if (c.a != 0 && c.a != 255)
             throw std::invalid_argument("expected cutout alpha");
 }
+Color over(Color src, Color dst) {
+    if (src.a == 255 || !dst.a)
+        return src;
+    const int front = src.a * 255;
+    const int back = (255 - src.a) * dst.a;
+    const int sum = front + back;
+    const auto channel = [&](int s, int d) { return std::uint8_t((s * front + d * back + sum / 2) / sum); };
+    return {channel(src.r, dst.r), channel(src.g, dst.g), channel(src.b, dst.b), std::uint8_t((sum + 127) / 255)};
+}
 } // namespace
 
 Image::Image(int w, int h, std::vector<Color> rgba) : w_(w), h_(h), colors_(std::move(rgba)) {
     if (area(w, h) != colors_.size())
         throw std::invalid_argument("wrong RGBA length");
-    check_alpha(colors_);
 }
 
 Image::Image(int w, int h, std::vector<std::uint8_t> indices, std::vector<Color> palette,
@@ -83,8 +91,10 @@ void draw(std::span<Color> target, int width, int height, int scale, std::span<c
             for (auto i = std::max<std::int64_t>(0, left); i < right; ++i) {
                 int u = int((i - left) * image->width() / (w * scale));
                 auto c = image->pixel(u, v, palette);
-                if (c.a)
-                    target[j * width + i] = inks.apply(effect, c);
+                if (c.a) {
+                    auto& dst = target[j * width + i];
+                    dst = over(inks.apply(effect, c), dst);
+                }
             }
         }
     }

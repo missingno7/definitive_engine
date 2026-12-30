@@ -56,6 +56,22 @@ int main() {
             SDL_DestroySurface(p);
             renderer.invalidate();
         }
+        // A translucent replacement must blend with the previous layer.
+        // Allow a one-unit rounding difference between SDL backends.
+        if (!renderer.replace(7, image(4, 4, {0, 255, 0, 128})))
+            return 46;
+        SDL_SetRenderDrawColor(d.renderer(), 255, 0, 0, 255);
+        SDL_RenderClear(d.renderer());
+        renderer.draw(s, {0, 0, 80, 60}, {20, 10}, Filter::Linear, true);
+        auto* blended = SDL_RenderReadPixels(d.renderer(), nullptr);
+        Color mixed{};
+        bool ok = blended && SDL_ReadSurfacePixel(blended, 6, 7, &mixed.r, &mixed.g, &mixed.b, &mixed.a);
+        SDL_DestroySurface(blended);
+        if (!ok || std::abs(int(mixed.r) - 127) > 1 || std::abs(int(mixed.g) - 128) > 1 || mixed.b)
+            return 47;
+        if (!renderer.replace(7, image(4, 4, {0, 255, 0})))
+            return 48;
+        SDL_SetRenderDrawColor(d.renderer(), 0, 0, 0, 255);
         SDL_Rect outer{6, 0, 40, 60}, restored{};
         if (!SDL_SetRenderClipRect(d.renderer(), &outer) || !SDL_RenderClear(d.renderer()))
             return 12;

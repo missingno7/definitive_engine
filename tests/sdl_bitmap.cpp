@@ -4,6 +4,9 @@
 
 int main() {
     using namespace def::sdl;
+    for (const char* file : {"sheet-test.bmp", "sheet-test.png", "sheet-test.idx.bmp", "strip-test.bmp",
+                             "strip-test.png", "strip-test.idx.bmp"})
+        std::remove(file);
     if (directory("folder/test/") != std::filesystem::path("folder/test") || !directory(nullptr).empty())
         return 1;
     // Two pixels per row exercise SDL pitch padding for 8-bit BMPs.
@@ -106,6 +109,36 @@ int main() {
     std::remove("strip-test.bmp");
     if (one_x_frames.size() != 2 || one_x_frames[0]->width() != 1 || one_x_frames[1]->width() != 1)
         return 21;
+
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    SurfacePtr png_strip(SDL_CreateSurface(2, 1, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
+    if (!png_strip)
+        return 25;
+    auto* png_pixels = static_cast<std::uint8_t*>(png_strip->pixels);
+    const std::array<std::uint8_t, 8> png_bytes{10, 20, 30, 0, 40, 50, 60, 128};
+    std::ranges::copy(png_bytes, png_pixels);
+    if (!SDL_SavePNG(png_strip.get(), "strip-test.png"))
+        return 26;
+    auto png_frames = sprite_strip("strip-test", 1, 1, custom, {}, {10, 20, 30});
+    std::remove("strip-test.png");
+    if (png_frames.size() != 2 || png_frames[0]->pixel(0, 0) != def::Color{10, 20, 30, 0} ||
+        png_frames[1]->pixel(0, 0) != def::Color{40, 50, 60, 128})
+        return 27;
+
+    SurfacePtr png_sprite(SDL_CreateSurface(2, 2, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
+    if (!png_sprite)
+        return 30;
+    for (int y = 0; y < 2; ++y)
+        std::ranges::copy(png_bytes, static_cast<std::uint8_t*>(png_sprite->pixels) + y * png_sprite->pitch);
+    if (!SDL_SavePNG(png_sprite.get(), "sheet-test.png") || !SDL_SaveBMP(rgb_strip.get(), "sheet-test.bmp"))
+        return 28;
+    auto png_preferred = sprite_replacement("sheet-test", base, custom, 0, {56, 23, 45});
+    std::remove("sheet-test.png");
+    std::remove("sheet-test.bmp");
+    if (!png_preferred || png_preferred->width() != 2 || png_preferred->pixel(0, 0).a != 0 ||
+        png_preferred->pixel(1, 0) != def::Color{40, 50, 60, 128})
+        return 29;
+#endif
 
     if (!SDL_SaveBMP(malformed.get(), "strip-test.idx.bmp"))
         return 22;
