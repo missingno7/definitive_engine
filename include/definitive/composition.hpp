@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <ostream>
 #include <span>
 #include <stdexcept>
@@ -11,7 +12,8 @@ namespace def {
 // and procedural offsets. Roles are local to the object, independent of order.
 struct PosePart {
     std::string_view role, parent;
-    std::uint64_t asset;
+    // An actor may have only a logical root. Asset zero is still a valid image.
+    std::optional<std::uint64_t> asset;
     int x, y; // logical anchor relative to the object origin
     bool mirror_x{}, mirror_y{};
 };
@@ -34,6 +36,8 @@ inline void validate_pose(PoseView pose) {
     for (const auto& part : pose.parts) {
         if (!key(part.role) || std::ranges::count(pose.parts, part.role, &PosePart::role) != 1)
             throw std::invalid_argument("invalid or duplicate part role");
+        if (!part.asset && (!part.parent.empty() || pose.parts.size() == 1))
+            throw std::invalid_argument("expected visible parts beneath a logical root");
         auto parent = part.parent;
         for (auto remaining = pose.parts.size(); !parent.empty(); --remaining) {
             if (!remaining)
@@ -53,9 +57,12 @@ inline void write_pose_header(std::ostream& out) {
 inline void write_pose(std::ostream& out, PoseView pose) {
     validate_pose(pose);
     std::size_t order = 0;
-    for (const auto& part : pose.parts)
+    for (const auto& part : pose.parts) {
         out << pose.object << '\t' << pose.pose << '\t' << pose.variant << '\t' << order++ << '\t'
-            << part.role << '\t' << part.parent << '\t' << part.asset << '\t' << part.x << '\t' << part.y
-            << '\t' << int(part.mirror_x) << '\t' << int(part.mirror_y) << '\n';
+            << part.role << '\t' << part.parent << '\t';
+        if (part.asset) out << *part.asset;
+        else out << '-';
+        out << '\t' << part.x << '\t' << part.y << '\t' << int(part.mirror_x) << '\t' << int(part.mirror_y) << '\n';
+    }
 }
 } // namespace def

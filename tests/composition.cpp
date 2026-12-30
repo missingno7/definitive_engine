@@ -34,4 +34,12 @@ int main() {
         !invalid([](auto& p) { p[0].role = "bad\tkey"; }) ||
         !invalid([](auto& p) { p[0].parent = p[2].role; p[2].parent = p[0].role; }))
         return 2;
+    if (!invalid([](auto& p) { p[0].asset.reset(); })) return 3;
+    parts[1].asset.reset();
+    parts[0].asset = 0;
+    std::ostringstream anchored;
+    write_pose(anchored, pose);
+    if (anchored.str().find("\tbody\t\t-\t0\t0\t") == std::string::npos ||
+        anchored.str().find("\tright\tbody\t0\t") == std::string::npos)
+        return 4;
 }
