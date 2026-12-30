@@ -1044,9 +1044,9 @@ From the client directory, run `python -B tools/export_scene.py D:/Games/DOS/dos
 
 The pilot replays the sprite pass over captured terrain and stars. It excludes the HUD, final bank transfer, level banks, later remaps, game simulation and sound. Sprite interpolation uses observed slots and breaks on gaps, changed artwork or large jumps. The next comparison needs actual spawn generations, level data, star placement and sound events from the game. Keep adapter memory layout confined to offline verification.
 
-### Live Overkill opening encounter and positional sound
+### First live Overkill build and positional sound
 
-The separate `D:/Prog/overkill_engine` client now has two executables. The earlier scene inspector still tests the three adapters. The playable `overkill.exe` starts in the first encounter at normal difficulty and ends at the approach to the first ground turret. It runs from imported data alone. The Windows package in `dist/Overkill` contains no reference frames, input traces or DOS executable.
+The separate `D:/Prog/overkill_engine` client has two executables. The earlier scene inspector still tests the three adapters. The first playable build of `overkill.exe` started in the first encounter at normal difficulty and ended at the approach to the first ground turret. The current build continues into the ground sector below. It runs from imported data alone. The Windows package in `dist/Overkill` contains no reference frames, input traces or DOS executable.
 
 - The game owns movement, collision probes, ordered shot and enemy updates, the formation, hit points, energy drops, fuel, lives and score. The first map has 13 × 288 cells and independent collision material. The camera advances a pixel at a time, stops during the encounter and waits 100 ticks after the last enemy leaves. The HUD writes the score before combat and updates the energy gauge on alternating pages. These rules stay in the client.
 - A single 16-color path uses indexed tile art, star positions and the four common sprite banks. The engine clips interpolated sprites to the 208 × 192 playfield and restores any outer clip. Dave uses the same operation to protect its status bars. The ship exhaust follows its parent. Shot slots use generations and a restart changes the scene epoch. `Clock::fraction()` provides the remainder of the game's 1193182/32768 Hz clock for interpolation. Gameplay never reads interpolated poses or replacement pixels.
@@ -1068,6 +1068,25 @@ The Raspberry Pi 5 (AArch64, GCC 12.2) passed all 25 engine and 15 client headle
 
 To repeat the live tests, run the client's `tools/prepare.py` and `tools/export_scene.py` as described in its README. Configure with `-DOK_CAPTURES=...` for a non-default combat capture, then run `cmake --build build-sdl -j6` and `ctest --test-dir build-sdl --output-on-failure --no-tests=error`. Repeat with `-DOK_SDL=OFF` in `build-core`. Keep the original inspector checks when adding terrain enemies, level progression and checkpoint recovery.
 
+### Overkill ground sector through map row 64
+
+`def::tile_region<Side>` in `include/definitive/bitmap.hpp` draws a clipped, pixel-aligned view of indexed tiles. It intersects a signed viewport with the map and requests each visible tile once. Partial tiles copy only the visible rows and columns. Missing tiles and off-map pixels remain zero. For Overkill this takes at most 169 tile lookups for the 208 × 192 view with horizontal origin zero, compared with 39,936 per-pixel map lookups in the previous client. This comparison measures lookup counts only. The client supplies the bottom-up row conversion, tile IDs and alternate bank. Engine tests cover negative origins, boundary crops, missing tiles and integer extremes.
+
+The offline client importer emits a 330-byte spawn list (23 records), a separate 3,744-byte collision grid and the indexed tile banks. Two climbing-walker markers become open cells. Turrets keep their supporting tiles. The game reads the spawn list as each row enters the viewport and owns the shared firing throttle, actor order, wall probes, group drops, effects and weapon rules. New generations distinguish reused actor slots. Projectile behavior is selected by the simulation independently of the displayed sprite. Tab or gamepad east activates the selected upgrade. The tested weapons are single, heavy, fork, twin rising and side shots. The client imports 16 speaker effects.
+
+The clear route now runs for 675 frames through first-checkpoint recovery. The simulation advances the default 201 intro frames on recovery without displaying the timed plaque. Input-dependent intro skips, upgrades outside the tested set, later checkpoints and the rest of the level remain open. The four additional tests use `python -B tools/export_scene.py $ref --out build/sector --ground-suite` in the client. A single temporary build of the reference records four distinct input scripts, all continuing the initial sweep in `clear.input`.
+
+| Input | Frames compared | Main checks |
+|---|---:|---|
+| Combat and flight | 827 + 875 | Original opening gates retained |
+| Clear | 675 | Turret volleys, lethal terrain, respawn, star phase |
+| Ground | 1,115 | Patrols, wall walkers, selected upgrade, destruction |
+| Buy | 1,147 | Heavy shot and survival through row 64 |
+| Side | 1,147 | Side shots, turret remnant and a later pickup |
+| Fork | 1,147 | Three consecutive weapon purchases and twin projectiles |
+
+All 6,933 frames matched at 320 × 200 with the HUD. Windows compared both indices and SDL software readback, passing 33/33 SDL and 20/20 headless client tests. The packaged binary also passed the full fork readback and a 300-frame WASAPI smoke run on the stereo device. Raspberry Pi 5 passed 20/20 client and 25/25 engine headless tests. The ARMv7 tablet passed the player, terrain, level parser and world checks plus the seven indexed comparisons. Windows engine tests passed 31/31 with SDL and 25/25 headless with both MinGW and MSVC. These figures compare the client against the native reference using its original rendering and gameplay routines. They do not measure music, real-time audio equivalence, physical controller input or a complete DOS session.
+
 ### Next milestones
 
 | Step | Useful result | Acceptance |
@@ -1076,7 +1095,7 @@ To repeat the live tests, run the client's `tools/prepare.py` and `tools/export_
 | 2. First data adapter | Vlak SCR tiles and title strip verified locally. | Synthetic tests run without the data. Promote a codec only after a compatible second consumer appears. |
 | 3. Prehistorik 2 and Vlak | Both games use the host interfaces above. | P1, P2, V1 and V4 exercised externally. Keep the existing comparators as controls. |
 | 4. Dangerous Dave 1 | Independent C11 rules, verified classic rendering and an optional scene with HD sprites. | Extend DOS comparisons to later levels, overlaps, sound waits and repeated title entries. |
-| 5. Overkill | Three live opening routes and a separate three-adapter inspector verified against the [native port](https://github.com/missingno7/overkill_recon/blob/main/docs/host-port.md). | Continue through the ground turrets, verify respawn and weapon upgrades, then follow the level script to its exit. |
+| 5. Overkill | Seven live routes through row 64 and a separate three-adapter inspector verified against the [native port](https://github.com/missingno7/overkill_recon/blob/main/docs/host-port.md). | Start at the row 65 formation, reach the next checkpoint, compare life recovery there and follow the level script to its exit. |
 | 6. Aladdin, Secret Agent and DuckTales | Bind a real visual, inspect unbound pieces, test campaign entry and check a sound wait. | P3, S1–S2, P5 and V2 before S3–S5. G1 is optional. |
 | 7. Portability and scope review | Compare desktop and handheld input, device recovery, checkpoints and traces. Publish coverage by game and device. | V3, V5 and V6 within the supported hardware matrix. Record missing coverage explicitly. |
 
