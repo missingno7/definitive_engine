@@ -364,6 +364,7 @@ $pre='../pre2_engine'
 ../overkill_engine/build-sdl/overkill.exe --inspect "$ok/data" "$ok/weapon-ground/beam/ega" 333 35 build/beam
 ../overkill_engine/build-sdl/overkill.exe --inspect "$ok/data" "$ok/present-fixed/combat/ega" 235 9 build/damage
 & "$pre/build/native/tests/behaviour/pre2-behaviour-test.exe" ../pre2_recon/assets "$pre/tests/behaviour/corpus/boss.txt" --inspect build/gorilla
+python -B tools/inspect_visuals.py build/beam build/damage --compare Classic HD
 python -B tools/inspect_visuals.py Beam=build/beam Damage=build/damage Gorilla=build/gorilla --html build/inspect.html --json build/inspect.json
 python -B -m unittest discover -s tests -p "test_inspect*.py"
 ```
@@ -372,7 +373,9 @@ Overkill accepts an optional final pack directory. Without it the client looks u
 
 Prehistorik 2 exported 12 selected planar pages with 138 sprite submissions. All 60 gorilla parts matched by complete pose. The client's `tests/gorilla_shown.hpp` checks all five published anchors, frame numbers and mirror bits against the placement solver. Missing parts or conflicting role assignments leave the slots unresolved. Operations 6 and 15 have the same pose, so a role match does not establish a script position. The test exercises all 76 variants and rejects incomplete or shifted assemblies. This is diagnostic evidence for a future publication of roles, not a per-frame runtime search. The 42 replay comparisons check gameplay facts. These 12 images are illustrative samples.
 
-The inspection changes passed 38 engine tests with SDL on MinGW, 28 headless tests on both MinGW and MSVC, five Python checks, 95 SDL and 66 headless Overkill tests, 75 Prehistorik 2 tests, 17 Dave tests and three Vlak tests on Windows.
+For automated checks, use `--compare` alone. It exits on the first mismatch in logical submissions, including painter order, attachment, geometry and effect clocks. Texture choice, suppression and output bounds may differ. Only compare tracks sampled at the same time. The two Overkill captures matched across 44 sample pairs and 966 submissions. This check cannot detect a mistake shared by both tracks. Keep independent reference comparisons.
+
+The inspection changes passed 38 engine tests with SDL on MinGW, 28 headless tests on both MinGW and MSVC, six Python checks, 95 SDL and 66 headless Overkill tests, 75 Prehistorik 2 tests, 17 Dave tests and three Vlak tests on Windows.
 
 #### Prehistorik 2 evidence
 

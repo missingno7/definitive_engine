@@ -49,7 +49,7 @@ def validate(parts):
         if part["source"] == "whole" and (part is not owner or not part["extent"]):
             raise ValueError("Invalid whole object claim")
         if (part["source"] == "suppressed") != (owner is not part and owner["source"] == "whole"):
-            raise ValueError("Incomplete or orphaned suppression")
+            raise ValueError(f"Incomplete or orphaned suppression for {part['id']} (owner {owner['id']})")
         if part["source"] == "timed clip" and not part["effect"]:
             raise ValueError("Missing effect for timed replacement")
         if part["effect"] and not 0 <= float(part["progress"]) <= 1:
@@ -93,7 +93,10 @@ def capture(directory, name, images=True):
             if not p or int(p.pop("index")) != index:
                 raise ValueError("Part count differs from frame record")
             parts.append(p)
-        validate(parts)
+        try:
+            validate(parts)
+        except (ValueError, KeyError) as error:
+            raise ValueError(f"{name}, {frame['label']}, {frame['track']}: {error}") from error
         sources.update(p["source"] for p in parts)
         effects.update(p["effect"] for p in parts if p["effect"])
         frame.update(index=index, width=width, height=height, parts=parts)
@@ -108,6 +111,31 @@ def capture(directory, name, images=True):
     return dict(name=name, sources=sources, effects=effects, frames=frames)
 
 
+def compare_tracks(item, reference, candidate):
+    """Same publication, two art selections. Never compare a midpoint with a full tick."""
+    fields = ("order id owner parent role asset left top w h extent span_w span_h "
+              "clip cycles playback effect instance progress pass mirror").split()
+    def track(name):
+        return {f["label"]: f["parts"] for f in item["frames"] if f["track"] == name}
+
+    left, right = track(reference), track(candidate)
+    if reference == candidate or not left or not right:
+        raise ValueError(f"{item['name']}: expected two distinct recorded tracks")
+    total = 0
+    for label in dict.fromkeys([*left, *right]):
+        where = f"{item['name']}, {label}, {reference} vs {candidate}"
+        if label not in left or label not in right:
+            raise ValueError(f"{where}: missing sample")
+        if len(left[label]) != len(right[label]):
+            raise ValueError(f"{where}: submission count {len(left[label])} vs {len(right[label])}")
+        for a, b in zip(left[label], right[label]):
+            for key in fields:
+                if a[key] != b[key]:
+                    raise ValueError(f"{where}, object {a['id']}, {key}: {a[key]!r} vs {b[key]!r}")
+            total += 1
+    return len(left), total
+
+
 def page(data):
     template = Path(__file__).with_name("visual_inspector.html").read_text(encoding="utf-8")
     payload = json.dumps(data, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
@@ -119,9 +147,11 @@ def main():
     parser.add_argument("captures", nargs="+", metavar="[NAME=]DIR")
     parser.add_argument("--html", type=Path)
     parser.add_argument("--json", type=Path)
+    parser.add_argument("--compare", nargs=2, metavar=("REFERENCE", "CANDIDATE"),
+                        help="Check logical submissions across two art tracks at matching labels")
     args = parser.parse_args()
-    if not args.html and not args.json:
-        parser.error("Choose --html, --json or both")
+    if not args.html and not args.json and not args.compare:
+        parser.error("Choose --html, --json or --compare")
     if args.html and args.json and args.html.resolve() == args.json.resolve():
         parser.error("Choose distinct output paths")
     try:
@@ -129,7 +159,11 @@ def main():
         for spec in args.captures:
             name, _, path = spec.partition("=")
             folder = Path(path or name)
-            data.append(capture(folder, name if path else folder.name, bool(args.html)))
+            item = capture(folder, name if path else folder.name, bool(args.html))
+            if args.compare:
+                pairs, parts = compare_tracks(item, *args.compare)
+                print(item["name"], pairs, "matched samples,", parts, "logical submissions")
+            data.append(item)
         if args.html:
             args.html.write_text(page(data), encoding="utf-8")
         if args.json:

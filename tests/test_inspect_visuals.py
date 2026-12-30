@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from inspect_visuals import capture, page, validate
+from inspect_visuals import capture, compare_tracks, page, validate
 
 
 def part(**fields):
@@ -20,6 +20,19 @@ def part(**fields):
 
 
 class Inspector(unittest.TestCase):
+    def test_compare_tracks(self):
+        base = part()
+        hd = dict(base, source="image", tex_width=2, tex_height=2, applied="normal")
+        sample = dict(track="HD", label="Tick 7", parts=[hd])
+        item = dict(name="example", frames=[sample, dict(track="Classic", label="Tick 7", parts=[base])])
+        self.assertEqual(compare_tracks(item, "Classic", "HD"), (1, 1))
+        hd["left"] = 1
+        with self.assertRaisesRegex(ValueError, r"Tick 7.*object 5\.1, left"):
+            compare_tracks(item, "Classic", "HD")
+        sample["label"] = "Tick 8"
+        with self.assertRaisesRegex(ValueError, "missing sample"):
+            compare_tracks(item, "Classic", "HD")
+
     def test_owner_after_link(self):
         link = part(id="6.1", parent="5.1", source="suppressed", width=0, height=0)
         root = part(order=1, source="whole", extent="1", span_w="2", span_h="1")
