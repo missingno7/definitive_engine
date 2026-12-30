@@ -3,7 +3,7 @@ project(definitive_engine VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(definitive STATIC src/media.cpp src/overlay.cpp src/planar.cpp src/indexed.cpp src/pulse.cpp src/catalog.cpp
-    src/scaler.cpp src/diagnostics.cpp src/settings_file.cpp src/ui_canvas.cpp src/audio_queue.cpp)
+    src/scaler.cpp src/diagnostics.cpp src/settings_file.cpp src/ui_canvas.cpp src/audio_queue.cpp src/png.cpp)
 add_library(def::engine ALIAS definitive)
 target_compile_features(definitive PUBLIC cxx_std_20)
 target_include_directories(definitive PUBLIC include)

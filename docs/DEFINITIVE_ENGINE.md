@@ -1071,6 +1071,8 @@ Set `DEF_DEBUG=1` for the live timing bar. Set `DEF_REPORT` to a separate writab
 
 Use [input_tape.hpp](../include/definitive/input_tape.hpp) to supply the same logical input to both runs.
 
+Captures use [png.hpp](../include/definitive/png.hpp), an uncompressed RGB writer without a codec. Equal pictures give equal files, so tests can compare bytes. It replaced one copy in Aladdin and six in Prehistorik 2. The game still chooses which picture to capture, when, and what a difference means.
+
 ```sh
 DEF_REPORT=host.json PRE2_AUDIO_TRACE=audio.csv SDL_VIDEO_DRIVER=kmsdrm SDL_RENDER_DRIVER=opengles2 \
   ./build/src/shell/pre2_engine --data "$PWD/Pre2/gamedata" --level 0 --no-settings-file --touch \
