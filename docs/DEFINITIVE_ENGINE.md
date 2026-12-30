@@ -1067,6 +1067,10 @@ Set `DEF_DEBUG=1` for the live timing bar. Set `DEF_REPORT` to a separate writab
 
 **Where a long frame goes.** `frames` and the 16 `slowest` presentation intervals split time into exclusive phases. A nested phase is subtracted from the one around it, and `other` is the time nobody measured. Each interval names the last committed game step and how many steps it contained, so a recording can be replayed to the same place. `peaks` names the frame that spent most in each phase, which can differ from the longest frame. `predict` is speculative simulation, `audio_wait` is the host blocked on a synthesis thread, `upload` hands pixels to the renderer, `ui` composes and draws the interface, and `idle` is the host's own pacing. `present` is only the swap call. It still combines work the driver has deferred, GPU time and the wait for the display, which SDL does not separate. Work on another thread uses `Measure::background` and never enters the split.
 
+**The first different step.** [step_trace.hpp](../include/definitive/step_trace.hpp) writes one text line per committed step with a 64-bit digest for each channel the game names, such as simulation, scene, audio requests or picture. `StepTraceReader` compares a run while it executes and names the first step and the channels that differ. No pictures are stored, and `diff` works on the files. The game chooses the fields, their order and the step number. A digest cannot show which field changed and only covers what the game feeds it. Equality between two runs of a port says nothing about the original.
+
+Use [input_tape.hpp](../include/definitive/input_tape.hpp) to supply the same logical input to both runs.
+
 ```sh
 DEF_REPORT=host.json PRE2_AUDIO_TRACE=audio.csv SDL_VIDEO_DRIVER=kmsdrm SDL_RENDER_DRIVER=opengles2 \
   ./build/src/shell/pre2_engine --data "$PWD/Pre2/gamedata" --level 0 --no-settings-file --touch \
