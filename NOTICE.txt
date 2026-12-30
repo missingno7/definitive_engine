@@ -1,5 +1,5 @@
 Portions of the audio output, queue control, window, presentation history,
-motion, touch and settings code are adapted from Prehistorik 2 Definitive
+motion, touch, bitmap UI and settings code are adapted from Prehistorik 2 Definitive
 (e1fdcad, LICENSE part 2). The following notice applies to those portions.
 
 Copyright (c) 2026 missingno7

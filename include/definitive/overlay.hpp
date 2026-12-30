@@ -11,7 +11,7 @@
 
 namespace def {
 struct Box {
-    int x, y, w, h;
+    int x{}, y{}, w{}, h{};
     bool contains(int px, int py) const;
     bool operator==(const Box&) const = default;
 };
