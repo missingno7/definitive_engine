@@ -1087,6 +1087,26 @@ The clear route now runs for 675 frames through first-checkpoint recovery. The s
 
 All 6,933 frames matched at 320 × 200 with the HUD. Windows compared both indices and SDL software readback, passing 33/33 SDL and 20/20 headless client tests. The packaged binary also passed the full fork readback and a 300-frame WASAPI smoke run on the stereo device. Raspberry Pi 5 passed 20/20 client and 25/25 engine headless tests. The ARMv7 tablet passed the player, terrain, level parser and world checks plus the seven indexed comparisons. Windows engine tests passed 31/31 with SDL and 25/25 headless with both MinGW and MSVC. These figures compare the client against the native reference using its original rendering and gameplay routines. They do not measure music, real-time audio equivalence, physical controller input or a complete DOS session.
 
+### Actions, touch controls and pause menus
+
+The optional SDL layer accepts a game-owned enum and an ordered table of labels, two keyboard scancodes and one gamepad button per action. `sdl_actions.hpp` merges keys, per-device buttons, left stick axes and captured pointers. The first active source presses an action and the last release ends it. The game samples held state and pending edges, then consumes the edges on its own clock. Moving into another input context clears both. Changing the touch projection cancels pointer ownership independently of keyboard or controller input.
+
+Overkill's six rows in `src/shell.hpp` describe four directions, fire and upgrade. The client samples held directions, preserves short fire and upgrade taps, and supplies the same `PlayerInput` to gameplay as the trace reader. Fire cadence and purchases stay in the simulation. The pause menu handles reserved shortcuts and suspends the simulation and sound. The game owns page content and the decision to restart. The other clients retain their existing adapters, including Dave's keyboard buffer semantics.
+
+`sdl_options.hpp` provides safe-area menu geometry, pointer hit tests, keyboard and gamepad navigation and a binding editor. The caller supplies its reserved-input policy. `sdl_touch_editor.hpp` draws a pad and labeled buttons in output pixels. Editing reuses the existing draft, commit, rollback and validation logic in `TouchLayout`. Overkill persists bindings, presentation choices and separate standard and compact touch profiles with the engine's atomic text writer. The defaults place controls outside the game at 1280 × 720 and 1920 × 1200. Narrower displays can overlap game art.
+
+### Frozen presentation and vertical transitions
+
+`sdl_transition.hpp` captures the game viewport into an SDL render target on demand, after sprite replacement, interpolation and the game HUD. Draw system overlays after presenting this texture. A logical row map selects bands of the original target for a discrete effect. Continuous scaling samples the whole target with linear filtering. A resize or device reset discards the target and the client redraws from the frozen simulation state. Ordinary gameplay uses the existing direct path.
+
+Overkill expands the original panel image at startup. Manual restart demonstrates a full-scene collapse and expansion. This restart trigger is a client choice. Original title and ending sequences are still absent. The client's `src/transition.hpp` follows `overkill_recon/c/screen_animation.c` and `src/MODULE1.ASM` with 99 collapse steps, 97 expansion steps and the original unsigned row accumulator. A requested height of two emits source rows 0, 99 and 199. Steps use the native reference's 16,666,667 ns retrace interval. Smooth mode is the default. Original and Off are selectable. Row selection has unit coverage. The seven gameplay traces do not include these presentation effects.
+
+### SDL and Android validation
+
+Windows MinGW passed 35/35 SDL and 25/25 headless engine tests, plus 35/35 SDL and 21/21 headless Overkill tests. The seven comparisons retained all 6,933 matching frames. The packaged client passed its hidden interface test with software and native Windows output. The interface test covers a focus cycle during opening, pause, rebinding, simultaneous steering and firing, touch editing, resize, restart and focus loss in gameplay. Engine tests cover binding conflicts, device overlap, pointer cancellation, layout rollback and render-target sampling.
+
+`tools/android.py` adapts Vlak's local debug APK builder to a client-supplied manifest, GameActivity, CMake target and asset list. The client owns game data and its installation path. Windows and Android packages use Overkill's same ten-file allowlist. The ARMv7 APK ran on a Samsung SM-T580. ADB taps and a drag exercised menu navigation, firing and moving the pad in the editor. The final fullscreen build opened directly into gameplay with the compact layout. Simultaneous touches were tested with synthetic SDL events on Windows. Physical gamepad and manual multi-finger testing remain open.
+
 ### Next milestones
 
 | Step | Useful result | Acceptance |
