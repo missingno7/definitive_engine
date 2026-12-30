@@ -290,6 +290,15 @@ public:
         entries_.insert_or_assign(id, Variants<Entry>{{std::move(sprite), {}, {}}});
     }
     bool contains(std::uint64_t id) const { return entries_.contains(id); }
+    // Resolve the HD image or clip for a single part before composing
+    // indexed pixels. Whole-object suppression requires the entire scene.
+    bool has_part_replacement(const PresentedObject& part) {
+        auto it = entries_.find(part.asset);
+        if (it == entries_.end())
+            return false;
+        auto effect = part.effect;
+        return bool(select(it->second, part, effect, nullptr).hd);
+    }
     // The source fills the whole logical rectangle at its sampled dimensions.
     bool replace_extent(std::uint64_t key, std::shared_ptr<const Image> image) {
         if (!image)

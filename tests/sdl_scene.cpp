@@ -14,6 +14,30 @@ int main() {
         if (!renderer.replace(7, image(4, 4, {0, 255, 0})) || renderer.replace(7, image(4, 6, {0, 0, 255})))
             return 2;
         SceneSample s{1, {10, 0}, {{{1, 1}, 7, {2, 2}, {12.25, 2}}}};
+        // A registered strip with the wrong footprint cannot displace
+        // native compositing. Rebinding and removal must take effect at once.
+        auto part = s.objects.front();
+        if (!renderer.has_part_replacement(part))
+            return 41;
+        part.asset = 90;
+        part.animation = AnimationPhase{91, .5};
+        renderer.bind(90, {image(2, 2, {}), 2, 2, 0, 0});
+        if (!renderer.replace_clip(91, 4, 4, {image(4, 4, {})}) ||
+            renderer.has_part_replacement(part) ||
+            !renderer.replace_clip(91, 2, 2, {image(4, 4, {})}) ||
+            !renderer.has_part_replacement(part))
+            return 42;
+        renderer.remove_clip(91);
+        if (renderer.has_part_replacement(part) ||
+            !renderer.replace(90, image(4, 4, {}), SpriteEffect::Flash) ||
+            renderer.has_part_replacement(part))
+            return 43;
+        part.effect = SpriteEffect::Flash;
+        if (!renderer.has_part_replacement(part))
+            return 44;
+        renderer.bind(90, {image(2, 2, {}), 2, 2, 0, 0});
+        if (renderer.has_part_replacement(part))
+            return 45;
         for (bool hd : {false, true, false}) {
             SDL_SetRenderDrawColor(d.renderer(), 0, 0, 0, 255);
             SDL_RenderClear(d.renderer());
