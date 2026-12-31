@@ -40,14 +40,7 @@ int main() {
         def::step_tab(2, 3, 1) != 0)
         return 7;
 
-    const def::SettingRow item{"Long label", "on"};
     def::Canvas8 bitmap(&def::font8), commands;
-    bitmap.resize(88, 16);
-    commands.resize(88, 16);
-    if (bitmap.setting_row({0, 0, 88, 16}, item, 0xffffffff, 0xffffcc00) != 76 ||
-        commands.setting_row({0, 0, 88, 16}, item, 0xffffffff, 0xffffcc00) != 76 ||
-        commands.drawing().size() != 2 || bitmap.publish().argb.empty())
-        return 9;
 
     using enum def::BindingDevice;
     def::BindingEditor<int> editor;

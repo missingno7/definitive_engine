@@ -42,6 +42,8 @@ public:
             if (dpad_ && *dpad_ == i && floating_enabled && !layout.editing()) {
                 if (floating && floating->active)
                     draw_floating(ui, *floating, Uint8(layout.opacity() * 255 / 100));
+                else if (floating && floating->show_home)
+                    draw_home(ui, layout.screen(i), Uint8(layout.opacity()));
                 continue;
             }
             const auto b = layout.screen(i);
@@ -157,7 +159,7 @@ private:
         for (int i = 0; i < count; ++i) {
             const bool enabled = selected || (i >= 2 && i != 5);
             panel_.button(i, {pad + i * (w + gap), pad, w, height - 2 * pad},
-                          w < 60 ? short_labels[i] : labels[i], false, enabled);
+                          w < 60 ? short_labels[i] : labels[i], false, enabled, i == int(Action::reset));
         }
     }
 
@@ -197,6 +199,23 @@ public:
         return false;
     }
 private:
+    static void draw_home(Overlay& ui, Box box, Uint8 ink) {
+        const int radius = std::min(box.w, box.h) / 2;
+        const int x = box.x + box.w / 2, y = box.y + box.h / 2;
+        const std::uint32_t color = (std::uint32_t(ink) << 24) | 0x9FB5C5;
+        const UiDraw ring{UiDraw::Kind::ring, {x - radius, y - radius, 2 * radius, 2 * radius},
+                          color, {}, std::max(1.f, radius * .04f)};
+        ui.paint(ui.output().w, ui.output().h, std::span(&ring, 1));
+        const int arrow = std::max(2, radius / 8), offset = radius / 2;
+        for (int i = 0; i < arrow; ++i) {
+            const Color tint{159, 181, 197, ink};
+            ui.fill({x - i, y - offset + i, 2 * i + 1, 1}, tint);
+            ui.fill({x - i, y + offset - i, 2 * i + 1, 1}, tint);
+            ui.fill({x - offset + i, y - i, 1, 2 * i + 1}, tint);
+            ui.fill({x + offset - i, y - i, 1, 2 * i + 1}, tint);
+        }
+    }
+
     static void draw_dpad(Overlay& ui, Box b, Uint8 ink) {
         const int unit = std::max(1, std::min(b.w, b.h) / 4);
         const int cx = b.x + b.w / 2, cy = b.y + b.h / 2, t = std::max(1, unit / 3);

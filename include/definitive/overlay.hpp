@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <definitive/touch.hpp>
+#include <definitive/touch_geometry.hpp>
 
 namespace def {
 struct Box {
@@ -19,7 +20,7 @@ struct Box {
 // Draw in the same design space as the hit boxes. The backend projects
 // geometry and rasterizes text at output size, independently of game art.
 struct UiDraw {
-    enum class Kind { fill, ring, text };
+    enum class Kind { fill, ring, text, surface };
     Kind kind;
     Box bounds;
     std::uint32_t argb;
@@ -28,6 +29,13 @@ struct UiDraw {
     enum class Align { left, center, right };
     Align align = Align::center;
     int text_pixels = 0;
+    enum class Surface { panel, selection, button };
+    Surface surface = Surface::button;
+    std::uint32_t outline = 0;
+
+    static UiDraw card(Box bounds, std::uint32_t ink, Surface role, std::uint32_t border = 0) {
+        return {Kind::surface, bounds, ink, {}, 0, Align::center, 0, role, border};
+    }
 };
 
 // Position in parent bitmap coordinates. Pixel versions are local to a stable
@@ -70,7 +78,26 @@ enum class TouchShape { box, round };
 
 class TouchLayout {
 public:
+    // Corner-relative centers in thousandths of the shorter side. The client
+    // owns the representation on disk and supplies base radii and visibility.
+    struct Anchor {
+        static constexpr int kMost = 4000, kMinSize = 60, kMaxSize = 200;
+        bool right = false, bottom = false;
+        std::uint16_t x = 0, y = 0;
+        std::uint8_t size = 100;
+        bool hidden = false;
+        bool operator==(const Anchor&) const = default;
+    };
+    struct Projection { float width, height; bool mirrored; };
+
     TouchLayout(Box safe, std::vector<Box> controls, std::vector<TouchShape> shapes = {});
+    TouchLayout(std::span<const Anchor> controls, std::span<const float> radii, int opacity);
+    std::span<const Anchor> anchors() const { return editing_ ? draft_anchors_ : anchors_; }
+    static touch::Circle project_anchor(Anchor anchor, float radius, Projection area);
+    static Anchor anchor_at(Anchor anchor, float x, float y, Projection area);
+    bool move_anchor(std::size_t control, float x, float y, Projection area, std::span<const bool> obstacles);
+    bool arrange_anchors(std::span<const Anchor> controls, Projection area, std::span<const bool> obstacles);
+    void reset_anchors(std::span<const Anchor> controls);
     std::span<const Box> boxes() const { return editing_ ? draft_ : committed_; }
     std::optional<std::size_t> hit(int x, int y) const;
     bool editing() const { return editing_; }
@@ -126,6 +153,8 @@ private:
     double scale_ = 1;
     std::vector<Box> defaults_, committed_, draft_;
     std::vector<TouchShape> shapes_;
+    std::vector<Anchor> anchors_, draft_anchors_;
+    std::vector<float> radii_;
     bool editing_ = false;
     std::optional<Drag> drag_;
     PointerCapture capture_;

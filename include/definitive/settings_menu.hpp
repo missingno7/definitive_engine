@@ -19,12 +19,6 @@ inline constexpr std::uint32_t kTabOn = 0xFF4A5A88;
 inline constexpr std::uint32_t kWarn = 0xFFFF9070;
 }
 
-inline std::string fit_menu_text(std::string_view text, int limit) {
-    if (limit <= 0) return {};
-    return std::string(text.substr(0, static_cast<std::size_t>(limit)));
-}
-
-
 enum class MenuRowKind { text, value, action, step_action, binding, binding_header, status };
 
 struct MenuRow {
@@ -33,6 +27,7 @@ struct MenuRow {
     int slots = 1;
     BindingDevice device{};
     std::int64_t capture_ns{};
+    std::string hint{};
     bool selectable() const { return kind != MenuRowKind::text && kind != MenuRowKind::binding_header; }
 };
 
@@ -47,6 +42,10 @@ struct MenuStyle {
     int row_height = 12, max_width = 400, footer_rows = 2, max_rows = 100;
     bool list = false, skip_disabled = false, outside_closes = true, autosize = false;
     bool binding_label_activates = true;
+    int row_gap = 0, list_margin = 4;
+    double pixels_per_mm = 0; // Physical output pixels per mm, expressed in this layout's coordinates.
+    bool touch = false;
+    int title_pixels = 0;
 };
 
 struct MenuHints {
@@ -68,7 +67,10 @@ public:
     int tab() const { return tab_; }
     int row() const { return cursor_.row; }
     int row_height() const { return height_; }
+    int row_stride() const { return height_ + style_.row_gap; }
     Box row_bounds(int row) const;
+    Box tab_bounds(std::size_t tab) const { return tabs_.at(tab); }
+    Box close_bounds() const { return close_; }
     void layout(Box safe, MenuStyle style);
     std::span<const UiDraw> draw(Box output, std::string_view title, const MenuHints& hints = {});
     Result command(MenuCommand command);
@@ -87,7 +89,7 @@ private:
     int tab_{}, height_{12}, lines_{1};
     MenuCursor cursor_{};
     MenuStyle style_{};
-    Box panel_{}, close_{}, clear_{};
+    Box panel_{}, close_{}, clear_{}, up_{}, down_{};
     int content_{}, footer_{};
     std::vector<Box> tabs_;
     std::vector<MenuPage> pages_;

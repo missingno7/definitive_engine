@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <definitive/sdl_overlay.hpp>
+#include <definitive/sdl_touch_metrics.hpp>
 #include <map>
 #include <stdexcept>
 
@@ -73,6 +74,7 @@ Overlay::Overlay(SDL_Renderer* renderer, std::string path)
     update();
 }
 Overlay::~Overlay() = default;
+double Overlay::pixels_per_mm() const { return touch_pixels_per_mm(SDL_GetRenderWindow(renderer_)); }
 void Overlay::invalidate() { cache_->labels.clear(); }
 void Overlay::update() {
     int w, h;
@@ -126,6 +128,18 @@ void Overlay::paint(int w, int h, std::span<const UiDraw> items) {
         case UiDraw::Kind::fill:
             fill(dst, c);
             break;
+        case UiDraw::Kind::surface: {
+            const int short_side = std::min(dst.w, dst.h);
+            const int radius = item.surface == UiDraw::Surface::panel ? std::min(24, short_side / 12)
+                : std::clamp(short_side / 5, 2, 12);
+            if (const auto edge = item.outline) {
+                fill(dst, {Uint8(edge >> 16), Uint8(edge >> 8), Uint8(edge), 90}, radius);
+                fill({dst.x + 1, dst.y + 1, dst.w - 2, dst.h - 2}, c, std::max(0, radius - 1));
+            } else {
+                fill(dst, c, radius);
+            }
+            break;
+        }
         case UiDraw::Kind::text:
             text(dst, item.label, item.text_pixels ? int(std::lround(item.text_pixels * sy)) : dst.h,
                  c, static_cast<Align>(item.align));

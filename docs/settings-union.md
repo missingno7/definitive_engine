@@ -22,4 +22,4 @@ Pre2, Aladdin and Vlak use `def::Menu` for settings and pause. It emits `UiDraw`
 
 The SDL touch editor and Pre2 share the toolbar drawing, button hit tests and panel movement. The engine layout accepts rectangular and round hit targets. Pre2 still projects and edits its corner-relative arrangement in its own draft, including the floating stick and conditional Look control.
 
-The existing SDL options and touch editor interfaces remain available to Dave and Overkill. UGH uses the existing Canvas8 row primitive.
+Dave and Overkill use the shared Menu, and UGH paints it through Canvas8. The SDL adapters translate input and supply binding rows.

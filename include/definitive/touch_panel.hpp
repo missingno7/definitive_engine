@@ -7,7 +7,7 @@ namespace def {
 class TouchPanel {
 public:
     void layout(Box safe, Box panel, bool movable = false);
-    void button(int id, Box bounds, std::string label, bool active = false, bool enabled = true);
+    void button(int id, Box bounds, std::string label, bool active = false, bool enabled = true, bool action = false);
     Box bounds(int id) const;
     bool down(float x, float y);
     void move(float x, float y);
@@ -22,9 +22,8 @@ private:
         int id;
         Box bounds;
         std::string label;
-        bool active, enabled;
+        bool active, enabled, action;
     };
-    void text(Box bounds, std::string_view label, std::uint32_t color);
     std::optional<int> at(int x, int y) const;
 
     Box safe_{}, panel_{}, base_{};

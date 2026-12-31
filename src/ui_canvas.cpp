@@ -32,6 +32,10 @@ void Canvas8::paint(std::span<const UiDraw> items) {
     for (const auto& item : items) {
         const auto b = item.bounds;
         if (item.kind == UiDraw::Kind::fill) fill(b, item.argb);
+        else if (item.kind == UiDraw::Kind::surface) {
+            fill(b, item.argb);
+            if (item.outline) frame(b, item.outline);
+        }
         else if (item.kind == UiDraw::Kind::ring)
             ring(b.x + b.w / 2.0, b.y + b.h / 2.0, std::min(b.w, b.h) / 2.0, item.thickness, item.argb);
         else {
@@ -128,17 +132,4 @@ int Canvas8::text(int x, int y, std::string_view s, std::uint32_t color, int sca
     return pen_x - x;
 }
 
-int Canvas8::setting_row(Box row, const SettingRow& item, std::uint32_t label_ink,
-                         std::uint32_t value_ink, UiDraw::Align label_align, UiDraw::Align value_align) {
-    const int value_width = text_width(item.value);
-    const int value_x = row.x + row.w - 4 - value_width;
-    const int y = row.y + (row.h - 8) / 2;
-    const int available = row.w - 8 - (item.value.empty() ? 0 : value_width + 8);
-    const auto label = std::string_view(item.label).substr(0, std::max(0, available / 8));
-    text(row.x + 4, y, label, label_ink, 1, label_align);
-    if (!item.value.empty())
-        text(value_x, y, item.value, value_ink, 1, value_align);
-    return value_x + value_width / 2;
-}
-
-}  // namespace def
+} // namespace def

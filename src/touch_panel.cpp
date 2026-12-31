@@ -17,10 +17,10 @@ void TouchPanel::layout(Box safe, Box panel, bool movable) {
     captions_.clear();
 }
 
-void TouchPanel::button(int id, Box bounds, std::string label, bool active, bool enabled) {
+void TouchPanel::button(int id, Box bounds, std::string label, bool active, bool enabled, bool action) {
     bounds.x += panel_.x;
     bounds.y += panel_.y;
-    buttons_.push_back({id, bounds, std::move(label), active, enabled});
+    buttons_.push_back({id, bounds, std::move(label), active, enabled, action});
 }
 
 Box TouchPanel::bounds(int id) const {
@@ -67,14 +67,14 @@ void TouchPanel::caption(Box bounds, std::string label, bool highlight) {
 
 std::span<const UiDraw> TouchPanel::draw() {
     drawing_.assign(captions_.begin(), captions_.end());
-    drawing_.insert(drawing_.begin(), {UiDraw::Kind::fill, panel_, kPanel});
+    drawing_.insert(drawing_.begin(), UiDraw::card(panel_, kPanel, UiDraw::Surface::panel, kBorder));
     for (const auto& b : buttons_) {
         const auto r = b.bounds;
-        drawing_.push_back({UiDraw::Kind::fill, r, kBorder});
-        drawing_.push_back({UiDraw::Kind::fill, {r.x + 1, r.y + 1, r.w - 2, r.h - 2},
-                            b.active || b.id == pressed_ ? kSelected : kPanel | 0xFF000000});
+        drawing_.push_back(UiDraw::card(r, b.active || b.id == pressed_ ? kSelected : kPanel | 0xFF000000,
+                                       UiDraw::Surface::button, kBorder));
         drawing_.push_back({UiDraw::Kind::text, {r.x + 3, r.y, r.w - 6, r.h},
-                            b.enabled ? kText : kMuted, b.label, 0, UiDraw::Align::center, std::max(8, r.h / 2)});
+                            !b.enabled ? kMuted : b.action ? kValue : kText, b.label, 0,
+                            UiDraw::Align::center, std::max(8, r.h / 2)});
     }
     return drawing_;
 }

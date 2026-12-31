@@ -58,6 +58,9 @@ int main() {
         floating_editor.draw(ui, picture, labels, {}, {}, true);
         if (pixel(35, 45) != def::Color{0, 0, 0, 255})
             return 7;
+        floating_editor.draw(ui, picture, labels, {}, FloatingStickState{.show_home = true}, true);
+        if (pixel(35, 33) == def::Color{0, 0, 0, 255})
+            return 10;
 
         SDL_SetRenderDrawColor(window.renderer(), 0, 0, 0, 255);
         SDL_RenderClear(window.renderer());

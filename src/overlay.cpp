@@ -1,7 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <definitive/framebuffer.hpp>
-#include <definitive/touch_geometry.hpp>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -92,6 +92,74 @@ TouchLayout::TouchLayout(Box safe, std::vector<Box> controls, std::vector<TouchS
     for (std::size_t i = 0; i < defaults_.size(); ++i)
         if (!fits(i, defaults_[i]))
             throw std::invalid_argument("invalid control layout");
+}
+
+TouchLayout::TouchLayout(std::span<const Anchor> controls, std::span<const float> radii, int opacity)
+    : anchors_(controls.begin(), controls.end()), radii_(radii.begin(), radii.end()) {
+    if (controls.size() != radii.size()) throw std::invalid_argument("invalid anchored controls");
+    style_.opacity = std::clamp(opacity, 20, 100);
+}
+
+touch::Circle TouchLayout::project_anchor(Anchor spot, float radius, Projection area) {
+    const float unit = std::min(area.width, area.height);
+    auto circle = touch::anchor({spot.x * unit / 1000.f, spot.y * unit / 1000.f,
+                                std::min(radius * unit * spot.size / 100.f, .5f * unit)},
+                                area.width, area.height, spot.right, spot.bottom);
+    if (area.mirrored) circle.x = area.width - circle.x;
+    return circle;
+}
+
+TouchLayout::Anchor TouchLayout::anchor_at(Anchor spot, float x, float y, Projection area) {
+    if (area.mirrored) x = area.width - x;
+    spot.right = x > .5f * area.width;
+    spot.bottom = y > .5f * area.height;
+    const float unit = std::max(1.f, std::min(area.width, area.height));
+    const auto offset = [&](float distance) {
+        return static_cast<std::uint16_t>(std::clamp(std::lround(1000.f * distance / unit), 0l, long(Anchor::kMost)));
+    };
+    spot.x = offset(spot.right ? area.width - x : x);
+    spot.y = offset(spot.bottom ? area.height - y : y);
+    return spot;
+}
+
+bool TouchLayout::move_anchor(std::size_t control, float x, float y, Projection area,
+                              std::span<const bool> obstacles) {
+    if (!editing_ || control >= draft_anchors_.size() || obstacles.size() != radii_.size()) return false;
+    const auto point = touch::Circle{x, y, project_anchor(draft_anchors_[control], radii_[control], area).radius};
+    auto candidate = std::optional(touch::clamp_inside(point, area.width, area.height));
+    if (obstacles[control]) {
+        std::vector<touch::Circle> circles;
+        auto active = std::make_unique<bool[]>(obstacles.size());
+        for (std::size_t i = 0; i < obstacles.size(); ++i) {
+            circles.push_back(project_anchor(draft_anchors_[i], radii_[i], area));
+            active[i] = obstacles[i] && i != control;
+        }
+        candidate = touch::slide(point, circles, {active.get(), obstacles.size()}, area.width, area.height,
+                                 .004f * std::min(area.width, area.height));
+    }
+    if (!candidate) return false;
+    draft_anchors_[control] = anchor_at(draft_anchors_[control], candidate->x, candidate->y, area);
+    return true;
+}
+
+bool TouchLayout::arrange_anchors(std::span<const Anchor> controls, Projection area,
+                                  std::span<const bool> obstacles) {
+    if (!editing_ || controls.size() != radii_.size() || obstacles.size() != controls.size()) return false;
+    std::vector<touch::Circle> circles;
+    auto pushed = std::make_unique<bool[]>(controls.size());
+    for (std::size_t i = 0; i < controls.size(); ++i)
+        circles.push_back(project_anchor(controls[i], radii_[i], area));
+    if (!touch::separate(circles, obstacles, area.width, area.height, .004f * std::min(area.width, area.height),
+                         300, .25f, {pushed.get(), controls.size()}))
+        return false;
+    reset_anchors(controls);
+    for (std::size_t i = 0; i < controls.size(); ++i)
+        if (pushed[i]) draft_anchors_[i] = anchor_at(controls[i], circles[i].x, circles[i].y, area);
+    return true;
+}
+
+void TouchLayout::reset_anchors(std::span<const Anchor> controls) {
+    if (editing_ && controls.size() == radii_.size()) draft_anchors_.assign(controls.begin(), controls.end());
 }
 void TouchLayout::project(Box area, double max_scale) {
     if (area.w <= 0 || area.h <= 0 || right(area) > INT32_MAX || bottom(area) > INT32_MAX ||
@@ -189,6 +257,7 @@ void TouchLayout::begin() {
     lost();
     draft_ = committed_;
     draft_style_ = style_;
+    draft_anchors_ = anchors_;
     editing_ = true;
 }
 
@@ -213,6 +282,7 @@ void TouchLayout::finish(bool apply) {
     if (editing_ && apply) {
         committed_ = draft_;
         style_ = draft_style_;
+        anchors_ = draft_anchors_;
     }
     editing_ = false;
 }

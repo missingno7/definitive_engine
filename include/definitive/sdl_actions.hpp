@@ -38,6 +38,7 @@ struct FloatingStick {
 struct FloatingStickState {
     bool active{};
     int x{}, y{}, knob_x{}, knob_y{}, radius{};
+    bool show_home{};
 };
 
 template <class Action, std::size_t N> class Actions {
@@ -59,8 +60,10 @@ template <class Action, std::size_t N> class Actions {
         Mask active;
         bool floating{};
         int x{}, y{}, knob_x{}, knob_y{}, radius{};
+        bool used{};
     };
     std::array<Pad, Gamepads<>::capacity()> pads_{};
+    int floating_uses_{};
     std::array<Contact, 16> contacts_{};
     Mask first_, second_, held_, pressed_, released_;
 
@@ -200,7 +203,7 @@ public:
         for (const auto& contact : contacts_)
             if (contact.control && contact.floating)
                 return {true, contact.x, contact.y, contact.knob_x, contact.knob_y, contact.radius};
-        return {};
+        return {.show_home = floating_uses_ < 3};
     }
 
     void pointer(const Pointer& p, const TouchLayout& layout, std::span<const Control> controls,
@@ -281,6 +284,10 @@ public:
                 if (distance >= radius * dead) {
                     found->active |= axis(dx, cutoff, move->left, move->right);
                     found->active |= axis(dy, cutoff, move->up, move->down);
+                }
+                if (found->floating && !found->used && found->active.any()) {
+                    found->used = true;
+                    if (floating_uses_ < 3) ++floating_uses_;
                 }
             } else {
                 found->active.set(id(std::get<Action>(controls[i])), box.contains(p.x, p.y));

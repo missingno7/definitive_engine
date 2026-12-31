@@ -225,6 +225,13 @@ void test_floating_stick() {
     actions.pointer({Phase::down, 3, 20, 50, false}, layout, controls, stick);
     require(actions.floating_stick().active, "mouse and finger share floating-stick handling");
     actions.cancel_pointers();
+    require(actions.floating_stick().show_home, "a tap without movement does not dismiss the home hint");
+    for (Uint64 id : {5u, 6u}) {
+        actions.pointer({Phase::down, id, 20, 50, true}, layout, controls, stick);
+        actions.pointer({Phase::move, id, 45, 50, true}, layout, controls, stick);
+        actions.pointer({Phase::up, id, 45, 50, true}, layout, controls, stick);
+    }
+    require(!actions.floating_stick().show_home, "three movement gestures dismiss the home hint");
     layout.begin();
     layout.toggle(0);
     layout.finish(true);
