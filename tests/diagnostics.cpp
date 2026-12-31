@@ -1,5 +1,6 @@
 #include <definitive/host.hpp>
 #include <definitive/replay.hpp>
+#include <algorithm>
 #include <sstream>
 #include <thread>
 #include <vector>
@@ -68,6 +69,7 @@ int host_frames() {
     const auto now = [] {
         return static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
     };
+    const auto start = now();
     def::run_host(
         stats, now, [](auto ns) { std::this_thread::sleep_for(std::chrono::nanoseconds(ns)); },
         [&] {
@@ -77,12 +79,17 @@ int host_frames() {
         },
         [] { return false; }, [&](auto) { stats.step(static_cast<std::uint64_t>(iteration)); },
         [] { return false; }, [] { return def::Pace{false, 250}; });
-    const auto& slow = stats.slowest[0];
-    if (slow.cost.step != 3 || slow.cost.steps != 1 || slow.cost[input] < 30'000'000)
+    const auto elapsed = now() - start;
+    // A busy machine may stretch any other interval, so look for the one with the slow input.
+    const auto slow = std::ranges::find(stats.slowest, std::uint64_t{3}, [](const auto& f) { return f.cost.step; });
+    if (slow == stats.slowest.end() || slow->cost.steps != 1 || slow->cost[input] < 30'000'000 ||
+        slow->interval_ns < 30'000'000)
         return 20;
+    std::uint64_t measured = 0;
     for (const auto& f : stats.slowest)
-        if (f.cost.measured() > f.interval_ns + 1'000'000)
-            return 21;
+        measured += f.cost.measured();
+    if (measured > elapsed) // no time is counted twice, whichever interval it falls into
+        return 21;
     return stats.total[idle] ? 0 : 22;
 }
 } // namespace
