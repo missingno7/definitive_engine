@@ -348,7 +348,12 @@ The current SDL option stretches one image into that rectangle. Put a 16×8 logi
 
 For the SDL renderer, a compatible replacement clip takes precedence over loose images. Within that clip, try a lifetime strip sampled over the effect, then a classic pass variant at the current animation time, then the current art with its classic pass. Both software and SDL silhouettes preserve coverage. The client can set their colors from the live palette. An authored response replaces the selected image and consumes the effect once. It never draws over a copy of the original. A custom strip supplies a complete image, so it cannot yet add an independent glow to a moving pose.
 
-Overkill's `src/ship_pack.hpp` requires three hulls and exhaust. Optional `-hit` strips use damage progress. Earlier `-flash` strips keep the flight clock. Choose one family for all three hulls or omit both to generate silhouettes. [SceneRenderer::replace_clips](../include/definitive/sdl_scene.hpp) validates a batch before changing the cache. GPU uploads remain lazy. Setup belongs to this set. Destruction, pods and shots are separate. The independent indexed verifier still uses the original white OR blit.
+Overkill's named hull clips can declare a timed `/hit` item or a `/flash`
+item on the flight clock. Unauthored flashes use a generated silhouette.
+[SceneRenderer::replace_clips](../include/definitive/sdl_scene.hpp) validates
+bindings before changing the cache. GPU uploads remain lazy. Destruction,
+pods and shots have their own entries. The independent indexed verifier
+uses the original white OR blit.
 
 Overkill commits the original workspace timer cost before publishing the next scene. In `c/render.c`, each addressable 16-row half consumes one unit before drawing. The visible hull counts down from 8 through 6, 4 and 2. A small enemy or pod starts at 5 and first shows 4. Easy difficulty can flash the front pod without losing a hit point, as in `c/pod_motion.c`. Tests exercise both edges, repeated samples and restarts.
 
@@ -375,7 +380,13 @@ python -B tools/inspect_visuals.py Beam=build/beam Damage=build/damage Gorilla=b
 python -B -m unittest discover -s tests -p "test_inspect*.py"
 ```
 
-Overkill accepts an optional final pack directory. Without it the client looks under `hd/16` beside the executable. In a Windows run with local synthetic test art, 44 classic frames matched the corrected native reference by full 320×200 readback. The beam fixture grants the weapon. Its first beam grew from 2 to 25 links and disappeared on tick 366. Across both enhanced tracks the renderer claimed 66 whole beams and suppressed 928 link submissions, including a new beam in the last midpoint sample. The hull hit at ticks 238–240 selected frames 1, 3 and 5 of a five-frame strip. Intermediate draws selected 2 and 4. The attached exhaust retained its flight clock. HD and midpoint samples have no reference pixels.
+Overkill accepts `--pack DIR` and finds installed packs at `hd/pack.json`
+beside the executable. In an earlier Windows fixture run, 44 classic frames
+matched the corrected native reference at 320×200. Its first beam grew from
+2 to 25 links and disappeared on tick 366. Across the two enhanced tracks,
+the renderer claimed 66 whole beams and suppressed 928 link submissions.
+The hull hit at ticks 238–240 selected frames 1, 3 and 5 of its strip and
+intermediate draws selected 2 and 4. The exhaust kept its flight clock.
 
 Prehistorik 2 exported 12 selected planar pages with 138 sprite submissions. All 60 gorilla parts matched by complete pose. The client's `tests/gorilla_shown.hpp` checks all five published anchors, frame numbers and mirror bits against the placement solver. Missing parts or conflicting role assignments leave the slots unresolved. Operations 6 and 15 have the same pose, so a role match does not establish a script position. The test exercises all 76 variants and rejects incomplete or shifted assemblies. This is diagnostic evidence for a future publication of roles, not a per-frame runtime search. The 42 replay comparisons check gameplay facts. These 12 images are illustrative samples.
 

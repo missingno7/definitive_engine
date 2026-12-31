@@ -32,18 +32,7 @@ int main() {
     auto sprite = indexed_cutout_bitmap(path, 1, 1, custom, 0);
     auto too_short = indexed_cutout_bitmap(path, 1, 1, std::span(custom).first(1));
     auto invalid_key = indexed_cutout_bitmap(path, 1, 1, custom, 2);
-    const def::Sprite base{cutout, 1, 1, 0, 0};
-    const char* linked = "sheet-test.idx.bmp";
-    if (!SDL_SaveBMP(src.get(), linked))
-        return 9;
-    auto preferred = sprite_replacement("sheet-test", base, custom, 0, {56, 23, 45});
-    auto fallback = sprite_replacement("sheet-test", base, std::span(custom).first(1), 0, {56, 23, 45});
-    std::remove(linked);
     std::remove(path);
-    if (!preferred || !fallback || preferred->pixel(0, 1) != custom[1] ||
-        fallback->pixel(0, 1) != def::Color{3, 5, 7} ||
-        sprite_replacement("sheet-test", base, custom, 0, {}))
-        return 10;
 
     const char* strip_indexed = "strip-test.idx.bmp";
     SurfacePtr strip(SDL_CreateSurface(4, 2, SDL_PIXELFORMAT_INDEX8), SDL_DestroySurface);
@@ -124,20 +113,6 @@ int main() {
     if (png_frames.size() != 2 || png_frames[0]->pixel(0, 0) != def::Color{10, 20, 30, 0} ||
         png_frames[1]->pixel(0, 0) != def::Color{40, 50, 60, 128})
         return 27;
-
-    SurfacePtr png_sprite(SDL_CreateSurface(2, 2, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
-    if (!png_sprite)
-        return 30;
-    for (int y = 0; y < 2; ++y)
-        std::ranges::copy(png_bytes, static_cast<std::uint8_t*>(png_sprite->pixels) + y * png_sprite->pitch);
-    if (!SDL_SavePNG(png_sprite.get(), "sheet-test.png") || !SDL_SaveBMP(rgb_strip.get(), "sheet-test.bmp"))
-        return 28;
-    auto png_preferred = sprite_replacement("sheet-test", base, custom, 0, {56, 23, 45});
-    std::remove("sheet-test.png");
-    std::remove("sheet-test.bmp");
-    if (!png_preferred || png_preferred->width() != 2 || png_preferred->pixel(0, 0).a != 0 ||
-        png_preferred->pixel(1, 0) != def::Color{40, 50, 60, 128})
-        return 29;
 #endif
 
     if (!SDL_SaveBMP(malformed.get(), "strip-test.idx.bmp"))

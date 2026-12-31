@@ -112,6 +112,11 @@ Pass the loaded layers to `def::pack_replacement` when binding a sprite,
 clip or sample. Keep the game phase for phase-bound clips. Use
 `def::pack_animation` when a pack supplies a presentation clock.
 
+SDL clients can use [ScenePack](../include/definitive/sdl_scene_pack.hpp) to bind
+sprites, clips and whole extents and to apply pack clocks, tile variants and
+glows. Supply the game's published scene and an optional tile-neighbour lookup.
+Dave and Overkill both use this binder.
+
 Keep the loaded data on the presentation side. The rules continue to emit
 their normal asset keys and sound events. Classic indexed effects and native
 timing remain in the faithful renderer and driver. In particular, rendering
@@ -129,7 +134,7 @@ Dave runs these checks in `sdl_pack_round_trip`.
 
 | Game | Declarations and binding work |
 | --- | --- |
-| Overkill | Declare the ship's hull and its parts, hostile craft, projectiles, tiles, HUD and scenery. Publish the chip and pulse cues at their existing sound bindings. Move ship-pack names, parts and clip tracks from `ship_pack.hpp` to the catalog and update `tools/test_pack.py` to check the manifest. Keep the evaluated compositions and the exact chip timeline as test references. |
+| Overkill | Flight objects, hull and exhaust clips, the beam extent and PC speaker cues use the named pack. Declare the terrain, cockpit, front-end art and AdLib music next. Keep the evaluated compositions and the exact chip timeline as test references. |
 | Prehistorik 2 | Declare decoded art, the object and level tiles, character and enemy poses, room layers, text, instruments, effects and music cues. Carry the original palette and its updates into the live bindings. Export the sounds from the faithful mixer at its own clock and compare the block timeline. |
 | Aladdin | Declare level and parallax graphics, animation poses and parts, fixed screens and fonts. Declare the FM, PSG and DAC sound bindings after sequencer decisions. Use digital and analog captures to check the faithful export path. |
 | UGH! | Declare the helicopter and occupants, level tiles, hazards, panels and text. Publish original sound effects and music at their presentation events and verify with the existing SDL playback path. |
@@ -139,8 +144,8 @@ Dave runs these checks in `sdl_pack_round_trip`.
 Dave's Aqueduct converter uses `legacy` metadata to map the offline
 artwork's source filenames to manifest names. The game loads the resulting
 folder through the same path as any pack. Its wall joins, water and
-landscape assignments are in the manifest. The engine's loose sprite-file
-helpers remain available to Overkill until that client migrates.
+landscape assignments are in the manifest. UGH's capture probe still uses
+the loose-strip reader.
 
 The pilot covers a radial glow. Particle emitters and additional attached
 layer effects can enter when a client needs them. The file format carries
