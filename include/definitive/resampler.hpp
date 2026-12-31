@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sound_dsp.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -52,7 +53,8 @@ private:
     std::uint64_t whole_ = 0, fraction_ = 0;
     std::size_t half_, read_ = 0;
     bool dc_block_ = false;
-    float dc_x_ = 0, dc_y_ = 0, dc_decay_ = 1;
+    DcBlocker dc_;
+    float dc_decay_ = 1;
     LowPass lowpass_;
     std::vector<float> input_, output_, kernel_;
 };

@@ -10,12 +10,8 @@ void limit_sound(std::span<float> pcm, float knee) {
             sample = std::clamp(sample, -1.f, 1.f);
         return;
     }
-    const float room = 1 - knee;
-    for (auto& sample : pcm) {
-        const auto magnitude = std::abs(sample);
-        if (magnitude > knee)
-            sample = std::copysign(knee + room * std::tanh((magnitude - knee) / room), sample);
-    }
+    for (auto& sample : pcm)
+        sample = limit_sound_sample(sample, knee);
 }
 
 void mix_stereo_pcm(std::span<const std::int16_t> pcm, std::span<float> output,
@@ -45,38 +41,26 @@ SoundStream::SoundStream(std::uint32_t rate, int channels, std::uint32_t units_p
     : origin_clock_(rate, 1, units_per_second), clock_(origin_clock_),
       layout_(standard_speaker_layout(channels)) {}
 
-float SoundStream::Ramp::value() const {
-    return left ? target + (start - target) * (float(left) / float(length)) : target;
-}
-
-float SoundStream::Ramp::next() {
-    if (left)
-        --left;
-    return value();
-}
-
-void SoundStream::Ramp::set(float gain, std::uint32_t frames) {
-    if (target == gain && frames)
-        return;
-    start = value();
-    target = gain;
-    left = length = start == target ? 0 : frames;
-}
-
 void SoundStream::levels(SoundLevels levels, std::uint32_t frames) {
     const auto valid = [](float gain) { return std::isfinite(gain) && gain >= 0; };
     if (!valid(levels.master) || !valid(levels.music) || !valid(levels.effects))
         throw std::invalid_argument("invalid sound levels");
-    master_.set(levels.mute ? 0 : levels.master, frames);
-    music_.set(levels.music, frames);
-    effects_gain_.set(levels.effects, frames);
+    const auto set = [frames](GainRamp& ramp, float gain) {
+        if (!frames || ramp.target() != gain)
+            ramp.set(gain, frames);
+    };
+    set(master_, levels.mute ? 0 : levels.master);
+    set(music_, levels.music);
+    set(effects_gain_, levels.effects);
 }
 
 void SoundStream::reset(std::uint64_t origin) {
     clock_ = origin_clock_;
     time_ = origin;
     pcm_.clear();
-    master_.left = music_.left = effects_gain_.left = 0;
+    master_.jump(master_.target());
+    music_.jump(music_.target());
+    effects_gain_.jump(effects_gain_.target());
 }
 
 void SoundStream::begin(std::uint64_t end) {
@@ -113,7 +97,7 @@ SoundBlock SoundStream::begin_block(std::size_t frames) {
 }
 
 void SoundStream::finish_block(SoundBlock block) {
-    if (!master_.left && !music_.left && !effects_gain_.left &&
+    if (master_.settled() && music_.settled() && effects_gain_.settled() &&
         (master_.stable(0) ||
          (master_.stable(1) && (block.music.empty() || music_.stable(1)) &&
           (block.effects.empty() || block.effects.data() == block.music.data()))))

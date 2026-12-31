@@ -2,7 +2,10 @@
 
 #include <cstddef>
 #include <functional>
+#include <future>
 #include <memory>
+#include <type_traits>
+#include <utility>
 
 namespace def {
 
@@ -18,6 +21,27 @@ public:
     // rethrown by drain or the next submit, and later jobs are discarded.
     void submit(std::function<void()> batch);
     void drain();
+
+    template <class Batch>
+    auto submit_result(Batch batch) {
+        using Result = std::invoke_result_t<Batch&>;
+        auto promise = std::make_shared<std::promise<Result>>();
+        auto result = promise->get_future();
+        submit([promise, batch = std::move(batch)]() mutable {
+            try {
+                if constexpr (std::is_void_v<Result>) {
+                    batch();
+                    promise->set_value();
+                } else {
+                    promise->set_value(batch());
+                }
+            } catch (...) {
+                promise->set_exception(std::current_exception());
+                throw;
+            }
+        });
+        return result;
+    }
 
 private:
     struct Impl;

@@ -45,15 +45,35 @@ MinGW x64 Release on Windows, with synthetic 48 kHz input and device I/O exclude
 
 ## Prehistorik 2
 
-- Replace the timeline and SDL queue control in `src/app/audio_pipe.*` and `src/platform/audio_output.hpp`. The client still assembles overlapping 168-byte blocks before committing the one-block lookahead. Keep its absolute nearest-sample placement and 00h gap semantics. Converting the published block boundaries and the lookahead to a common integer time prevents a rounded gap from drifting across calls.
-- Replace `src/audio/output_stage.*` with `Resampler` and bus gain. Keep unsigned DAC conversion at the source. Initial DC state is the normalized value of 00h. Use nearest for faithful sample selection. Adopt `SampleVoices` in the enhanced mixer for generic voices. Keep song sequencing, faithful mix arithmetic, instrument decoding, envelopes specific to its music format and the original completion clock.
-- Run `audio_parity` to compare each original PCM block, `audio_faithful_quirks` for faithful edges, and `app_enhanced_pipe` and `audio_enhanced_render` for the enhanced path. During cutover compare the old and new interval PCM, including a restart that overlaps a pending block, a stopped chain, a muted drain and an immediate reset.
+- The faithful path now normalizes the published bytes and feeds the shared `Resampler`. The client still places 168-byte blocks at the nearest source sample and commits after one block of lookahead. That client boundary owns restarts that overlap an older block and fills gaps with DAC value 00h. The DC blocker starts from the normalized value of that silence.
+- The enhanced mixer uses the same windowed-sinc lookup as `SampleVoices`, plus shared gain ramps, DC blocking and limiting. It retains the sequencer, instrument decoding, voice arbitration, muted gate, replacement tails and the cursor that advances by a trim-adjusted period each batch. Moving those voices to the fixed-rate slot mixer would change their PCM. `SoundStream` quantizes events down to a fixed output grid. The enhanced mixer has a trim-adjusted grid and admits commands at the first frame at or after their instant.
+- `AudioQueue` still feeds its trim directly back into PCM production. `SoundOutput` applies trim at the device and clears on pause. Pre2 preserves its current device pause and its PCM feedback loop through the shared lower-level queue and SDL sink. The audio path stays synchronous with the session's current queue depth. Saved percentages and setting keys stay in the client.
+- `audio_parity`, `audio_faithful_quirks`, `app_enhanced_pipe` and `audio_enhanced_render` remain in the acceptance suite. The before/after probe matched all 6,006,000 float stereo frames in each mode across the 12 song slots with effects at 8, 44.1 and 48 kHz. A separate probe matched the faithful interleaved output through queue depth changes, trim, mute, overlapping block starts and gaps.
 
 ## Aladdin
 
-- Replace scheduling in `src/app/audio_player.*` and thread execution in `src/app/audio_batch.hpp`. Submit owned master-time batches and drain before replacing the source or handling a device reset. Move queue trim and lifecycle control to `SoundOutput`.
-- Keep `src/audio/engine.cpp`, `fm.*`, the sample/DAC driver and the sequencer as a client source. Preserve intake ordering at a native sample boundary. Sample bytes advance first, then the frame service, then requests in game order and then synthesis. Treat the analog RC and the existing 64-tap Blackman response as compatibility parameters. Keep their implementation until a common stage supports the measured gain, phase, precision and latency and passes the comparisons.
-- Run `audio_player_publication` in both execution modes. Gate source changes on `audio_original_timed_streams`, `audio_original_full_service_streams`, `audio_original_dac_transfer` and `audio_original_capture_hashes`. Compare digital and analog output separately and exercise pause, intervening reset and multiple requests at one timestamp.
+- `SoundStream` schedules each committed master-time batch and `SoundWorker` runs batches in order. The shell reads results in order, waits when the queue is low and drains at a cut. The old player and batch worker are removed. A native adapter forwards command verbs and reports when a reset needs a device clear.
+- FM, PSG, DAC, sequencing, the analog RC profile and the 64-tap Blackman filter stay in the native source. The shell retains its current device pause, debug-speed playback and queue correction through the shared SDL sink. Using `SoundOutput` directly would replace that speed-scaled queue policy and discard the paused queue.
+- `audio_player_publication` compares inline and worker output with direct native rendering for the digital and analog profiles, including same-time requests, pause, resume and reset. The original-capture tests continue to compare their existing service, DAC and timing projections. Known autonomous hardware timing differences described in Aladdin's audio verification still apply.
+
+The Pre2 and Aladdin archive pins cite the published engine revision `7f1ba198`. Use the local engine override for this round's shared DSP and worker result interface until the next archive is published and pinned.
+
+Pre2 passed all 82 configured tests. The original parity test includes 175,358 byte-identical PCM blocks in its song and effects-only runs, with the original logical block positions checked. Aladdin passed 20 focused audio and client checks, including capture hashes, both service-stream gates, both semantic histories and the 192-case tick identity check. The engine passed 51 MinGW and 38 MSVC checks. The Aladdin coordinator retains the full client suite.
+
+The loaded latency runs used SDL's dummy driver on Windows, two logical CPUs per game and a CPU-bound PowerShell process pinned to one of them. Each Pre2 run played 60 logical seconds with widescreen simulation and a 75 Hz presentation cap. Each Aladdin run advanced 3,596 video frames at normal speed with a 480-pixel simulation view. Values are queued frames before a device push.
+
+| Mode | Queue range before | Queue range after | Underruns before | Underruns after |
+|---|---:|---:|---:|---:|
+| Pre2 original, 44.1 kHz | 0–3,020 | 0–3,048 | 1 | 2 |
+| Pre2 original, repeat | 0–2,903 | 0–3,133 | 1 | 1 |
+| Pre2 enhanced, 44.1 kHz | 2,629–8,847 | 865–3,819 | 0 | 0 |
+| Aladdin, 48 kHz | 7–2,568 | 7–1,884 | 0 | 0 |
+
+Pre2's 95th-percentile queue fell from 2,756 to 2,479 frames in the first original-mode pair and rose from 2,269 to 2,635 in the repeat. In enhanced mode it fell from 7,811 to 3,405 frames. The faithful preparation probe matched byte-for-byte when both versions received the same queue depths.
+
+Aladdin peak queue readings at the old 60 ms target were 2,568 and 2,657 frames before migration, then 3,108 and 3,308 after. A 50 ms startup and recovery target brought the migrated peak to 1,884 frames with zero underruns. This can start playback sooner and only changes device scheduling. The publication, feature-invariance and platform-smoke tests passed again with that target.
+
+Changed production files including build manifests went from 2,114 to 1,664 lines in Pre2, from 1,442 to 1,307 in Aladdin and from 809 to 951 in the engine.
 
 ## UGH
 

@@ -57,7 +57,7 @@ Resampler::Resampler(ResampleConfig config) : config_(config) {
     const double in_rate = double(config.input_numerator) / config.input_denominator;
     const double ratio = in_rate / config.output_rate;
     half_ = static_cast<std::size_t>(std::min(256., std::ceil(16 * std::max(1., ratio))));
-    const double cutoff = std::min(1., 1 / ratio) * .96;
+    const double cutoff = std::min(1., config.output_rate / in_rate) * .96;
     kernel_ = detail::make_sinc_kernel(half_, phases, cutoff);
     dc_block_ = config.dc_block_hz > 0;
     dc_decay_ = float(std::exp(-2 * std::numbers::pi * config.dc_block_hz / in_rate));
@@ -83,8 +83,7 @@ void Resampler::reset() {
     remainder_ = 0;
     output_.clear();
     read_ = 0;
-    dc_x_ = config_.input_silence;
-    dc_y_ = 0;
+    dc_.reset(config_.input_silence);
     lowpass_.reset();
 }
 
@@ -93,11 +92,8 @@ void Resampler::append(std::span<const float> pcm) {
         input_.insert(input_.end(), pcm.begin(), pcm.end());
         return;
     }
-    for (float sample : pcm) {
-        dc_y_ = sample - dc_x_ + dc_decay_ * dc_y_;
-        dc_x_ = sample;
-        input_.push_back(dc_y_);
-    }
+    for (float sample : pcm)
+        input_.push_back(dc_.process(sample, dc_decay_));
 }
 
 void Resampler::push(std::span<const float> pcm) {

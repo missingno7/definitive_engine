@@ -1,10 +1,10 @@
 #include <definitive/sample_voices.hpp>
+#include <definitive/sample_sinc.hpp>
 #include <definitive/spatial.hpp>
-#include "sinc_kernel.hpp"
 
 namespace def {
 namespace {
-constexpr std::size_t half = 8, phases = 128;
+constexpr std::size_t kernel_history = 256;
 }
 
 SampleVoices::SampleVoices(std::uint32_t output_rate, std::size_t slots, SampleInterpolation quality,
@@ -38,15 +38,6 @@ void SampleVoices::update(Voice& voice, VoiceControls controls) {
     if (step > std::numeric_limits<std::uint64_t>::max() - denominator_ ||
         step / denominator_ > std::numeric_limits<std::uint32_t>::max())
         throw std::invalid_argument("sample voice rate too large");
-    if (quality_ == SampleInterpolation::sinc && voice.step != step) {
-        const auto band = std::max(step, denominator_);
-        if (kernel_step_ != band) {
-            kernel_ = std::make_shared<const std::vector<float>>(
-                detail::make_sinc_kernel(half, phases, .96 * double(denominator_) / double(band)));
-            kernel_step_ = band;
-        }
-        voice.kernel = kernel_;
-    }
     voice.controls = controls;
     voice.step = step;
 }
@@ -98,15 +89,7 @@ float SampleVoices::read(const Voice& voice, unsigned channel) const {
         const auto current = sample(frame);
         return current + float(fraction) * (sample(frame + 1) - current);
     }
-    const auto phase = fraction * phases;
-    const auto row = std::min(phases - 1, std::size_t(phase));
-    const auto mix = float(phase - double(row));
-    const auto* kernel = voice.kernel->data() + row * 2 * half;
-    float result = 0;
-    for (std::size_t i = 0; i < 2 * half; ++i)
-        result += sample(frame - std::int64_t(half - 1) + std::int64_t(i)) *
-                  (kernel[i] + mix * (kernel[i + 2 * half] - kernel[i]));
-    return result;
+    return sample_sinc(double(frame) + fraction, double(voice.step) / double(denominator_), sample);
 }
 
 void SampleVoices::advance(Voice& voice) const {
@@ -123,7 +106,7 @@ void SampleVoices::advance(Voice& voice) const {
         const auto crossings = (voice.frame - loop.begin) / span;
         const auto repeats = loop.repeats ? std::min<std::uint64_t>(crossings, *loop.repeats) : crossings;
         voice.frame -= repeats * span;
-        voice.history_loops = std::size_t(std::min<std::uint64_t>(half, voice.history_loops + repeats));
+        voice.history_loops = std::size_t(std::min<std::uint64_t>(kernel_history, voice.history_loops + repeats));
         if (loop.repeats)
             *loop.repeats -= static_cast<std::uint32_t>(repeats);
     }

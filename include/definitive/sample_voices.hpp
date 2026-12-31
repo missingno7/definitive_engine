@@ -1,7 +1,6 @@
 #pragma once
 
 #include "sound_stream.hpp"
-#include <memory>
 #include <optional>
 
 namespace def {
@@ -53,7 +52,6 @@ private:
         SampleClip clip{};
         VoiceControls controls;
         std::optional<SampleLoop> loop;
-        std::shared_ptr<const std::vector<float>> kernel;
         std::uint64_t step = 0, frame = 0, phase = 0;
         std::uint32_t attack = 0, release = 0;
         std::size_t history_loops = 0;
@@ -68,8 +66,6 @@ private:
     const std::uint64_t rate_units_, denominator_;
     const SampleInterpolation quality_;
     const std::uint32_t declick_;
-    std::uint64_t kernel_step_ = 0;
-    std::shared_ptr<const std::vector<float>> kernel_;
 };
 
 } // namespace def

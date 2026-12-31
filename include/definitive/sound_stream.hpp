@@ -1,6 +1,7 @@
 #pragma once
 
 #include "clock.hpp"
+#include "sound_dsp.hpp"
 #include "spatial_audio.hpp"
 
 namespace def {
@@ -68,15 +69,6 @@ public:
     }
 
 private:
-    struct Ramp {
-        float start = 1, target = 1;
-        std::uint32_t length = 0, left = 0;
-        float value() const;
-        float next();
-        void set(float gain, std::uint32_t frames);
-        bool stable(float gain) const { return !left && target == gain; }
-    };
-
     template <class Source>
     void render_to(std::uint64_t time, Source& source) {
         const auto start = clock_.target();
@@ -98,7 +90,7 @@ private:
     std::vector<float> pcm_, effects_;
     std::uint64_t time_ = 0;
     std::size_t samples_ = 0;
-    Ramp master_, music_, effects_gain_;
+    GainRamp master_{1}, music_{1}, effects_gain_{1};
 };
 
 } // namespace def
