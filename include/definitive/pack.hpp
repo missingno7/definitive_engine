@@ -4,6 +4,7 @@
 #include "composition.hpp"
 #include "media.hpp"
 #include "music_stream.hpp"
+#include "pack_catalog.hpp"
 #include <array>
 #include <filesystem>
 #include <functional>
@@ -71,6 +72,8 @@ public:
     const PackItem* find(std::string_view name) const;
     const auto& items() const { return items_; }
     std::string_view game() const { return game_; }
+    std::map<std::uint64_t, CatalogObject> objects;
+    std::vector<CatalogView> views;
 
 private:
     std::string game_;

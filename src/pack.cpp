@@ -946,7 +946,9 @@ e.style.backgroundPositionX=100*f/(n-1)+'%'}requestAnimationFrame(frame)}if(anim
     const auto json = std::move(manifest).finish();
     if (json.size() > manifest_limit)
         throw std::runtime_error("generated pack manifest exceeds its limit");
-    write(directory / "index.html", page);
+    if (test_scale) write(directory / "index.html", page);
+    else if (linked_previews_only)
+        write(directory / "index.html", "<!doctype html><meta charset=\"utf-8\"><a href=\"../index.html\">Browse the catalog</a>");
     write(directory / "pack.json", json);
 }
 
@@ -1021,13 +1023,22 @@ void write_layers(std::string_view game, const std::vector<ExportItems>& layers,
         gallery += "<li><a href=\"" + name + "/index.html\">" + name + "</a></li>";
         write_pack(game, layers[i], directory / name, previews, scale, terrain, i == 0, true);
     }
-    write(directory / "index.html", gallery + "</ul>\n");
+    if (scale) write(directory / "index.html", gallery + "</ul>\n");
     write(directory / "pack-layers.txt", list);
 }
 } // namespace
 
 void export_pack(const PackCatalog& base, const fs::path& directory, std::span<const PackPreview> previews) {
-    write_layers(base.game(), partition(base, false, nullptr), directory, previews, 0);
+    const auto layers = partition(base, false, nullptr);
+    write_layers(base.game(), layers, directory, previews, 0);
+    std::map<std::uint64_t, std::string> media;
+    for (std::size_t i = 0; i < layers.size(); ++i) {
+        const auto prefix = layers.size() > 1 ? "layer-" + std::to_string(i + 1) + "/" : "";
+        for (const auto* item : layers[i])
+            if (audible(item->kind) || !item->frames.empty())
+                media[item->binding] = prefix + "media/" + item->name + (audible(item->kind) ? ".wav" : ".png");
+    }
+    detail::write_catalog_browser(base, directory, media, previews, true);
 }
 
 void export_test_packs(const PackCatalog& base, const fs::path& directory, const TestPackTerrain* terrain) {
