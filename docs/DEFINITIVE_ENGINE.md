@@ -572,14 +572,18 @@ and exceptional clipped flashes.
 
 ### Client adapters used by Prehistorik 2 and Aladdin
 
-- `Canvas8` consumes a borrowed 128-glyph font for straight-alpha pixels or records only `UiDraw` commands without a font. Cell geometry is identical. The game supplies its menus and hit tests, and its own font or the shared `def::font8`.
+- `Canvas8` consumes a borrowed 128-glyph font for straight-alpha pixels or records only `UiDraw` commands without a font. Cell geometry is identical. The game supplies its menus and its own font or the shared `def::font8`. `Canvas8::setting_row` draws a `SettingRow` and returns the value midpoint for pointer adjustments. SDL options accept the same rows. Either renderer can draw the rows in a native menu.
 - `Canvas8::publish` returns a borrowed `UiLayer`. Bitmap versions change on content or size changes. Command layers carry no bitmap storage. Use `layer()` until the next redraw. Both ports use `sdl::BitmapOverlay` to cache a straight-alpha texture independently of picture scaling. Invalidate it on device loss and before destroying the renderer.
 - `DigitalPad` tracks edges per controller, with independent stick and trigger thresholds. The client can emit ordered releases or silently discard held controls when it clears all input. Prehistorik uses a fixed slot array with button labels. Aladdin keeps live device IDs. Both use the same physical controls, enumeration and handle lifetime. The games decide how actions merge and when to poll them.
-- `Display` handles high density window sizes, fullscreen requests, renderer ownership and vsync fallback. `Lifecycle` gates device output immediately. Ordered app events let each game suspend its own clock and invalidate cached textures.
+- `Display` handles high density window sizes, fullscreen requests, renderer ownership and vsync fallback. `Lifecycle` gates device output immediately. On the ordered path, `Lifecycle::transition` updates caller-owned pause reason bits and reports input release, clock edges and redraw. A game can route focus without suspending its clock.
 - `AudioQueue::write` applies the queue plan to mono or stereo float PCM, preserving both sides of audible junctions. A standby producer may skip synthesis within its budget while retaining the last sample. Logical time and mixer state stay in the producer.
 - `sdl::AudioOutput` also accepts already sequenced PCM. Its checked depth query distinguishes an empty stream from a failed device. Pause, gain, clear and rate changes report errors so the caller can disable playback while continuing simulation. Aladdin controls its own priming, speed and drift correction. Device frequency changes never retime game events.
 - `Picture::upload_xrgb` accepts opaque packed words. Only CPU expansion requires an RGBA staging buffer. Serial zero forces upload. Texture loss, dimensions, density mode and filter changes invalidate reuse.
 - `sdl::FramePresenter` draws a borrowed `XrgbFrame` and an independent bitmap layer, leaving command UI, readback and swap to the client. Prehistorik 2 selects pixel-aligned bounds and Aladdin preserves fractional centering. The last successful projection maps normalized pointer coordinates back to logical pixels, including captured drags outside the image. Device reset discards both caches and the mapping.
+
+- `SettingsFile` reads text under a caller-set byte limit through a supplied decoder and reports loaded, missing, invalid and I/O results separately. The caller supplies encoding, defaults and migrations. A save writes and closes a sibling `.tmp` file before replacement. A failed write leaves the destination intact. On Vita and Switch the destination must be removed before rename. Replacement on those platforms is non-atomic and a failed rename or an interruption after removal can lose the old file. Saves have no power-loss durability guarantee.
+
+Pre2 and Aladdin decode scalar settings and preserve unknown JSON members as raw text. Rayman's directory list is the only typed string array among these clients. Rayman can pass its 1 MiB ceiling to both `SettingsFile` and `parse_settings_json` and decode the array locally.
 
 ## 9. Verification
 

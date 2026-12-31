@@ -215,8 +215,9 @@ void quote(std::string& out, std::string_view value) {
 }
 } // namespace
 
-SettingsJson parse_settings_json(std::string_view text) {
-    if (text.size() > kSettingsMaxBytes) return {{}, too_large};
+SettingsJson parse_settings_json(std::string_view text, std::size_t max_bytes) {
+    if (text.size() > max_bytes)
+        return {{}, max_bytes == kSettingsMaxBytes ? too_large : "settings: file too large; using defaults"};
     if (text.find('\0') != std::string_view::npos)
         return {{}, "settings: the file contains a NUL byte; using defaults"};
 
@@ -259,24 +260,11 @@ SettingsJson parse_settings_json(std::string_view text) {
 }
 
 TextReadResult read_settings_text(const std::filesystem::path& path, std::vector<std::string>& warnings) {
-    auto file = read_text_file(path, kSettingsMaxBytes);
-    if (file.status == TextReadStatus::TooLarge) warnings.push_back(too_large);
-    if (file.status == TextReadStatus::Failed)
-        warnings.push_back("settings: cannot read the file; using defaults");
-    return file;
+    return SettingsFile(path, kSettingsMaxBytes).read(warnings);
 }
 
 bool write_settings_text(const std::filesystem::path& path, std::string_view text, std::string& error) {
-    const auto result = write_text_file_atomic(path, text);
-    switch (result.status) {
-    case TextWriteStatus::Written: return true;
-    case TextWriteStatus::CreateFailed: error = "cannot create the settings file"; break;
-    case TextWriteStatus::WriteFailed: error = "cannot write the settings file"; break;
-    case TextWriteStatus::ReplaceFailed:
-        error = "cannot replace the settings file: " + result.error.message();
-        break;
-    }
-    return false;
+    return SettingsFile(path, kSettingsMaxBytes).write(text, error) == SettingsSave::saved;
 }
 
 bool parse_setting_number(std::string_view text, double& value) {

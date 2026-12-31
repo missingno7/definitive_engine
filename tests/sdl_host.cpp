@@ -22,6 +22,25 @@ int main() {
         app_event(SDL_EVENT_WINDOW_FOCUS_LOST) != AppEvent::focus_lost ||
         app_event(SDL_EVENT_RENDER_TARGETS_RESET) != AppEvent::reset)
         return 6;
+    using namespace def;
+    constexpr PauseReasons overlay = 1, focus = 2, background = 4;
+    PauseReasons reasons = 0;
+    auto transition = update_pause(reasons, overlay);
+    if (!transition.stop_clock || !transition.release_input || !transition.redraw) return 12;
+    transition = Lifecycle::transition(AppEvent::focus_lost, reasons, focus, background);
+    if (!transition.release_input || transition.stop_clock || reasons != (overlay | focus)) return 13;
+    transition = Lifecycle::transition(AppEvent::suspended, reasons, focus, background);
+    if (!transition.release_input || transition.resume_clock || reasons != (overlay | focus | background)) return 14;
+    transition = Lifecycle::transition(AppEvent::quit, reasons, focus, background);
+    if (transition.resume_clock || reasons != (overlay | focus | background)) return 15;
+    transition = Lifecycle::transition(AppEvent::focus_gained, reasons, focus, background);
+    if (transition.resume_clock || !transition.redraw || reasons != (overlay | background)) return 16;
+    transition = Lifecycle::transition(AppEvent::resumed, reasons, focus, background);
+    if (transition.resume_clock || !transition.redraw || reasons != overlay) return 17;
+    transition = update_pause(reasons, 0);
+    if (!transition.resume_clock || transition.release_input || reasons) return 18;
+    transition = Lifecycle::transition(AppEvent::focus_lost, reasons, 0, background);
+    if (!transition.release_input || transition.stop_clock || reasons) return 19;
     if (!SDL_Init(SDL_INIT_VIDEO))
         return 1;
     {

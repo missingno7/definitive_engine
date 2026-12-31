@@ -1,5 +1,6 @@
 #pragma once
 #include "host.hpp"
+#include "pause.hpp"
 #include "sdl_picture.hpp"
 #include <atomic>
 #include <type_traits>
@@ -143,6 +144,31 @@ public:
     }
     Lifecycle(const Lifecycle&) = delete;
     ~Lifecycle() { SDL_RemoveEventWatch(watch, this); }
+    // A caller can pass zero for a window event that should release input
+    // without pausing its clock. This runs on the ordered event path.
+    static PauseTransition transition(AppEvent event, PauseReasons& reasons,
+                                      PauseReasons focus, PauseReasons background) {
+        switch (event) {
+        case AppEvent::focus_lost:
+        case AppEvent::suspended: {
+            auto result = update_pause(reasons, reasons | (event == AppEvent::focus_lost ? focus : background));
+            result.release_input = true;
+            result.redraw = true;
+            return result;
+        }
+        case AppEvent::focus_gained:
+        case AppEvent::resumed: {
+            auto result = update_pause(reasons, reasons & ~(event == AppEvent::focus_gained ? focus : background));
+            result.redraw = true;
+            return result;
+        }
+        case AppEvent::reset:
+            return {.redraw = true};
+        default:
+            return {};
+        }
+    }
+
     bool suspended() const { return asleep_.load(); }
     bool take_resume() { return resumed_.exchange(false); }
 };

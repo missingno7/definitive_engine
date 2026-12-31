@@ -1,10 +1,16 @@
 #include <definitive/settings_file.hpp>
+#include "../src/settings_file_detail.hpp"
 
 #include <filesystem>
 #include <chrono>
 #include <fstream>
 #include <stdexcept>
 #include <string>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
 int main() {
     using namespace def;
@@ -38,6 +44,52 @@ int main() {
     auto unchanged = read_text_file(path, 8);
     if (unchanged.status != TextReadStatus::Loaded || unchanged.text != "replaced")
         throw std::runtime_error("failed write changed destination");
+
+    const SettingsFile settings(path, 8);
+    std::vector<std::string> warnings;
+    std::string error;
+    auto decode = [](std::string_view text) { return text == "replaced"; };
+    if (SettingsFile(root / "absent", 8).load(decode, warnings) != SettingsLoad::missing ||
+        settings.load(decode, warnings) != SettingsLoad::loaded ||
+        settings.load([](auto) { return false; }, warnings) != SettingsLoad::invalid ||
+        SettingsFile(path, 7).load(decode, warnings) != SettingsLoad::invalid ||
+        SettingsFile(root, 8).load(decode, warnings) != SettingsLoad::io_error ||
+        settings.save([] { return "too big for this file"; }, error) != SettingsSave::invalid ||
+        settings.load(decode, warnings) != SettingsLoad::loaded)
+        throw std::runtime_error("settings file status");
+
+#ifdef _WIN32
+    // A real replacement failure against an existing file.
+    const HANDLE lock = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                   OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (lock == INVALID_HANDLE_VALUE)
+        throw std::runtime_error("cannot lock settings fixture");
+    written = write_text_file_atomic(path, "new");
+    CloseHandle(lock);
+    if (written.status != TextWriteStatus::ReplaceFailed ||
+        settings.load(decode, warnings) != SettingsLoad::loaded)
+        throw std::runtime_error("failed replacement lost old contents");
+#endif
+    if (std::distance(std::filesystem::directory_iterator(root), std::filesystem::directory_iterator{}) != 1)
+        throw std::runtime_error("staging files left behind");
+
+    const auto console = root / "console.json";
+    if (detail::write_text_file(console, true, [](std::ostream& out) { out << "first"; }).status !=
+        TextWriteStatus::Written)
+        throw std::runtime_error("first console save");
+    if (detail::write_text_file(console, true, [](std::ostream& out) { out << "second"; }).status !=
+            TextWriteStatus::Written ||
+        read_text_file(console, 8).text != "second")
+        throw std::runtime_error("second console save");
+    written = detail::write_text_file(console, true, [](std::ostream& out) {
+        out << "partial";
+        out.setstate(std::ios::badbit);
+    });
+    loaded = read_text_file(console, 8);
+    if (written.status != TextWriteStatus::WriteFailed ||
+        loaded.status != TextReadStatus::Loaded || loaded.text != "second" ||
+        std::filesystem::exists(root / "console.json.tmp"))
+        throw std::runtime_error("failed console write lost old contents or left the temporary file");
 
     std::filesystem::remove_all(root, ec);
 }

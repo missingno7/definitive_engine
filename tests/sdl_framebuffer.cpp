@@ -2,7 +2,93 @@
 #include <definitive/sdl_framebuffer.hpp>
 #include <array>
 #include <cmath>
+#include <cstring>
+#include <iostream>
 #include <memory>
+
+namespace {
+
+using Surface = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>;
+
+bool same_pixels(SDL_Renderer* a, SDL_Renderer* b) {
+    auto read = [](SDL_Renderer* renderer) {
+        Surface pixels(SDL_RenderReadPixels(renderer, nullptr), SDL_DestroySurface);
+        return Surface(pixels ? SDL_ConvertSurface(pixels.get(), SDL_PIXELFORMAT_RGBA32) : nullptr,
+                       SDL_DestroySurface);
+    };
+    const auto left = read(a);
+    const auto right = read(b);
+    if (!left || !right || left->w != right->w || left->h != right->h)
+        return false;
+    for (int y = 0; y < left->h; ++y) {
+        const auto* lhs = static_cast<const char*>(left->pixels) + left->pitch * y;
+        const auto* rhs = static_cast<const char*>(right->pixels) + right->pitch * y;
+        if (std::memcmp(lhs, rhs, std::size_t(left->w) * 4) != 0)
+            return false;
+    }
+    return true;
+}
+
+bool check_resized_readbacks() {
+    using namespace def;
+    using Window = std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)>;
+    using Renderer = std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)>;
+    if (!SDL_Init(SDL_INIT_VIDEO)) return false;
+    struct Quit { ~Quit() { SDL_QuitSubSystem(SDL_INIT_VIDEO); } } quit;
+    Window old_window(SDL_CreateWindow("reference", 320, 240, SDL_WINDOW_HIDDEN), SDL_DestroyWindow);
+    Window new_window(SDL_CreateWindow("presenter", 320, 240, SDL_WINDOW_HIDDEN), SDL_DestroyWindow);
+    if (!old_window || !new_window) return false;
+    Renderer before(SDL_CreateRenderer(old_window.get(), "software"), SDL_DestroyRenderer);
+    Renderer after(SDL_CreateRenderer(new_window.get(), "software"), SDL_DestroyRenderer);
+    if (!before || !after) return false;
+
+    std::vector<std::uint32_t> pixels(320 * 240);
+    for (std::size_t i = 0; i < pixels.size(); ++i)
+        pixels[i] = std::uint32_t(i * 7919) & 0x00ffffff;
+    const XrgbFrame frame{320, 240, pixels, 1, 1, 1};
+    const std::array<std::uint32_t, 4> overlay_pixels{0x80ff0000, 0, 0, 0x800000ff};
+    sdl::Picture picture(before.get());
+    sdl::BitmapOverlay overlay;
+    sdl::FramePresenter presenter(after.get(), FrameAlignment::fractional);
+    auto draw_reference = [&](int w, int h, FrameScale mode, const UiLayer& layer) {
+        const auto r = project_frame({0, 0, w, h}, frame.width, frame.height,
+                                     frame.pixel_aspect, mode, FrameAlignment::fractional);
+        const SDL_FRect dst{r.x, r.y, r.w, r.h};
+        picture.upload_xrgb(frame.width, frame.height, pixels, Filter::Linear, false, frame.serial);
+        return SDL_SetRenderDrawColor(before.get(), 0, 0, 0, 255) && SDL_RenderClear(before.get()) &&
+               SDL_RenderTexture(before.get(), picture.get(), nullptr, &dst) &&
+               overlay.draw(before.get(), w, h, layer);
+    };
+
+    for (const auto size : {SDL_Point{640, 480}, SDL_Point{1280, 720}, SDL_Point{641, 481}}) {
+        if (!SDL_SetWindowSize(old_window.get(), size.x, size.y) ||
+            !SDL_SetWindowSize(new_window.get(), size.x, size.y) ||
+            !SDL_SyncWindow(old_window.get()) || !SDL_SyncWindow(new_window.get()))
+            return false;
+        int w{}, h{};
+        if (!SDL_GetCurrentRenderOutputSize(after.get(), &w, &h) || w != size.x || h != size.y)
+            return false;
+        int serial = 0;
+        for (auto mode : {FrameScale::fit, FrameScale::integer, FrameScale::stretch}) {
+            for (int offset = 0; offset < 2; ++offset) {
+                std::array<std::uint32_t, 4> moved{};
+                for (std::size_t i = 0; i < moved.size(); ++i)
+                    moved[i] = overlay_pixels[(i + offset) % moved.size()];
+                const UiLayer layer{2, 2, moved, std::uint64_t(++serial)};
+                if (!SDL_SetRenderDrawColor(after.get(), 255, 0, 255, 255) || !SDL_RenderClear(after.get()) ||
+                    !SDL_SetRenderDrawBlendMode(after.get(), SDL_BLENDMODE_BLEND) ||
+                    !draw_reference(w, h, mode, layer) || !presenter.draw(frame, Filter::Linear, mode) ||
+                    !presenter.bitmap(&layer) || !same_pixels(before.get(), after.get())) {
+                    std::cerr << "Readback differs at " << w << "x" << h << " mode " << int(mode) << '\n';
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+} // namespace
 
 int main() {
     using namespace def;
@@ -70,5 +156,9 @@ int main() {
     layer.stamps = {};
     if (!measured.draw(frame, Filter::Nearest, FrameScale::fit) || !measured.bitmap(&layer) ||
         !measured.bitmap(nullptr) || stats[def::Phase::upload].samples != 1 || stats[def::Phase::ui].samples != 1) return 18;
+    if (!check_resized_readbacks()) {
+        std::cerr << SDL_GetError() << '\n';
+        return 19;
+    }
     return 0;
 }

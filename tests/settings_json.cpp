@@ -46,6 +46,11 @@ int main() {
     check(parse_settings_json(full).warning.empty(), "exact size limit");
     full += ' ';
     check(parse_settings_json(full).warning == "settings: the file is larger than 64 KiB; using defaults", "size warning");
+    constexpr std::size_t larger_limit = 1024 * 1024;
+    full.resize(larger_limit, ' ');
+    check(parse_settings_json(full, larger_limit).warning.empty(), "caller-set exact size limit");
+    full += ' ';
+    check(!parse_settings_json(full, larger_limit).warning.empty(), "caller-set size rejection");
     const auto nested = [](std::size_t arrays) {
         return "{\"x\":" + std::string(arrays, '[') + "0" + std::string(arrays, ']') + "}";
     };

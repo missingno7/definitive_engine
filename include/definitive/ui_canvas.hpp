@@ -1,5 +1,6 @@
 #pragma once
 #include <definitive/overlay.hpp>
+#include <definitive/settings_rows.hpp>
 
 namespace def {
 // Fixed 8x8 cell layout with one output per instance. A bitmap font must
@@ -28,6 +29,10 @@ public:
     // the code page 437 symbols below 0x20 (arrows). Returns the advance width.
     int text(int x, int y, std::string_view s, std::uint32_t color, int scale = 1,
              def::UiDraw::Align align = def::UiDraw::Align::center);
+    // Draw with four-pixel horizontal padding and return the value's midpoint for hit testing.
+    int setting_row(Box row, const SettingRow& item, std::uint32_t label_ink, std::uint32_t value_ink,
+                    UiDraw::Align label_align = UiDraw::Align::left,
+                    UiDraw::Align value_align = UiDraw::Align::right);
     static int text_width(std::string_view s, int scale = 1) { return static_cast<int>(s.size()) * 8 * scale; }
 
 private:

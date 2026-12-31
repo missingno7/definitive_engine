@@ -20,6 +20,12 @@ std::optional<std::size_t> first_hit(std::size_t count, int x, int y, BoundsAt b
 struct MenuCursor {
     int row = 0, first = 0, visible = 1;
 
+    template <class Selectable> void home(int count, Selectable selectable) {
+        row = first = 0;
+        while (row < count && !selectable(row))
+            ++row;
+    }
+
     void reveal(int count, int lines) {
         visible = std::clamp(lines, 1, std::max(count, 1));
         row = std::clamp(row, 0, std::max(count, 1) - 1);

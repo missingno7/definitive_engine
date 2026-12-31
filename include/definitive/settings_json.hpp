@@ -34,7 +34,7 @@ struct SettingsJson {
 };
 
 // The raw tokens refer to the input. On failure, members is empty.
-SettingsJson parse_settings_json(std::string_view text);
+SettingsJson parse_settings_json(std::string_view text, std::size_t max_bytes = kSettingsMaxBytes);
 TextReadResult read_settings_text(const std::filesystem::path& path, std::vector<std::string>& warnings);
 bool write_settings_text(const std::filesystem::path& path, std::string_view text, std::string& error);
 // Settings numbers also arrive as text from the command line.

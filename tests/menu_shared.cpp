@@ -1,4 +1,5 @@
 #include <definitive/menu.hpp>
+#include <definitive/ui_canvas.hpp>
 
 #include <array>
 
@@ -30,4 +31,18 @@ int main() {
         return 5;
     if (cursor.select(8, 8) || cursor.select(0, 0) || cursor.row != 7)
         return 6;
+
+    cursor.home(3, [](int row) { return row == 1; });
+    if (cursor.first != 0 || cursor.row != 1 || def::step_tab(0, 3, -1) != 2 ||
+        def::step_tab(2, 3, 1) != 0)
+        return 7;
+
+    const def::SettingRow item{"Long label", "on"};
+    def::Canvas8 bitmap(&def::font8), commands;
+    bitmap.resize(88, 16);
+    commands.resize(88, 16);
+    if (bitmap.setting_row({0, 0, 88, 16}, item, 0xffffffff, 0xffffcc00) != 76 ||
+        commands.setting_row({0, 0, 88, 16}, item, 0xffffffff, 0xffffcc00) != 76 ||
+        commands.drawing().size() != 2 || bitmap.publish().argb.empty())
+        return 9;
 }

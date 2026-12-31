@@ -2,17 +2,21 @@
 #include "menu.hpp"
 #include "sdl_actions.hpp"
 #include "sdl_overlay.hpp"
+#include "settings_rows.hpp"
 
 namespace def::sdl {
-struct Option {
-    std::string label, value{};
-};
+using Option = SettingRow;
 
 // One page at a time. Clients supply the content and decide what selection
 // means. Keep input hit testing and rendering on the same safe-area grid.
 class Options {
     MenuCursor cursor_;
     int count_{};
+    std::vector<bool> enabled_;
+
+    bool enabled(int row) const {
+        return enabled_.empty() || (row < int(enabled_.size()) && enabled_[row]);
+    }
     Box panel_{};
     int height_{};
     Box cell(int row) const {
@@ -21,7 +25,7 @@ class Options {
     }
 
 public:
-    void reset() { cursor_ = {}; }
+    void reset() { cursor_ = {}; enabled_.clear(); }
     int selected() const { return cursor_.row; }
     void layout(Box safe, int rows) {
         count_ = rows;
@@ -33,6 +37,9 @@ public:
     }
     void draw(Overlay& ui, std::string_view title, std::span<const Option> items,
               std::string_view footer = {}) {
+        enabled_.clear();
+        for (const auto& item : items)
+            enabled_.push_back(item.enabled);
         layout(ui.safe(), int(items.size()));
         ui.fill(ui.output(), {2, 6, 14, 154});
         ui.fill(panel_, {18, 28, 44, 248}, height_ / 4);
@@ -54,7 +61,7 @@ public:
                 box.w -= left.w;
                 ui.text(box, item.value, height_ * 9 / 20, focus ? gold : muted, Align::right);
             }
-            ui.text(left, item.label, height_ / 2, light, Align::left);
+            ui.text(left, item.label, height_ / 2, item.enabled ? light : muted, Align::left);
         }
         ui.text(cell(count_), footer, height_ * 3 / 8, muted);
     }
@@ -65,9 +72,9 @@ public:
         const auto key = e.type == SDL_EVENT_KEY_DOWN ? e.key.scancode : SDL_SCANCODE_UNKNOWN;
         const int pad = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ? e.gbutton.button : -1;
         if (key == SDL_SCANCODE_UP || pad == SDL_GAMEPAD_BUTTON_DPAD_UP)
-            cursor_.step(count_, -1);
+            cursor_.step(count_, -1, [&](int row) { return enabled(row); });
         else if (key == SDL_SCANCODE_DOWN || pad == SDL_GAMEPAD_BUTTON_DPAD_DOWN)
-            cursor_.step(count_, 1);
+            cursor_.step(count_, 1, [&](int row) { return enabled(row); });
         else if (e.type == SDL_EVENT_KEY_DOWN && e.key.repeat)
             return none;
         else if (key == SDL_SCANCODE_ESCAPE || key == SDL_SCANCODE_AC_BACK ||
@@ -75,10 +82,10 @@ public:
             return back;
         else if (key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER || key == SDL_SCANCODE_SPACE ||
                  pad == SDL_GAMEPAD_BUTTON_SOUTH)
-            return cursor_.row;
+            return count_ && enabled(cursor_.row) ? cursor_.row : none;
         else if (p && p->phase == Phase::down) {
             for (int i = 0; i < count_; ++i)
-                if (cell(i).contains(p->x, p->y) && cursor_.select(i, count_))
+                if (cell(i).contains(p->x, p->y) && cursor_.select(i, count_, [&](int row) { return enabled(row); }))
                     return i;
         }
         return none;
@@ -227,7 +234,7 @@ public:
             } else {
                 const auto& item = current.items[i];
                 auto text = inset(b, u / 3, 0);
-                ui.text(item.value.empty() ? text : part(text, 0, 2), item.label, u * 9 / 20, ink,
+                ui.text(item.value.empty() ? text : part(text, 0, 2), item.label, u * 9 / 20, item.enabled ? ink : dim,
                         Align::left);
                 ui.text(part(text, 1, 2), item.value, u * 9 / 20, selected ? gold : dim, Align::right);
             }
@@ -255,6 +262,7 @@ public:
         const bool binding = page.device != DevicePage::settings;
         const bool gamepad = page.device == DevicePage::pad;
         const int n = rows(page);
+        const auto enabled = [&](int row) { return binding || page.items[row].enabled; };
         const bool back = key == SDL_SCANCODE_ESCAPE || key == SDL_SCANCODE_AC_BACK;
         auto clear = [&] {
             waiting_ = invalid_ = false;
@@ -287,15 +295,15 @@ public:
             return {};
         }
         if (key == SDL_SCANCODE_UP || pad == SDL_GAMEPAD_BUTTON_DPAD_UP) {
-            cursor_.step(n, -1);
+            cursor_.step(n, -1, enabled);
             return {};
         }
         if (key == SDL_SCANCODE_DOWN || pad == SDL_GAMEPAD_BUTTON_DPAD_DOWN) {
-            cursor_.step(n, 1);
+            cursor_.step(n, 1, enabled);
             return {};
         }
         if (e.type == SDL_EVENT_MOUSE_WHEEL) {
-            cursor_.scroll(n, int(e.wheel.y), [](int) { return true; });
+            cursor_.scroll(n, int(e.wheel.y), enabled);
             return {};
         }
         if (e.type == SDL_EVENT_KEY_DOWN && e.key.repeat)
@@ -312,7 +320,7 @@ public:
             delta = 1;
         int total = int(tabs.size());
         if (delta) {
-            select_tab((tab_ + total + delta) % total);
+            select_tab(step_tab(tab_, total, delta));
             return {};
         }
         if (binding && cursor_.row < int(N) && key == SDL_SCANCODE_DELETE)
@@ -332,7 +340,7 @@ public:
                     b.y -= unit_ / 2;
                 if (!b.contains(p->x, p->y))
                     continue;
-                cursor_.select(i, n);
+                if (!cursor_.select(i, n, enabled)) return {};
                 if (binding && i < int(N)) {
                     if (part(b, 0, 3).contains(p->x, p->y))
                         return {};
@@ -347,7 +355,7 @@ public:
         if (!n)
             return {};
         if (!binding) {
-            if (activate || left || right)
+            if ((activate || left || right) && enabled(cursor_.row))
                 return {Kind::adjust, tab_, cursor_.row, left ? -1 : 1};
         } else if (activate) {
             if (cursor_.row == int(N)) {
