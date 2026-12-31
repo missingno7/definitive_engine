@@ -64,13 +64,19 @@ def read_game(description):
     data = cfg["import"]
     tree = data.get("tree", False)
     paths = [spec[0] for spec in data["files"]]
-    if tree and (not paths or data.get("decoder") or len(set(p.upper() for p in paths)) != len(paths)):
-        raise ValueError("Tree import requires distinct paths and no decoder")
+    if not paths or len({p.upper() for p in paths}) != len(paths):
+        raise ValueError("Import requires distinct game file paths")
+    if data.get("decoder") and (tree or len(paths) != 1):
+        raise ValueError("An import decoder requires one source file")
+    legacy = data.get("legacy_file")
+    if legacy and (tree or len(paths) != 1 or data.get("decoder") or
+                   data["destination"].casefold() == legacy[0].casefold()):
+        raise ValueError("A legacy installed file requires a separate single-file destination")
     for pattern in [*data.get("optional", []), *data.get("optional_parent", [])]:
         if not tree or not re.fullmatch(r"[a-zA-Z0-9_.* /+-]+", pattern) or any(
                 part in ("", ".", "..") for part in pattern.split("/")):
             raise ValueError(f"Invalid optional import pattern {pattern}")
-    for spec in data["files"]:
+    for spec in import_specs(data):
         path = source(Path(), spec[0])
         if (not tree and PurePosixPath(spec[0]).name != spec[0]) or not spec[1:] or (
                 tree and not re.fullmatch(r"[a-zA-Z0-9_. /+-]+", spec[0])) or any(
@@ -80,6 +86,11 @@ def read_game(description):
             if not isinstance(size, int) or size <= 0 or not re.fullmatch("[0-9a-f]{64}|fnv64:[0-9a-f]{16}", checksum):
                 raise ValueError(f"Invalid file identity for {spec[0]}")
     return cfg
+
+
+def import_specs(data):
+    legacy = data.get("legacy_file")
+    return [*data["files"], legacy] if legacy else data["files"]
 
 
 def java_array(values):
@@ -107,11 +118,12 @@ def java_config(cfg, debug, target):
         booleans[flag.upper()] = data.get(flag, False)
     for flag in ("forward_back", "immersive", "native_audio_rate"):
         booleans[flag.upper()] = cfg["android"].get(flag, False)
-    specs = []
-    for name, *identities in data["files"]:
+    def java_spec(name, *identities):
         sizes, hashes = zip(*identities)
         longs = "new long[]{" + ", ".join(f"{size}L" for size in sizes) + "}"
-        specs.append(f"new DataFiles.Spec({json.dumps(name)}, {longs}, {java_array(hashes)})")
+        return f"new DataFiles.Spec({json.dumps(name)}, {longs}, {java_array(hashes)})"
+
+    legacy = data.get("legacy_file")
     decoder = data.get("decoder")
     content = ["package definitive.android;", "final class GameConfig {"]
     for name, value in fields.items():
@@ -123,8 +135,9 @@ def java_config(cfg, debug, target):
     content.extend(f"        {java_array(row)}," for row in debug_start.get("arguments", []))
     content.append("    };")
     content.append("    static final DataFiles.Spec[] FILES = {")
-    content.extend(f"        {spec}," for spec in specs)
-    content.extend(["    };", f"    static final DataFiles.Decoder DECODER = {'new ' + decoder + '()' if decoder else 'null'};",
+    content.extend(f"        {java_spec(*spec)}," for spec in data["files"])
+    content.extend(["    };", f"    static final DataFiles.Spec LEGACY_FILE = {java_spec(*legacy) if legacy else 'null'};",
+                    f"    static final DataFiles.Decoder DECODER = {'new ' + decoder + '()' if decoder else 'null'};",
                     "}", ""])
     target.write_text("\n".join(content), encoding="ascii")
 
@@ -312,12 +325,13 @@ def inspect_entry(name, path, cfg):
     source(Path(), name)
     if not path.is_file() or path.is_symlink():
         raise ValueError(f"Missing or nonregular package file: {name}")
-    data_names = {PurePosixPath(spec[0]).name.casefold() for spec in cfg["import"]["files"]}
+    specs = import_specs(cfg["import"])
+    data_names = {PurePosixPath(spec[0]).name.casefold() for spec in specs}
     data_names.update(item.casefold() for item in cfg.get("private_files", []))
     if any(part.casefold() in data_names for part in PurePosixPath(name).parts):
         raise ValueError(f"Game data in package: {name}")
     size = path.stat().st_size
-    identities = [checksum for _, *ids in cfg["import"]["files"] for expected_size, checksum in ids
+    identities = [checksum for _, *ids in specs for expected_size, checksum in ids
                   if expected_size == size]
     legacy = {checksum for checksum in identities if checksum.startswith("fnv64:")}
     if legacy:

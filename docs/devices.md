@@ -42,9 +42,8 @@ Use `--abi` repeatedly to select multiple Android ABIs.
 - Pass `--ttf-source` to build Vlak or Overkill. Use SDL_ttf 3.2.2 with
   FreeType VER-2-13-2-SDL unpacked into `external/freetype`. For Windows, also
   pass `--ttf-dir` pointing to the SDL_ttf SDK's `bin` directory.
-- For UGH!, pass `--headers` with the directory created by the game's
-  `ugh_pack` target. The build receives the six pinned interface headers.
-  The player imports the separate `ugh.res` pack.
+- UGH! imports the player's DOS `UGH.EXE`. A valid `ugh.res` from an earlier
+  Android installation can still be opened.
 - For the Pre2 tablet build, pass `--application-id org.missingno7.pre2engine`.
   This defaults to ARMv7. For either Pre2 application ID, `--ttf-source`
   enables the existing statically linked SDL_ttf option.
@@ -93,8 +92,8 @@ Across all five Windows ZIPs, the SDL DLL is beside the executable and the
 common texts are under `licenses/`, with the engine notice at the archive's
 application root. Vlak and Overkill also include SDL_ttf and the Barlow font.
 UGH! and Overkill include the separate OPL3 DLL and its complete rebuild inputs.
-Desktop Vlak reads the imported pack from beside the executable or via
-`--data`. Overkill's former staged folder is now a ZIP with its importer.
+Desktop Vlak finds the supported `VLAK.COM` beside the executable or at the
+folder or file passed to `--data`. Overkill's Windows ZIP includes its importer.
 
 The current engine notice adds the bitmap UI attribution and describes the
 optional OPL3 component. The UGH! third-party notice points to the common
@@ -104,8 +103,12 @@ The prior UGH!, Aladdin ARMv7 and Pre2 SDL3 libraries have identical
 executable sections to the corresponding AAR libraries and differ in
 non-code bytes.
 
-The Java import checks exercise each file's name, size, checksum and replacement
-behavior. They also compare Overkill's Android decoder output with the desktop
+The Android launcher offers folder, ZIP and file selection for every game.
+It matches declared sizes and checksums, using case-insensitive names to prefer
+files in the expected layout. It reports the expected files and the files found
+if it cannot complete the import. The Java checks exercise renamed files,
+case variants, ZIPs, folder trees and failed replacements. They compare
+Overkill's Android decoder output with the desktop
 importer. Pre2 sets `other_editions`: its importer needs every file name and takes
 other contents too, because the game examines the files itself and reports
 what it cannot use. The pinned earlier
