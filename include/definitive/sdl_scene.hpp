@@ -315,7 +315,8 @@ public:
             return false;
         auto& variants = it->second;
         const auto& original = variants.base.original;
-        if (!replacement_scale(original.width, original.height, art->width(), art->height()))
+        if ((art->width() != original.width || art->height() != original.height) &&
+            !replacement_scale(original.width, original.height, art->width(), art->height()))
             return false;
         if (effect == SpriteEffect::Normal)
             variants.base = Entry{original, std::move(art), {}};

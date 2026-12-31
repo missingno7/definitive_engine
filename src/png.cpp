@@ -25,22 +25,20 @@ void chunk(Bytes& out, const char* type, std::span<const std::uint8_t> data) {
     }
     word(out, ~crc);
 }
-} // namespace
-
-std::vector<std::uint8_t> encode_png(int width, int height, std::span<const std::uint32_t> xrgb) {
+template<class Pixel, class Write>
+Bytes png_pixels(int width, int height, std::span<const Pixel> pixels, int channels, Write write) {
     if (width <= 0 || height <= 0)
         return {};
     const auto w = static_cast<std::uint64_t>(width), h = static_cast<std::uint64_t>(height);
     // A chunk length has 31 bits. This leaves room for the block headers.
-    if (h * (3 * w + 1) > std::numeric_limits<std::int32_t>::max() / 2 || xrgb.size() / w < h)
+    if (h * (channels * w + 1) > std::numeric_limits<std::int32_t>::max() / 2 || pixels.size() / w < h)
         return {};
     Bytes rows;
-    rows.reserve(static_cast<std::size_t>(h * (3 * w + 1)));
+    rows.reserve(static_cast<std::size_t>(h * (channels * w + 1)));
     for (std::size_t at = 0; at < w * h; ++at) {
         if (at % w == 0)
             rows.push_back(0); // no filter
-        for (const int shift : {16, 8, 0})
-            rows.push_back(static_cast<std::uint8_t>(xrgb[at] >> shift));
+        write(rows, pixels[at]);
     }
     constexpr std::size_t block = 65535;
     Bytes zlib{0x78, 0x01};
@@ -65,11 +63,25 @@ std::vector<std::uint8_t> encode_png(int width, int height, std::span<const std:
     Bytes png{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}, header;
     word(header, static_cast<std::uint32_t>(width));
     word(header, static_cast<std::uint32_t>(height));
-    header.insert(header.end(), {8, 2, 0, 0, 0});
+    header.insert(header.end(), {8, std::uint8_t(channels == 4 ? 6 : 2), 0, 0, 0});
     chunk(png, "IHDR", header);
     chunk(png, "IDAT", zlib);
     chunk(png, "IEND", {});
     return png;
+}
+} // namespace
+
+Bytes encode_png(int width, int height, std::span<const std::uint32_t> xrgb) {
+    return png_pixels(width, height, xrgb, 3, [](auto& row, auto pixel) {
+        for (const int shift : {16, 8, 0})
+            row.push_back(static_cast<std::uint8_t>(pixel >> shift));
+    });
+}
+
+Bytes encode_png(int width, int height, std::span<const Color> rgba) {
+    return png_pixels(width, height, rgba, 4, [](auto& row, Color pixel) {
+        row.insert(row.end(), {pixel.r, pixel.g, pixel.b, pixel.a});
+    });
 }
 
 bool write_png(const std::filesystem::path& path, int width, int height, std::span<const std::uint32_t> xrgb) {

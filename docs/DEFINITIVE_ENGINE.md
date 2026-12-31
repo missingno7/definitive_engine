@@ -265,6 +265,10 @@ An enhanced world renderer can run with faithful rules. A classic picture can al
 
 Three identities solve different problems. An **asset key** identifies reusable art. An **instance ID with generation** identifies one continuous object across publications. A **pose key and phase** identify what that object is doing. Never match moving objects by their position in a draw list. Adapters may emit static pieces with no motion identity. Those pieces draw discretely.
 
+Asset packs map stable names to presentation bindings. Dave builds its
+faithful catalog from the original data and can export, check and layer packs
+from the same declarations. See [Asset packs](packs.md).
+
 The adapter groups pieces only when their shared identity and composition are known. Geometry, flip and palette alone cannot prove which asset to use. For Aladdin, the first useful change is a traceable binding at the publication source and an inspector listing unresolved pieces.
 
 ### Minimal draw contract
@@ -1067,7 +1071,7 @@ Depth is SDL input frames before each nonempty push after the initial fill. It e
 
 ### Optional presentation and diagnostics
 
-[Scene snapshots](../include/definitive/scene.hpp) store read-only logical positions and sizes, camera, epoch, stable slot and generation, and local offsets relative to parent identities. Sampling preserves current publication order. A changed generation, attachment, explicit teleport or scene cut prevents blending incompatible poses. Sprite and background variants use an asset key and matching logical bounds. Texture density is independent of geometry. A future model renderer could consume the same sampled identity and pose. No model backend or replacement pack is included.
+[Scene snapshots](../include/definitive/scene.hpp) store read-only logical positions and sizes, camera, epoch, stable slot and generation, and local offsets relative to parent identities. Sampling preserves current publication order. A changed generation, attachment, explicit teleport or scene cut prevents blending incompatible poses. Sprite and background variants use an asset key and matching logical bounds. Texture density is independent of geometry. A future model renderer could consume the same sampled identity and pose.
 
 Both games retain the verified framebuffer path. Pre2 `src/app/game_session.cpp` asks `src/runtime/game.cpp` to predict on a copy of the state and scheduler for up to three timer ticks. Speculative audio is discarded. Aladdin's `src/app/presentation.cpp` groups animation pieces by actor anchor. These examples justify keeping prediction and identity policy in the game.
 

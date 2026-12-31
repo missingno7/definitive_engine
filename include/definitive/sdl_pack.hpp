@@ -1,0 +1,51 @@
+#pragma once
+
+#include "pack.hpp"
+#include "sdl_bitmap.hpp"
+#include "settings_file.hpp"
+
+namespace def::sdl {
+
+// Bound dimensions before asking SDL to decompress a PNG.
+inline std::vector<Color> read_pack_png(const std::filesystem::path& path, int& w, int& h) {
+    const auto png = read_text_file(path, 64 * 1024 * 1024);
+    constexpr char header[]{char(137), 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
+    if (png.status != TextReadStatus::Loaded || png.text.size() < 33 ||
+        !png.text.starts_with(std::string_view(header, sizeof header)))
+        return {};
+    const auto word = [&](std::size_t offset) {
+        std::uint32_t value = 0;
+        for (auto c : std::string_view(png.text).substr(offset, 4))
+            value = (value << 8) | std::uint8_t(c);
+        return value;
+    };
+    const auto width = word(16), height = word(20);
+    if (!width || !height || width > 8192 || height > 8192 || width * height > 16 * 1024 * 1024)
+        return {};
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    auto* io = SDL_IOFromConstMem(png.text.data(), png.text.size());
+    if (!io)
+        return {};
+    SurfacePtr source(SDL_LoadPNG_IO(io, true), SDL_DestroySurface);
+    if (!source || source->w != int(width) || source->h != int(height))
+        return {};
+    SurfacePtr rgba(SDL_ConvertSurface(source.get(), SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
+    if (!rgba)
+        return {};
+    w = rgba->w;
+    h = rgba->h;
+    static_assert(sizeof(Color) == 4);
+    std::vector<Color> pixels(std::size_t(w) * h);
+    for (int y = 0; y < h; ++y) {
+        const auto* row = static_cast<const std::uint8_t*>(rgba->pixels) + std::size_t(y) * rgba->pitch;
+        std::copy_n(row, std::size_t(w) * 4, reinterpret_cast<std::uint8_t*>(pixels.data() + std::size_t(y) * w));
+    }
+    return pixels;
+#else
+    (void)w;
+    (void)h;
+    return {};
+#endif
+}
+
+} // namespace def::sdl

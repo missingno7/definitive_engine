@@ -1,0 +1,620 @@
+#include <definitive/pack.hpp>
+#include <definitive/png.hpp>
+#include <definitive/settings_json.hpp>
+
+#include <algorithm>
+#include <bit>
+#include <charconv>
+#include <fstream>
+#include <set>
+#include <stdexcept>
+
+namespace def {
+namespace {
+namespace fs = std::filesystem;
+constexpr std::size_t manifest_limit = 8 * 1024 * 1024;
+constexpr std::size_t media_limit = 64 * 1024 * 1024;
+constexpr std::size_t pixel_budget = 32 * 1024 * 1024;
+constexpr std::string_view kinds[]{"image", "animation", "tile", "layer", "glyph", "sound", "music"};
+
+bool valid_name(std::string_view name) {
+    return !name.empty() && name.size() <= 160 && name.front() != '/' && name.back() != '/' &&
+           name.find("//") == name.npos && std::ranges::all_of(name, [](char c) {
+               return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '/' || c == '-' || c == '_';
+           });
+}
+
+bool audible(PackKind kind) { return kind == PackKind::sound || kind == PackKind::music; }
+
+std::string read(const fs::path& path, std::size_t max) {
+    auto file = read_text_file(path, max);
+    if (file.status != TextReadStatus::Loaded)
+        throw std::runtime_error("missing or unreadable file: " + path.filename().string());
+    return std::move(file.text);
+}
+
+void write(const fs::path& path, const char* data, std::size_t size) {
+    fs::create_directories(path.parent_path());
+    std::ofstream out(path, std::ios::binary);
+    out.write(data, std::streamsize(size));
+    out.close();
+    if (!out)
+        throw std::runtime_error("cannot write " + path.string());
+}
+
+void write(const fs::path& path, std::string_view text) { write(path, text.data(), text.size()); }
+
+void write_image(const fs::path& path, int width, int height, std::span<const Color> pixels) {
+    const auto png = encode_png(width, height, pixels);
+    if (png.empty())
+        throw std::runtime_error("invalid export image");
+    write(path, reinterpret_cast<const char*>(png.data()), png.size());
+}
+
+fs::path local_file(const fs::path& directory, const std::string& name, std::string_view extension) {
+    if (name.empty() || name.find_first_of("\\:\0", 0, 3) != name.npos)
+        throw std::runtime_error("expected a relative media path");
+    const auto relative = fs::u8path(name);
+    if (relative.has_root_path() || relative.extension() != extension)
+        throw std::runtime_error("unexpected media path or extension");
+    for (const auto& part : relative)
+        if (part == "." || part == ".." || part.empty())
+            throw std::runtime_error("unexpected media path component");
+    const auto full = fs::canonical(directory / relative);
+    if (std::mismatch(directory.begin(), directory.end(), full.begin(), full.end()).first != directory.end())
+        throw std::runtime_error("media path escapes pack");
+    if (!fs::is_regular_file(full) || fs::file_size(full) > media_limit)
+        throw std::runtime_error("unsupported media file size or type");
+    return full;
+}
+
+class Fields {
+public:
+    explicit Fields(std::string_view text) : fields_(parse_settings_json(text, manifest_limit)) {
+        if (!fields_.warning.empty())
+            throw std::runtime_error(fields_.warning);
+        std::set<std::string_view> names;
+        for (const auto& field : fields_.members)
+            if (!names.insert(field.key).second)
+                throw std::runtime_error("duplicate field " + field.key);
+    }
+
+    const auto& members() const { return fields_.members; }
+    const JsonMember* find(std::string_view key) const {
+        const auto it = std::ranges::find(fields_.members, key, &JsonMember::key);
+        return it == fields_.members.end() ? nullptr : &*it;
+    }
+    std::string_view require(std::string_view key, JsonKind kind) const {
+        const auto* field = find(key);
+        if (!field || field->kind != kind)
+            throw std::runtime_error("invalid field " + std::string(key));
+        return field->scalar();
+    }
+    int number(std::string_view key, int fallback = 0) const {
+        if (!find(key))
+            return fallback;
+        const auto value = require(key, JsonKind::number);
+        int n = 0;
+        const auto result = std::from_chars(value.data(), value.data() + value.size(), n);
+        if (result.ec != std::errc{} || result.ptr != value.data() + value.size())
+            throw std::runtime_error("expected integer " + std::string(key));
+        return n;
+    }
+    bool flag(std::string_view key) const {
+        return find(key) && require(key, JsonKind::boolean) == "true";
+    }
+
+private:
+    SettingsJson fields_;
+};
+
+std::uint32_t little(std::string_view bytes, std::size_t offset, std::size_t count) {
+    if (offset > bytes.size() || count > bytes.size() - offset)
+        throw std::runtime_error("truncated WAV");
+    std::uint32_t word = 0;
+    for (std::size_t i = 0; i < count; ++i)
+        word |= std::uint32_t(std::uint8_t(bytes[offset + i])) << (8 * i);
+    return word;
+}
+
+PackSound read_wave(std::string_view wav) {
+    if (!wav.starts_with("RIFF") || wav.size() < 12 || wav.substr(8, 4) != "WAVE" ||
+        little(wav, 4, 4) != wav.size() - 8)
+        throw std::runtime_error("expected RIFF WAV");
+    PackSound wave;
+    std::string_view samples;
+    for (std::size_t at = 12; at < wav.size();) {
+        const auto id = wav.substr(at, 4);
+        const auto size = little(wav, at + 4, 4);
+        at += 8;
+        if (size > wav.size() - at || (size % 2 && size == wav.size() - at))
+            throw std::runtime_error("truncated WAV chunk");
+        if (id == "fmt ") {
+            if (size < 16 || wave.rate || little(wav, at, 2) != 1 || little(wav, at + 2, 2) != 1 ||
+                little(wav, at + 12, 2) != 2 || little(wav, at + 14, 2) != 16)
+                throw std::runtime_error("expected mono PCM16 WAV");
+            const auto rate = little(wav, at + 4, 4);
+            if (rate < 8000 || rate > 192000 || little(wav, at + 8, 4) != rate * 2)
+                throw std::runtime_error("invalid WAV rate");
+            wave.rate = static_cast<int>(rate);
+        } else if (id == "data") {
+            if (!samples.empty() || size % 2)
+                throw std::runtime_error("invalid WAV samples");
+            samples = wav.substr(at, size);
+        }
+        at += size + (size % 2);
+    }
+    if (!wave.rate || samples.empty() || samples.size() / 2 > std::size_t(wave.rate) * 60)
+        throw std::runtime_error("WAV needs between one frame and one minute of PCM");
+    wave.pcm.reserve(samples.size() / 2);
+    for (std::size_t i = 0; i < samples.size(); i += 2)
+        wave.pcm.push_back(std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(little(samples, i, 2))));
+    return wave;
+}
+
+std::string encode_wave(const PackSound& sound) {
+    std::string out = "RIFF";
+    const auto word = [&](std::uint32_t n, unsigned count) {
+        for (unsigned i = 0; i < count; ++i)
+            out.push_back(static_cast<char>(n >> (8 * i)));
+    };
+    const auto size = static_cast<std::uint32_t>(2 * sound.pcm.size());
+    word(size + 36, 4);
+    out += "WAVEfmt ";
+    word(16, 4);
+    word(1, 2);
+    word(1, 2);
+    word(sound.rate, 4);
+    word(sound.rate * 2, 4);
+    word(2, 2);
+    word(16, 2);
+    out += "data";
+    word(size, 4);
+    for (const auto sample : sound.pcm)
+        word(static_cast<std::uint16_t>(sample), 2);
+    return out;
+}
+
+bool same_pixels(const PackItem& a, const PackItem& b, bool compare_indices) {
+    if (audible(a.kind))
+        return a.sound == b.sound;
+    if (a.frames.size() != b.frames.size() || a.frames.empty())
+        return false;
+    for (std::size_t i = 0; i < a.frames.size(); ++i) {
+        const auto& x = *a.frames[i];
+        const auto& y = *b.frames[i];
+        if (x.width() != y.width() || x.height() != y.height() ||
+            (compare_indices && !std::ranges::equal(x.indices(), y.indices())))
+            return false;
+        for (int row = 0; row < x.height(); ++row)
+            for (int col = 0; col < x.width(); ++col)
+                if (x.pixel(col, row) != y.pixel(col, row))
+                    return false;
+    }
+    return true;
+}
+
+void check_geometry(const PackItem& base, const Fields& fields) {
+    if (fields.require("kind", JsonKind::string) != kinds[std::size_t(base.kind)])
+        throw std::runtime_error("wrong item kind");
+    if (fields.number("width") != base.width || fields.number("height") != base.height ||
+        fields.number("pivotX") != base.pivot_x || fields.number("pivotY") != base.pivot_y)
+        throw std::runtime_error("wrong logical size or pivot");
+}
+
+PackItem load_item(const PackItem& base, const Fields& fields, const fs::path& dir,
+                   const PackImageReader& read_image, std::size_t& total_pixels) {
+    PackItem item = base;
+    const auto file = std::string(fields.require("file", JsonKind::string));
+    if (audible(base.kind)) {
+        item.sound = read_wave(read(local_file(dir, file, ".wav"), media_limit));
+        return item;
+    }
+    item.frames.clear();
+    item.period_ms = fields.number("periodMs", base.period_ms);
+    item.place_phase = fields.flag("placePhase");
+    if (item.period_ms < 0 || item.period_ms > 600000 || (item.place_phase && !item.period_ms))
+        throw std::runtime_error("invalid animation clock");
+    const int count = fields.number("frames", 1);
+    if (count < 1 || count > 1024 || (count > 1 && base.kind != PackKind::animation && !item.period_ms))
+        throw std::runtime_error("invalid animation frame count or clock");
+    int width = 0, height = 0;
+    auto pixels = read_image(local_file(dir, file, ".png"), width, height);
+    if (width <= 0 || height <= 0 || width > 8192 || height > 8192 || width % count ||
+        pixels.size() != std::size_t(width) * height)
+        throw std::runtime_error("invalid PNG or incomplete strip");
+    const int frame_width = width / count;
+    const int scale = frame_width / base.width;
+    if (base.kind != PackKind::layer && (scale < 1 || scale > 8 || frame_width != base.width * scale ||
+                                        height != base.height * scale))
+        throw std::runtime_error("wrong image size, expected a matching 1x–8x density");
+    if (pixels.size() > pixel_budget - total_pixels)
+        throw std::runtime_error("pack exceeds decoded image budget");
+    total_pixels += pixels.size();
+    const auto color = fields.require("color", JsonKind::string);
+    const auto palette = base.frames.empty() ? std::span<const Color>{} : base.frames.front()->palette();
+    if (color == "live") {
+        if (palette.empty())
+            throw std::runtime_error("item has no game palette");
+        int w = 0, h = 0;
+        auto indices = read_image(local_file(dir, std::string(fields.require("indices", JsonKind::string)), ".png"), w, h);
+        if (w != width || h != height || indices.size() != pixels.size())
+            throw std::runtime_error("wrong palette-index image size");
+        pixels = std::move(indices);
+    } else if (color != "painted") {
+        throw std::runtime_error("unknown color behavior");
+    }
+    for (int frame = 0; frame < count; ++frame) {
+        std::vector<Color> data(std::size_t(frame_width) * height);
+        for (int y = 0; y < height; ++y)
+            std::copy_n(pixels.begin() + std::size_t(y) * width + frame * frame_width, frame_width,
+                        data.begin() + std::size_t(y) * frame_width);
+        if (color == "painted") {
+            item.frames.push_back(std::make_shared<Image>(frame_width, height, std::move(data)));
+        } else {
+            std::vector<std::uint8_t> indices, mask;
+            indices.reserve(data.size());
+            mask.reserve(data.size());
+            for (const auto pixel : data) {
+                if (pixel.r != pixel.g || pixel.r != pixel.b || pixel.r >= palette.size() ||
+                    (pixel.a != 0 && pixel.a != 255))
+                    throw std::runtime_error("expected grayscale palette indices with cutout alpha");
+                indices.push_back(pixel.r);
+                mask.push_back(pixel.a == 0);
+            }
+            auto opaque = std::vector<Color>(palette.begin(), palette.end());
+            for (auto& ink : opaque)
+                ink.a = 255;
+            item.frames.push_back(std::make_shared<Image>(frame_width, height, std::move(indices),
+                                                          std::move(opaque), std::move(mask)));
+        }
+    }
+    return item;
+}
+
+using TileGroups = std::map<std::string, std::set<std::uint64_t>, std::less<>>;
+
+TileGroups tile_groups(const PackCatalog& catalog, const Fields& manifest) {
+    TileGroups groups;
+    if (!manifest.find("tileGroups"))
+        return groups;
+    const Fields definitions(manifest.require("tileGroups", JsonKind::compound));
+    for (const auto& group : definitions.members()) {
+        if (!valid_name(group.key) || group.kind != JsonKind::compound || groups.size() >= 128)
+            throw std::runtime_error("invalid tile group");
+        auto& ids = groups[group.key];
+        const Fields members(group.raw_value);
+        for (const auto& member : members.members()) {
+            const auto* tile = catalog.find(member.key);
+            if (!tile || tile->kind != PackKind::tile || member.kind != JsonKind::boolean || member.scalar() != "true")
+                throw std::runtime_error("invalid member of tile group " + group.key + ": " + member.key);
+            ids.insert(tile->binding);
+        }
+        if (ids.empty())
+            throw std::runtime_error("empty tile group " + group.key);
+    }
+    return groups;
+}
+
+void load_variants(PackItem& item, const Fields& fields, const TileGroups& groups, const fs::path& dir,
+                   const PackImageReader& read_image, std::size_t& total_pixels) {
+    if (item.kind != PackKind::tile)
+        throw std::runtime_error("variant rules require a tile");
+    const Fields variants(fields.require("variants", JsonKind::compound));
+    if (variants.members().empty() || variants.members().size() > 32)
+        throw std::runtime_error("invalid number of tile variants");
+    for (const auto& field : variants.members()) {
+        const Fields rule(field.raw_value);
+        PackTileVariant variant;
+        constexpr std::string_view directions[]{"north", "east", "south", "west"};
+        for (std::size_t i = 0; i < std::size(directions); ++i) {
+            if (!rule.find(directions[i]))
+                continue;
+            auto name = rule.require(directions[i], JsonKind::string);
+            auto& neighbor = variant.neighbors[i];
+            neighbor.outside = name.starts_with('!');
+            if (neighbor.outside) name.remove_prefix(1);
+            const auto group = groups.find(name);
+            if (group == groups.end())
+                throw std::runtime_error("unknown tile group " + std::string(name));
+            neighbor.group = group->second;
+        }
+        variant.repeat_x = rule.number("repeatX", 1);
+        variant.repeat_y = rule.number("repeatY", 1);
+        variant.column = rule.number("column");
+        variant.row = rule.number("row");
+        if (variant.repeat_x < 1 || variant.repeat_x > 1024 || variant.repeat_y < 1 || variant.repeat_y > 1024 ||
+            variant.column < 0 || variant.column >= variant.repeat_x || variant.row < 0 || variant.row >= variant.repeat_y)
+            throw std::runtime_error("invalid tile variant position");
+        int width = 0, height = 0;
+        auto pixels = read_image(local_file(dir, std::string(rule.require("file", JsonKind::string)), ".png"), width, height);
+        const int scale = width / item.width;
+        if (scale < 1 || scale > 8 || width != item.width * scale || height != item.height * scale ||
+            pixels.size() != std::size_t(width) * height || pixels.size() > pixel_budget - total_pixels)
+            throw std::runtime_error("invalid tile variant image size");
+        total_pixels += pixels.size();
+        variant.image = std::make_shared<Image>(width, height, std::move(pixels));
+        item.tile_variants.push_back(std::move(variant));
+    }
+}
+
+PackGlow load_glow(const PackItem& item, const Fields& fields) {
+    if (audible(item.kind) || item.kind == PackKind::layer)
+        throw std::runtime_error("glow requires a sprite or tile");
+    const Fields glow(fields.require("glow", JsonKind::compound));
+    const int x = glow.number("x"), y = glow.number("y"), radius = glow.number("radius");
+    const int opacity = glow.number("opacity", 80);
+    auto color = glow.require("rgb", JsonKind::string);
+    unsigned rgb = 0;
+    const auto parsed = std::from_chars(color.data(), color.data() + color.size(), rgb, 16);
+    if (x < 0 || x > item.width || y < 0 || y > item.height || radius < 1 || radius > 32 ||
+        opacity < 1 || opacity > 255 || color.size() != 6 || parsed.ec != std::errc{} ||
+        parsed.ptr != color.data() + color.size())
+        throw std::runtime_error("invalid glow geometry, opacity or RGB");
+    const int side = 2 * radius + 1;
+    std::vector<Color> pixels(side * side);
+    for (int row = -radius; row <= radius; ++row)
+        for (int col = -radius; col <= radius; ++col) {
+            const auto strength = std::max(0., 1. - std::hypot(col, row) / radius);
+            pixels[(row + radius) * side + col + radius] =
+                {std::uint8_t(rgb >> 16), std::uint8_t(rgb >> 8), std::uint8_t(rgb),
+                 std::uint8_t(std::lround(opacity * strength * strength))};
+        }
+    return {x, y, std::make_shared<Image>(side, side, std::move(pixels))};
+}
+
+std::string html(std::string_view text) {
+    std::string out;
+    for (const char c : text) {
+        switch (c) {
+        case '&': out += "&amp;"; break;
+        case '<': out += "&lt;"; break;
+        case '>': out += "&gt;"; break;
+        case '"': out += "&quot;"; break;
+        default: out += c; break;
+        }
+    }
+    return out;
+}
+
+std::vector<Color> strip(const PackItem& item, bool indices) {
+    const int w = item.frames.front()->width(), h = item.frames.front()->height();
+    std::vector<Color> pixels(std::size_t(w) * h * item.frames.size());
+    for (std::size_t f = 0; f < item.frames.size(); ++f)
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                auto p = item.frames[f]->pixel(x, y);
+                if (indices)
+                    p.r = p.g = p.b = item.frames[f]->indices()[std::size_t(y) * w + x];
+                pixels[(std::size_t(y) * item.frames.size() + f) * w + x] = p;
+            }
+    return pixels;
+}
+} // namespace
+
+PackCatalog::PackCatalog(std::string game) : game_(std::move(game)) {
+    if (!valid_name(game_))
+        throw std::invalid_argument("invalid pack game name");
+}
+
+void PackCatalog::add(PackItem item) {
+    if (!valid_name(item.name) || names_.contains(item.name) || items_.contains(item.binding) ||
+        std::size_t(item.kind) >= std::size(kinds))
+        throw std::invalid_argument("invalid or duplicate item: " + item.name);
+    if (audible(item.kind)) {
+        if (item.width || item.height || !item.frames.empty() || item.sound.rate < 8000 || item.sound.rate > 192000 ||
+            item.sound.pcm.empty() || item.sound.pcm.size() > std::size_t(item.sound.rate) * 60)
+            throw std::invalid_argument("invalid pack sound: " + item.name);
+    } else if (item.width <= 0 || item.height <= 0 || item.frames.size() > 1024 ||
+               (item.frames.empty() && item.kind != PackKind::layer) ||
+               std::ranges::any_of(item.frames, [&](const auto& f) {
+                   return !f || f->width() != item.frames.front()->width() ||
+                          f->height() != item.frames.front()->height() ||
+                          f->indices().empty() != item.frames.front()->indices().empty();
+               })) {
+        throw std::invalid_argument("invalid pack image: " + item.name);
+    }
+    names_.emplace(item.name, item.binding);
+    items_.emplace(item.binding, std::move(item));
+}
+
+const PackItem* PackCatalog::find(std::uint64_t binding) const {
+    const auto p = items_.find(binding);
+    return p == items_.end() ? nullptr : &p->second;
+}
+
+const PackItem* PackCatalog::find(std::string_view name) const {
+    const auto p = names_.find(name);
+    return p == names_.end() ? nullptr : find(p->second);
+}
+
+PackLayer load_pack(const PackCatalog& base, const fs::path& directory, const PackImageReader& read_image) {
+    const auto dir = fs::canonical(directory);
+    const auto raw = read(local_file(dir, "pack.json", ".json"), manifest_limit);
+    const Fields manifest(raw);
+    if (manifest.number("version") != 1 || manifest.require("game", JsonKind::string) != base.game())
+        throw std::runtime_error("incompatible pack version or game");
+    PackLayer layer;
+    layer.contains_original_art = manifest.flag("containsOriginalArt");
+    const auto groups = tile_groups(base, manifest);
+    std::size_t pixels = 0;
+    const Fields items(manifest.require("items", JsonKind::compound));
+    std::set<std::string_view> seen;
+    for (const auto& field : items.members()) {
+        seen.insert(field.key);
+        const auto* original = base.find(field.key);
+        if (!original) {
+            layer.checks.push_back({field.key, PackStatus::unknown, {}});
+            continue;
+        }
+        try {
+            const Fields fields(field.raw_value);
+            check_geometry(*original, fields);
+            const bool variants = fields.find("variants") != nullptr;
+            const bool glow = fields.find("glow") != nullptr;
+            const bool slot = original->kind == PackKind::layer && original->frames.empty();
+            const auto* file = fields.find("file");
+            auto item = !file && (slot || variants || glow) ? *original : load_item(*original, fields, dir, read_image, pixels);
+            const bool original_pixels = same_pixels(*original, item, false);
+            const bool identical = (slot && !file) ||
+                (original_pixels && same_pixels(*original, item, true) &&
+                 item.period_ms == original->period_ms && item.place_phase == original->place_phase);
+            if (variants)
+                load_variants(item, fields, groups, dir, read_image, pixels);
+            if (glow)
+                item.glow = load_glow(item, fields);
+            const bool faithful = identical && !variants && !glow;
+            if (faithful)
+                layer.faithful.insert(item.binding);
+            else {
+                if (identical)
+                    item.frames.clear();
+                layer.replacements.emplace(item.binding, std::move(item));
+            }
+            layer.checks.push_back({field.key, faithful ? PackStatus::identical : PackStatus::replaced,
+                                    {}, original_pixels && file});
+        } catch (const std::exception& e) {
+            layer.checks.push_back({field.key, PackStatus::invalid, e.what()});
+        }
+    }
+    for (const auto& [id, item] : base.items())
+        if (!seen.contains(item.name))
+            layer.checks.push_back({item.name, PackStatus::missing, {}});
+    return layer;
+}
+
+const PackItem* pack_replacement(std::span<const PackLayer> layers, std::uint64_t binding) {
+    for (auto it = layers.rbegin(); it != layers.rend(); ++it) {
+        if (const auto found = it->replacements.find(binding); found != it->replacements.end())
+            return &found->second;
+        if (it->faithful.contains(binding))
+            return nullptr;
+    }
+    return nullptr;
+}
+
+std::optional<AnimationPhase> pack_animation(const PackItem& item, double seconds, std::uint64_t place) {
+    if (item.frames.size() < 2 || !item.period_ms)
+        return std::nullopt;
+    const auto offset = item.place_phase ? std::uint32_t(place * 2654435761u) / 4294967296. : 0.;
+    return AnimationPhase{item.binding, seconds * 1000. / item.period_ms + offset, place};
+}
+
+std::optional<std::size_t> pack_tile_variant(const PackItem& item, int column, int row,
+    const std::array<std::optional<std::uint64_t>, 4>& neighbors) {
+    const auto mod = [](int coordinate, int repeat) { return (coordinate % repeat + repeat) % repeat; };
+    for (std::size_t n = 0; n < item.tile_variants.size(); ++n) {
+        const auto& variant = item.tile_variants[n];
+        if (mod(column, variant.repeat_x) != variant.column || mod(row, variant.repeat_y) != variant.row)
+            continue;
+        bool matches = true;
+        for (std::size_t i = 0; i < neighbors.size(); ++i) {
+            const auto& rule = variant.neighbors[i];
+            if (!rule.group.empty()) {
+                const bool inside = neighbors[i] && rule.group.contains(*neighbors[i]);
+                matches &= inside != rule.outside;
+            }
+        }
+        if (matches)
+            return n;
+    }
+    return std::nullopt;
+}
+void report_pack(std::ostream& out, const PackLayer& layer) {
+    constexpr std::string_view labels[]{"replaced", "identical", "missing", "invalid", "unknown"};
+    if (layer.contains_original_art)
+        out << "Warning: this pack declares original game art. Keep it private.\n";
+    for (const auto& check : layer.checks) {
+        out << labels[std::size_t(check.status)] << '\t' << check.name;
+        if (!check.detail.empty())
+            out << '\t' << check.detail;
+        if (check.original_pixels)
+            out << "\tMatches original media. Remove before sharing.";
+        out << '\n';
+    }
+}
+
+void export_pack(const PackCatalog& base, const fs::path& directory, std::span<const PackPreview> previews) {
+    if (!fs::create_directory(directory))
+        throw std::runtime_error("pack export requires a new directory");
+    SettingsJsonWriter manifest(1);
+    manifest.add("game", base.game(), true);
+    manifest.add("containsOriginalArt", "true", false);
+    std::string items = "{";
+    std::string page = R"(<!doctype html><meta charset="utf-8"><title>Faithful pack</title>
+<style>body{font:16px system-ui;margin:2rem;color:#ddd;background:#19202a}article{display:inline-block;
+vertical-align:top;background:#263142;border-radius:.4rem;padding:1rem;margin:.5rem}img{image-rendering:pixelated}
+.sprite{background-size:auto 100%;background-repeat:no-repeat;image-rendering:pixelated}figure{margin:.5rem 0}</style>
+<h1>Faithful pack</h1><p>This export contains original game art and sound. Keep it private.</p>)";
+    for (const auto& preview : previews)
+        write_image(directory / preview.file, preview.width, preview.height, preview.pixels);
+    for (const auto& [id, item] : base.items()) {
+        SettingsJsonWriter fields(1);
+        const auto add_number = [&](auto name, auto value) { fields.add(name, std::to_string(value), false); };
+        fields.add("kind", kinds[std::size_t(item.kind)], true);
+        add_number("width", item.width);
+        add_number("height", item.height);
+        add_number("pivotX", item.pivot_x);
+        add_number("pivotY", item.pivot_y);
+        fields.add("where", item.where, true);
+        if (!item.owner.empty()) fields.add("owner", item.owner, true);
+        if (!item.role.empty()) fields.add("role", item.role, true);
+        if (!item.legacy.empty()) fields.add("legacy", item.legacy, true);
+        if (item.original_number >= 0) add_number("originalNumber", item.original_number);
+        const auto stem = "media/" + item.name;
+        page += "<article><strong>" + html(item.name) + "</strong><div>" + html(item.where) + "</div>";
+        if (!item.owner.empty())
+            page += "<div>Part " + html(item.role) + " of " + html(item.owner) + "</div>";
+        if (audible(item.kind)) {
+            const auto file = stem + ".wav";
+            fields.add("file", file, true);
+            add_number("rate", item.sound.rate);
+            add_number("frames", item.sound.pcm.size());
+            write(directory / file, encode_wave(item.sound));
+            page += "<audio controls preload=\"none\" src=\"" + file + "\"></audio>";
+        } else if (!item.frames.empty()) {
+            const auto file = stem + ".png";
+            fields.add("file", file, true);
+            add_number("frames", item.frames.size());
+            add_number("periodMs", item.period_ms);
+            if (item.place_phase) fields.add("placePhase", "true", false);
+            const auto& image = *item.frames.front();
+            const int w = image.width() * static_cast<int>(item.frames.size()), h = image.height();
+            write_image(directory / file, w, h, strip(item, false));
+            if (!image.indices().empty()) {
+                fields.add("color", "live", true);
+                const auto indices = stem + ".indices.png";
+                fields.add("indices", indices, true);
+                write_image(directory / indices, w, h, strip(item, true));
+            } else {
+                fields.add("color", "painted", true);
+            }
+            page += "<div>" + std::to_string(item.width) + " × " + std::to_string(item.height) +
+                    " · " + std::to_string(item.frames.size()) + " frame(s)</div>";
+            const int scale = std::clamp(128 / std::max(item.width, item.height), 1, 4);
+            page += "<div class=\"sprite\" data-count=\"" + std::to_string(item.frames.size()) +
+                    "\" data-period=\"" + std::to_string(item.period_ms ? item.period_ms : 800) +
+                    "\" style=\"width:" + std::to_string(item.width * scale) + "px;height:" +
+                    std::to_string(item.height * scale) + "px;background-image:url(" + file + ")\"></div>";
+        } else {
+            page += "<div>Layer slot</div>";
+        }
+        for (const auto& preview : previews) {
+            if (std::ranges::find(preview.items, id) != preview.items.end()) {
+                page += "<figure><a href=\"" + html(preview.file) + "\"><img loading=\"lazy\" width=\"128\" src=\"" +
+                        html(preview.file) + "\"></a><figcaption>" + html(preview.label) + "</figcaption></figure>";
+                break;
+            }
+        }
+        page += "</article>\n";
+        items += (items.size() > 1 ? ",\n\"" : "\n\"") + item.name + "\":" + std::move(fields).finish();
+    }
+    items += "\n}";
+    manifest.add("items", items, false);
+    page += R"(<script>const animated=[...document.querySelectorAll('.sprite')].filter(e=>e.dataset.count>1);
+function frame(t){for(const e of animated){const n=+e.dataset.count;const f=Math.floor(t*n/e.dataset.period)%n;
+e.style.backgroundPositionX=100*f/(n-1)+'%'}requestAnimationFrame(frame)}if(animated.length) requestAnimationFrame(frame);</script>)";
+    write(directory / "index.html", page);
+    write(directory / "pack.json", std::move(manifest).finish());
+}
+} // namespace def

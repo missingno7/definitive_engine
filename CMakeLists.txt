@@ -5,7 +5,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(definitive STATIC src/media.cpp src/overlay.cpp src/planar.cpp src/indexed.cpp src/pulse.cpp src/catalog.cpp
     src/scaler.cpp src/diagnostics.cpp src/settings_file.cpp src/settings_json.cpp src/ui_canvas.cpp src/font8.cpp
     src/audio_queue.cpp src/sound_stream.cpp src/sound_worker.cpp src/sound_settings.cpp
-    src/resampler.cpp src/sample_sinc.cpp src/sample_voices.cpp src/png.cpp)
+    src/resampler.cpp src/sample_sinc.cpp src/sample_voices.cpp src/png.cpp src/pack.cpp)
 add_library(def::engine ALIAS definitive)
 target_compile_features(definitive PUBLIC cxx_std_20)
 target_include_directories(definitive PUBLIC include)

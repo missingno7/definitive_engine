@@ -1,0 +1,68 @@
+#include <definitive/pack.hpp>
+#include <chrono>
+#include <fstream>
+#include <iostream>
+
+#define CHECK(expr) do { if (!(expr)) throw std::runtime_error(#expr); } while (0)
+
+int main() try {
+    namespace fs = std::filesystem;
+    struct Scratch {
+        fs::path dir = fs::current_path() /
+            ("pack-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        ~Scratch() {
+            std::error_code error;
+            fs::remove_all(dir, error);
+        }
+    } scratch;
+    CHECK(fs::create_directory(scratch.dir));
+    const def::Color original{10, 20, 30}, changed{40, 50, 60};
+    def::PackCatalog catalog("example");
+    for (unsigned id = 1; id <= 4; ++id) {
+        def::PackItem item;
+        item.binding = id;
+        item.name = "tile/" + std::to_string(id);
+        item.kind = def::PackKind::tile;
+        item.width = item.height = 1;
+        item.frames.push_back(std::make_shared<def::Image>(1, 1, std::vector{original}));
+        catalog.add(std::move(item));
+    }
+
+    std::ofstream(scratch.dir / "one.png").put('1');
+    std::ofstream(scratch.dir / "two.png").put('2');
+    std::ofstream(scratch.dir / "pack.json") << R"({
+        "version":1,"game":"example",
+        "tileGroups":{"wall":{"tile/1":true}},
+        "items":{
+            "tile/1":{"kind":"tile","width":1,"height":1,"file":"one.png","color":"painted"},
+            "tile/2":{"kind":"tile","width":2,"height":1,"file":"two.png","color":"painted"},
+            "tile/3":{"kind":"tile","width":1,"height":1,
+                      "glow":{"x":0,"y":1,"radius":2,"rgb":"ff8000","opacity":60},
+                      "variants":{"edge":{"file":"two.png","north":"!wall","repeatX":2,"column":1}}},
+            "tile/99":{}
+        }
+    })";
+    const auto layer = def::load_pack(catalog, scratch.dir, [&](const fs::path& file, int& w, int& h) {
+        w = h = 1;
+        return std::vector{file.filename() == "one.png" ? original : changed};
+    });
+    const auto status = [&](std::string_view name) {
+        const auto entry = std::ranges::find(layer.checks, name, &def::PackEntryCheck::name);
+        CHECK(entry != layer.checks.end());
+        return entry->status;
+    };
+    using enum def::PackStatus;
+    CHECK(status("tile/1") == identical && status("tile/2") == invalid && status("tile/3") == replaced &&
+          status("tile/4") == missing && status("tile/99") == unknown);
+    const auto& tile = layer.replacements.at(3);
+    CHECK(tile.frames.empty() && tile.glow && tile.glow->image->pixel(2, 2) == (def::Color{255, 128, 0, 60}));
+    CHECK(tile.glow->image->pixel(0, 0).a == 0);
+    CHECK(def::pack_tile_variant(tile, 1, 0, {}) == 0);
+    CHECK(!def::pack_tile_variant(tile, 2, 0, {}));
+    CHECK(!def::pack_tile_variant(tile, 1, 0, {std::uint64_t{1}, {}, {}, {}}));
+    CHECK(tile.tile_variants[0].image->pixel(0, 0) == changed);
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

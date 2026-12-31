@@ -35,6 +35,7 @@ public:
     // pixel even if the same index is opaque elsewhere in the image.
     Color pixel(int x, int y, std::span<const Color> palette = {}) const;
     std::span<const std::uint8_t> indices() const { return indices_; }
+    std::span<const Color> palette() const { return indices_.empty() ? std::span<const Color>{} : colors_; }
     std::span<const std::uint8_t> used_indices() const { return used_; }
 
 private:
