@@ -86,6 +86,14 @@ int main() {
                 return 8;
         }
     }
+    // Normalized samples add to what is there, without the 16-bit scale.
+    const std::array normalized{0.125f};
+    std::array<float, 6> mixed;
+    mixed.fill(0.25f);
+    def::mix_spatial_mono(normalized, mixed, five_one, {1, -1}, {0, 0}, 0.5f);
+    for (std::size_t i = 0; i < mixed.size(); ++i)
+        if (!close(mixed[i], five_one[i] == Speaker::front_right ? 0.3125f : 0.25f))
+            return 9;
     std::cout << "spatial speaker mapping ok\n";
     return 0;
 }

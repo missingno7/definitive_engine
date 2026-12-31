@@ -47,6 +47,9 @@ void imports() {
     p = generate(false);
     rejects([&] { import_base({p.rotor, {}}); }, "fixture.click");
     rejects([&] { def::checked_span(p.rotor, std::numeric_limits<std::size_t>::max(), 2); }, "truncated");
+    const std::uint8_t word[]{0x00, 0x34, 0x12};
+    require(def::le16(word, 1) == 0x1234 && def::be16(word, 1) == 0x3412, "byte order");
+    rejects([&] { def::le16(word, 2); }, "truncated");
     auto data = p.rotor;
     data[1] = 0;
     rejects([&] { decode_image(data, false); }, "dimensions");

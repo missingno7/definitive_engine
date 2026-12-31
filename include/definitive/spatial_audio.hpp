@@ -71,23 +71,13 @@ inline double speaker_angle(Speaker speaker) {
     default: return std::numeric_limits<double>::quiet_NaN();
     }
 }
-} // namespace detail
 
-// Add one mono source into interleaved output. Screen/world coordinates use y-down,
-// so the listener faces toward negative y. LFE receives silence.
-inline void mix_spatial_mono(std::span<const std::int16_t> mono, std::span<float> output,
-                             std::span<const Speaker> layout, AudioPoint source,
-                             AudioPoint listener, float gain = 1) {
-    if (layout.empty() || layout.size() > 8 || output.size() % layout.size() ||
-        !std::isfinite(source.x) || !std::isfinite(source.y) ||
+inline std::array<float, 8> speaker_gains(std::span<const Speaker> layout, AudioPoint source,
+                                          AudioPoint listener, float gain) {
+    if (layout.empty() || layout.size() > 8 || !std::isfinite(source.x) || !std::isfinite(source.y) ||
         !std::isfinite(listener.x) || !std::isfinite(listener.y) ||
         !std::isfinite(gain) || gain < 0)
-        throw std::invalid_argument("invalid spatial audio buffer or position");
-    const auto frames = output.size() / layout.size();
-    if (frames != mono.size())
-        throw std::invalid_argument("mismatched spatial audio frame count");
-    if (mono.empty())
-        return;
+        throw std::invalid_argument("invalid spatial audio layout or position");
 
     std::array<float, 8> gains{};
     std::array<detail::DirectionalSpeaker, 8> speakers{};
@@ -136,10 +126,35 @@ inline void mix_spatial_mono(std::span<const std::int16_t> mono, std::span<float
         gains[speakers[left_index].channel] = gain * float(std::cos(theta));
         gains[speakers[right_index].channel] = gain * float(std::sin(theta));
     }
+    return gains;
+}
+
+template <class Sample>
+void mix_spatial(std::span<const Sample> mono, std::span<float> output, std::span<const Speaker> layout,
+                 AudioPoint source, AudioPoint listener, float gain, float scale) {
+    const auto gains = speaker_gains(layout, source, listener, gain);
+    if (output.size() % layout.size() || output.size() / layout.size() != mono.size())
+        throw std::invalid_argument("mismatched spatial audio frame count");
     for (std::size_t frame = 0; frame < mono.size(); ++frame) {
-        const float sample = float(mono[frame]) / 32768.f;
+        const float sample = float(mono[frame]) * scale;
         for (std::size_t channel = 0; channel < layout.size(); ++channel)
             output[frame * layout.size() + channel] += sample * gains[channel];
     }
+}
+} // namespace detail
+
+// Add one mono source into interleaved output. Screen/world coordinates use y-down,
+// so the listener faces toward negative y. LFE receives silence.
+inline void mix_spatial_mono(std::span<const std::int16_t> mono, std::span<float> output,
+                             std::span<const Speaker> layout, AudioPoint source,
+                             AudioPoint listener, float gain = 1) {
+    detail::mix_spatial(mono, output, layout, source, listener, gain, 1 / 32768.f);
+}
+
+// The same for samples that are already normalized to -1..1, such as def::Pulse output.
+inline void mix_spatial_mono(std::span<const float> mono, std::span<float> output,
+                             std::span<const Speaker> layout, AudioPoint source,
+                             AudioPoint listener, float gain = 1) {
+    detail::mix_spatial(mono, output, layout, source, listener, gain, 1.f);
 }
 } // namespace def
