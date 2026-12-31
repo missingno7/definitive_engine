@@ -372,6 +372,20 @@ def require_elf(path, abi):
         raise ValueError(f"Expected {abi} ELF library: {path.name}")
 
 
+def require_dependencies(libraries, readelf, ndk, abi, min_sdk):
+    """A library that needs a file neither the package nor Android has fails on the device."""
+    triple = {"armeabi-v7a": "arm-linux-androideabi", "arm64-v8a": "aarch64-linux-android",
+              "x86": "i686-linux-android", "x86_64": "x86_64-linux-android"}[abi]
+    system = ndk / "sysroot/usr/lib" / triple
+    levels = [int(folder.name) for folder in system.iterdir() if folder.name.isdigit()]
+    platform = system / str(max([level for level in levels if level <= min_sdk], default=min(levels)))
+    for name, path in libraries.items():
+        report = run(readelf, "-d", path, capture=True)
+        for needed in re.findall(r"\(NEEDED\).*\[(.+?)\]", report):
+            if needed not in libraries and not (platform / needed).is_file():
+                raise ValueError(f"{name} needs {needed}, which is not in the package")
+
+
 def certificates(signer, apk):
     report = run(*signer, "verify", "--print-certs", apk, capture=True)
     result = set(re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]+)$", report, re.M))
@@ -473,6 +487,7 @@ def apk(cfg, args, build):
             paths = {"SDL3_ttf": "ttf/libSDL3_ttf.so", CHIP: "engine/third_party/nuked-opl3/lib" + CHIP + ".so"}
             for library in android.get("libraries", []):
                 libraries[f"lib{library}.so"] = source(native, paths[library])
+            require_dependencies(libraries, binary(llvm.parent, "llvm-readelf"), llvm.parents[1], abi, android.get("min_sdk", 21))
             for name, path in libraries.items():
                 require_elf(path, abi)
                 files[f"lib/{abi}/{name}"] = stripped_binary(path, llvm, work / "player" / abi / name)
