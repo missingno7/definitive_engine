@@ -7,6 +7,7 @@ A game is rules and content. Everything that goes out of it or comes into it is 
 | Rules | Records, movement, collisions, random numbers, order of events, scores, original faults a player can meet | Nothing. It never writes into rules |
 | Time | How long a step is and what happens in it | Clock, pacing, catching up, sampling between steps |
 | What is seen | Publishes objects and layers each step: identity, place, parts, animation and its phase, order, effect, palette | Draws them, moves them smoothly, scales, crops, widens, replaces them from a pack |
+| Text | Publishes what is written: the string, its role, place, width, alignment, colour and how much of it is revealed | Draws it with the original font, or with a bitmap, TrueType or vector font of a pack |
 | What is heard | Says which music plays and which sound starts on which object | Timing, voices, mixing, place, volume, device |
 | Input | Asks for its own actions | Keys, pads, touch, bindings, their editor, dead zones, held and pressed |
 | Menus | The original menus and their flow | The settings pages and their rows, drawn in the game's own menu if it has one, else as an overlay |
@@ -23,6 +24,14 @@ A game is rules and content. Everything that goes out of it or comes into it is 
 5. Data flows one way. Rules publish, the engine presents. Input arrives as actions at the point where the game asks.
 6. Replacements are data of a pack. A better renderer, for example one with 3D models, lights and shadows, is an optional part of the engine behind the same published objects. Games do not notice it.
 7. A shared part is proved by each user's own comparison with its original, with the settings a player has.
+
+## Adding a game
+
+Before a new game gets its own code for a thing, look for it in the engine and in the other games.
+
+1. List what the game does outside its rules: text, dialogs, palette effects, scrolling, saved games, sounds.
+2. For each item note who has it already. The engine has it: use it. Another game has it: consider moving it here, with both games as its first users. Nobody has it: write it in the game, and separate it so that it can move later.
+3. Similar is not the same. Two things are one part only if both games keep their original behaviour with it.
 
 ## Special things a game keeps
 
