@@ -15,11 +15,6 @@ final class DataFiles {
         InputStream open() throws IOException;
     }
 
-    interface Decoder {
-        void unpack(InputStream source, File destination) throws IOException;
-        boolean complete(File destination);
-    }
-
     static final class Entry {
         final String path;
         final long size;

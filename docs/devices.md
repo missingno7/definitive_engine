@@ -15,7 +15,7 @@
 | --- | --- | --- | --- |
 | Vlak | `org.missingno7.vlak` | 1, 0.1 | Legacy local debug key. Keep SDL's existing preferences. |
 | UGH! | `com.missingno7.ugh.definitive` | 1, 0.1.0 | Standard debug key or supplied legacy debug keystore. Keep private `ugh.res`, `UGH!.HI` and `settings.cfg`. |
-| Overkill | `org.missingno7.overkill` | 1, 0.1 | Explicit legacy debug keystore. Keep `game_data/active_pack` preferences, `overkill-data-0` and `overkill-data-1` under private files, and native preferences. |
+| Overkill | `org.missingno7.overkill` | 1, 0.1 | Explicit legacy debug keystore. Old slot-based imports prompt once for `OVERKILL`. Native preferences and scores retain their paths. |
 | Aladdin | `org.aladdin.definitive` | 1, 0.1.0 | Debug signing and an unsigned release build. Keep external app files under `gamedata` and private replay files. |
 | Prehistorik 2 | `org.pre2.definitive` | major × 10000 + minor × 100 + patch | Local release properties or the installed legacy debug key. Keep private and external `gamedata` and native settings. |
 | Prehistorik 2 tablet build | `org.missingno7.pre2engine` | Same CMake version rule, currently 102 | Existing tablet debug certificate. Same private and external storage layout under this application ID. |
@@ -49,7 +49,7 @@ Use `--abi` repeatedly to select multiple Android ABIs.
   enables the existing statically linked SDL_ttf option.
 - Pass `--smoke-data` to run a Windows client from an extracted copy using SDL's
   dummy drivers. Aladdin's platform smoke uses `--smoke` without a player file.
-  For Overkill, point smoke at a directory prepared with `tools/prepare_rules.py`.
+  For Overkill, point smoke at the original `OVERKILL` file or its folder.
 
 The base application ID requires `--update-from PREVIOUS.apk` and either
 `--signing-properties RELEASE.properties` or `--legacy-debug-keystore KEYSTORE`.
@@ -93,7 +93,8 @@ common texts are under `licenses/`, with the engine notice at the archive's
 application root. Vlak and Overkill also include SDL_ttf and the Barlow font.
 UGH! and Overkill include the separate OPL3 DLL and its complete rebuild inputs.
 Desktop Vlak finds the supported `VLAK.COM` beside the executable or at the
-folder or file passed to `--data`. Overkill's Windows ZIP includes its importer.
+folder or file passed to `--data`. Overkill reads the original archive directly
+on both platforms.
 
 The current engine notice adds the bitmap UI attribution and describes the
 optional OPL3 component. The UGH! third-party notice points to the common
@@ -107,9 +108,9 @@ The Android launcher offers a folder and a ZIP for every game, and the original 
 It matches declared sizes and checksums, using case-insensitive names to prefer
 files in the expected layout. It reports the expected files and the files found
 if it cannot complete the import. The Java checks exercise renamed files,
-case variants, ZIPs, folder trees and failed replacements. They compare
-Overkill's Android decoder output with the desktop
-importer. Pre2 sets `other_editions`: its importer needs every file name and takes
+case variants, ZIPs, folder trees and failed replacements. Overkill checks its
+shared C++ decoder against the earlier Python importer in its test suite.
+Pre2 sets `other_editions`: its importer needs every file name and takes
 other contents too, because the game examines the files itself and reports
 what it cannot use. The pinned earlier
 floppy entries use the native game's existing FNV-1a fingerprints where a

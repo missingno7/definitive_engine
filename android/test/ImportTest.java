@@ -2,7 +2,6 @@ package definitive.android;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -157,27 +156,6 @@ public final class ImportTest {
         checkTree(source, output.resolve("tree"));
         checkZip(output);
         checkContentSearch(source, output);
-        if (GameConfig.DECODER != null) {
-            File converted = output.resolve("converted").toFile();
-            try (FileInputStream input = new FileInputStream(output.resolve(GameConfig.FILES[0].name).toFile())) {
-                GameConfig.DECODER.unpack(input, converted);
-            }
-            if (!GameConfig.DECODER.complete(converted)) throw new AssertionError("Conversion is incomplete.");
-            rejects(() -> GameConfig.DECODER.unpack(new ByteArrayInputStream(new byte[]{0x4d, 0x5a}), converted),
-                    "truncated");
-            if (args.length > 2) {
-                Path expected = Path.of(args[2]);
-                try (var files = Files.walk(converted.toPath())) {
-                    for (Path file : (Iterable<Path>) files.filter(Files::isRegularFile)::iterator) {
-                        Path relative = converted.toPath().relativize(file);
-                        Path reference = expected.resolve(relative);
-                        if (!Files.isRegularFile(reference) || Files.mismatch(file, reference) != -1) {
-                            throw new AssertionError("Decoded output differs: " + relative);
-                        }
-                    }
-                }
-            }
-        }
         System.out.println("Passed import checks for " + GameConfig.FILES.length + " files.");
     }
 }

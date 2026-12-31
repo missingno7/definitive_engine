@@ -66,10 +66,8 @@ def read_game(description):
     paths = [spec[0] for spec in data["files"]]
     if not paths or len({p.upper() for p in paths}) != len(paths):
         raise ValueError("Import requires distinct game file paths")
-    if data.get("decoder") and (tree or len(paths) != 1):
-        raise ValueError("An import decoder requires one source file")
     legacy = data.get("legacy_file")
-    if legacy and (tree or len(paths) != 1 or data.get("decoder") or
+    if legacy and (tree or len(paths) != 1 or
                    data["destination"].casefold() == legacy[0].casefold()):
         raise ValueError("A legacy installed file requires a separate single-file destination")
     for pattern in [*data.get("optional", []), *data.get("optional_parent", [])]:
@@ -107,8 +105,6 @@ def java_config(cfg, debug, target):
         "OPTIONAL_PARENT": java_array(data.get("optional_parent", [])),
         "DESTINATION": json.dumps(data["destination"]),
         "IMPORT_MESSAGE": json.dumps(data["message"]),
-        "SLOT_PREFERENCES": json.dumps(data.get("preferences", "")),
-        "SLOT_KEY": json.dumps(data.get("slot_key", "")),
         "PROBLEM_FILE": json.dumps(data.get("problem_file", "")),
         "PROFILE_FLAG": json.dumps(cfg["android"].get("profile_flag", "")),
         "DEBUG_TRIGGER": json.dumps(debug_start.get("trigger", "")),
@@ -124,7 +120,6 @@ def java_config(cfg, debug, target):
         return f"new DataFiles.Spec({json.dumps(name)}, {longs}, {java_array(hashes)})"
 
     legacy = data.get("legacy_file")
-    decoder = data.get("decoder")
     content = ["package definitive.android;", "final class GameConfig {"]
     for name, value in fields.items():
         kind = "String[]" if value.startswith("new String") else "String"
@@ -137,7 +132,6 @@ def java_config(cfg, debug, target):
     content.append("    static final DataFiles.Spec[] FILES = {")
     content.extend(f"        {java_spec(*spec)}," for spec in data["files"])
     content.extend(["    };", f"    static final DataFiles.Spec LEGACY_FILE = {java_spec(*legacy) if legacy else 'null'};",
-                    f"    static final DataFiles.Decoder DECODER = {'new ' + decoder + '()' if decoder else 'null'};",
                     "}", ""])
     target.write_text("\n".join(content), encoding="ascii")
 
@@ -794,11 +788,9 @@ def import_test(cfg, args, build):
         work = Path(temp)
         generated = work / "GameConfig.java"
         java_config(cfg, True, generated)
-        decoder = [source(cfg["root"], name) for name in cfg["android"].get("java", [])]
-        run(javac, "-d", work, JAVA / "DataFiles.java", JAVA / "TreeImport.java", generated, *decoder,
+        run(javac, "-d", work, JAVA / "DataFiles.java", JAVA / "TreeImport.java", generated,
             ENGINE / "android/test/ImportTest.java")
-        expected = [args.test_decoded] if args.test_decoded else []
-        run(java, "-cp", work, "definitive.android.ImportTest", args.test_source, work / "import", *expected)
+        run(java, "-cp", work, "definitive.android.ImportTest", args.test_source, work / "import")
 
 
 def main():
@@ -827,7 +819,6 @@ def main():
     parser.add_argument("--smoke", action="store_true", help="Run the extracted desktop program with dummy SDL drivers")
     parser.add_argument("--hd-pack", type=lambda p: Path(p).resolve())
     parser.add_argument("--test-source", type=lambda p: Path(p).resolve())
-    parser.add_argument("--test-decoded", type=lambda p: Path(p).resolve())
     parser.add_argument("--stage", type=lambda p: Path(p).resolve())
     parser.add_argument("--layout")
     parser.add_argument("--out", type=lambda p: Path(p).resolve())

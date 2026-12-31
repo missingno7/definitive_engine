@@ -3,7 +3,6 @@ package definitive.android;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
@@ -109,7 +108,7 @@ public final class ImportActivity extends Activity {
         String prompt = problem != null && problem.isFile()
             ? "The game could not use its files. Choose them again. " + GameConfig.IMPORT_MESSAGE
             : GameConfig.IMPORT_MESSAGE;
-        status.setText(importing ? progress == null ? "Importing game files…" : progress : detail != null ? detail :
+        status.setText(importing ? progress == null ? "Importing game filesâ€¦" : progress : detail != null ? detail :
                        lastResult != null ? lastResult : available ? "Game files are ready." : prompt);
     }
 
@@ -124,14 +123,6 @@ public final class ImportActivity extends Activity {
         } catch (ActivityNotFoundException error) {
             refresh("No system file picker is available.");
         }
-    }
-
-    private SharedPreferences slots() {
-        return getSharedPreferences(GameConfig.SLOT_PREFERENCES, MODE_PRIVATE);
-    }
-
-    private File slot(int index) {
-        return new File(getFilesDir(), GameConfig.DESTINATION + index);
     }
 
     private File target() {
@@ -161,11 +152,6 @@ public final class ImportActivity extends Activity {
     }
 
     private File installed() {
-        if (GameConfig.DECODER != null) {
-            if (!slots().contains(GameConfig.SLOT_KEY)) return null;
-            File active = slot(slots().getInt(GameConfig.SLOT_KEY, 0));
-            return GameConfig.DECODER.complete(active) ? active : null;
-        }
         File problem = problem();
         if (problem != null && problem.isFile()) return null;
         File path = target();
@@ -260,25 +246,9 @@ public final class ImportActivity extends Activity {
     }
 
     private void installSingle(TreeImport.Plan plan) throws IOException {
-        DataFiles.Spec spec = GameConfig.FILES[0];
-        if (GameConfig.DECODER == null) {
-            File path = target();
-            if (path == null) throw new IOException("Android could not open app storage.");
-            plan.copy(spec, path);
-            return;
-        }
-        int next = 1 - slots().getInt(GameConfig.SLOT_KEY, 0);
-        File verified = File.createTempFile(".verified-", ".tmp", getCacheDir());
-        try {
-            plan.copy(spec, verified);
-            try (InputStream input = new FileInputStream(verified)) {
-                GameConfig.DECODER.unpack(input, slot(next));
-            }
-            if (!slots().edit().putInt(GameConfig.SLOT_KEY, next).commit())
-                throw new IOException("Cannot save the imported data selection.");
-        } finally {
-            verified.delete();
-        }
+        File path = target();
+        if (path == null) throw new IOException("Android could not open app storage.");
+        plan.copy(GameConfig.FILES[0], path);
     }
 
     private void importZip(Uri uri) throws IOException {
