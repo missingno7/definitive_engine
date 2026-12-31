@@ -222,6 +222,16 @@ public:
         return found == index_.end() ? nullptr : &objects_[found->second];
     }
 
+    Point2 world_position(const VisualObject& object) const {
+        auto point = object.position;
+        for (auto part = &object; part->parent;) {
+            part = find(*part->parent);
+            point.x += part->position.x;
+            point.y += part->position.y;
+        }
+        return point;
+    }
+
 private:
     static bool finite(Point2 p) { return std::isfinite(p.x) && std::isfinite(p.y); }
     void visit(std::size_t i, const std::unordered_map<VisualId, std::size_t, VisualIdHash>& index,

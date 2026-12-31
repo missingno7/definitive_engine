@@ -9,17 +9,9 @@ namespace def::sdl {
 // Applies a fixed stack of packs to a renderer. The game supplies its scene
 // and the neighbours of any published tile. The sampled scene stays local to
 // presentation and can still be passed through a game's native compositing.
-class ScenePack {
+class ScenePack : public def::ScenePack {
 public:
     explicit ScenePack(SceneRenderer& renderer) : renderer_(renderer) {}
-
-    void use(const PackCatalog* faithful, std::span<const PackLayer> layers) {
-        faithful_ = faithful;
-        layers_ = layers;
-    }
-
-    const PackItem* replacement(std::uint64_t key) const { return pack_replacement(layers_, key); }
-    bool empty() const { return layers_.empty(); }
 
     template<class Base>
     void bind(const SceneSample& sample, const Base& native) {
@@ -107,8 +99,6 @@ public:
 
 private:
     SceneRenderer& renderer_;
-    const PackCatalog* faithful_{};
-    std::span<const PackLayer> layers_;
     std::set<std::uint64_t> clips_, extents_, variant_keys_;
     std::map<std::pair<std::uint64_t, std::size_t>, std::uint64_t> variants_;
     std::map<std::uint64_t, std::uint64_t> glows_;

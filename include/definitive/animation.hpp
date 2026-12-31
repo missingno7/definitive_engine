@@ -8,6 +8,8 @@
 #include <vector>
 
 namespace def {
+enum class Playback { Loop, Hold };
+
 // A game publishes an unwrapped cycle count, including fractional progress.
 // Change instance when restarting the same action on the same actor.
 struct AnimationPhase {
@@ -17,6 +19,7 @@ struct AnimationPhase {
     // Variants such as a damage flash can share an explicit phase clock.
     // Zero leaves continuity tied to the clip itself.
     std::uint64_t sync_group{};
+    std::optional<Playback> playback{};
     bool operator==(const AnimationPhase&) const = default;
 };
 
@@ -29,8 +32,6 @@ inline AnimationPhase sample_animation(AnimationPhase from, AnimationPhase to, d
         to.cycles = std::lerp(from.cycles, to.cycles, std::clamp(alpha, 0., 1.));
     return to;
 }
-
-enum class Playback { Loop, Hold };
 
 // Each interior marker aligns a logical phase with a normalized time in
 // the replacement. Endpoints (0,0) and (1,1) are implicit.
@@ -51,10 +52,10 @@ public:
     }
 
     // Pure sampling also works for a seek, a reverse step or a repeated draw.
-    double time(double cycles) const {
+    double time(double cycles, std::optional<Playback> playback = {}) const {
         if (!std::isfinite(cycles))
             throw std::invalid_argument("invalid animation phase");
-        const double phase = mode_ == Playback::Loop ? cycles - std::floor(cycles)
+        const double phase = playback.value_or(mode_) == Playback::Loop ? cycles - std::floor(cycles)
                                                      : std::clamp(cycles, 0., 1.);
         if (markers_.empty())
             return phase;
@@ -64,10 +65,10 @@ public:
         return std::lerp(a.time, b.time, (phase - a.phase) / (b.phase - a.phase));
     }
 
-    std::uint32_t frame(double cycles, std::uint32_t count) const {
+    std::uint32_t frame(double cycles, std::uint32_t count, std::optional<Playback> playback = {}) const {
         if (!count)
             throw std::invalid_argument("empty animation");
-        return std::min(count - 1, static_cast<std::uint32_t>(time(cycles) * count));
+        return std::min(count - 1, static_cast<std::uint32_t>(time(cycles, playback) * count));
     }
 
 private:

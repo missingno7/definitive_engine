@@ -121,6 +121,34 @@ PackLayer load_pack(const PackCatalog& base, const std::filesystem::path& direct
                     const PackImageReader& read_image);
 const PackItem* pack_replacement(std::span<const PackLayer> layers, std::uint64_t binding);
 std::optional<AnimationPhase> pack_animation(const PackItem& item, double seconds, std::uint64_t place);
+const Image* pack_frame(const PackItem* item, std::optional<AnimationPhase> phase = {});
+
+// Binding lookup for both scene renderers and native compositors.
+class ScenePack {
+public:
+    void use(const PackCatalog* faithful, std::span<const PackLayer> layers) {
+        faithful_ = faithful;
+        layers_ = layers;
+    }
+    const PackItem* replacement(std::uint64_t key) const { return pack_replacement(layers_, key); }
+    bool empty() const { return layers_.empty(); }
+
+    const Image* frame(std::uint64_t asset, double width, double height, std::optional<AnimationPhase> phase,
+                       double seconds, std::uint64_t place) const {
+        if (phase) {
+            const auto* clip = replacement(phase->clip);
+            if (clip && clip->width == width && clip->height == height)
+                if (const auto* art = pack_frame(clip, phase)) return art;
+        }
+        const auto* item = replacement(asset);
+        return pack_frame(item, item ? pack_animation(*item, seconds, place) : std::nullopt);
+    }
+
+protected:
+    const PackCatalog* faithful_{};
+    std::span<const PackLayer> layers_;
+};
+
 void report_pack(std::ostream& out, const PackLayer& layer);
 
 struct PackPreview {
@@ -134,5 +162,13 @@ struct PackPreview {
 // Export always creates a fresh directory. Source images are never modified.
 void export_pack(const PackCatalog& base, const std::filesystem::path& directory,
                  std::span<const PackPreview> previews = {});
+
+// Makes three independent packs with generated media and no original assets.
+struct TestPackTerrain {
+    int cell_size;
+    std::string pattern, structure, material_tile, surface;
+};
+void export_test_packs(const PackCatalog& base, const std::filesystem::path& directory,
+                       const TestPackTerrain* terrain = nullptr);
 
 } // namespace def

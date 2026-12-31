@@ -99,14 +99,12 @@ public:
                             part(*tile.connection, dst, 1, 1, 0, 0, skip, count, cell_size, false, 255, palette);
                         if (tile.surface && !tile.surface->frames.empty()) {
                             const auto& item = *tile.surface;
-                            std::size_t frame = 0;
-                            if (const auto phase = pack_animation(item, seconds, 0))
-                                frame = ClipTimeline{}.frame(phase->cycles, std::uint32_t(item.frames.size()));
+                            const auto* frame = pack_frame(&item, pack_animation(item, seconds, 0));
                             const int w = item.width / cell_size, h = item.height / cell_size;
                             if (w && h) {
                                 const int tx = tile.repeat ? tile.column % w : tile.column;
                                 const int ty = tile.repeat ? tile.row % h : tile.row;
-                                part(*item.frames[frame], dst, w, h, tx, ty, skip, count, cell_size, tile.mirror,
+                                part(*frame, dst, w, h, tx, ty, skip, count, cell_size, tile.mirror,
                                      tile.opacity, palette);
                             }
                         }

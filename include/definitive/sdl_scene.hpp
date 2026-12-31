@@ -195,7 +195,7 @@ class SceneRenderer {
                     }
                     auto& frames = strips.select(effect);
                     const auto count = static_cast<std::uint32_t>(frames.size());
-                    const auto index = timeline.frame(phase->cycles, count);
+                    const auto index = timeline.frame(phase->cycles, count, phase->playback);
                     if (record) {
                         record->reason.clear();
                         record->source = effect == item.effect ? "clip" : "pass clip";

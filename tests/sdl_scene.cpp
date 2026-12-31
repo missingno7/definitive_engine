@@ -1,6 +1,10 @@
 #include <definitive/sdl_host.hpp>
 #include <definitive/sdl_scene.hpp>
 #include <definitive/sdl_picture.hpp>
+#include <definitive/sdl_scene_pack.hpp>
+#include <definitive/sdl_pack.hpp>
+#include <definitive/sdl_terrain.hpp>
+#include <chrono>
 using namespace def;
 int main() {
     if (!SDL_Init(SDL_INIT_VIDEO))
@@ -327,6 +331,99 @@ int main() {
         if (!pixels(whole, true, classic) || !draws[2].available.empty() ||
             draws[2].reason != "No whole object binding")
             return 39;
+
+        PackCatalog catalog("scene-test");
+        PackItem actor;
+        actor.name = "actor/body";
+        actor.binding = 120;
+        actor.width = actor.height = 4;
+        actor.frames = {image(4, 4, blue)};
+        catalog.add(actor);
+        actor.name = "actor/one-shot";
+        actor.binding = 121;
+        actor.kind = PackKind::animation;
+        actor.frames.push_back(image(4, 4, orange));
+        catalog.add(actor);
+        PackItem tone;
+        tone.name = "sound/test";
+        tone.binding = 122;
+        tone.kind = PackKind::sound;
+        tone.sound = {48000, {0, 1}};
+        catalog.add(tone);
+        tone.name = "music/test";
+        tone.binding = 123;
+        tone.kind = PackKind::music;
+        catalog.add(tone);
+        actor.name = "terrain/tile";
+        actor.binding = 124;
+        actor.kind = PackKind::tile;
+        actor.frames.resize(1);
+        catalog.add(actor);
+        actor.name = "font/glyph";
+        actor.binding = 125;
+        actor.kind = PackKind::glyph;
+        catalog.add(actor);
+        actor.name = "terrain/surface";
+        actor.binding = 126;
+        actor.kind = PackKind::layer;
+        actor.frames.clear();
+        catalog.add(actor);
+        actor.name = "terrain/object";
+        actor.binding = 127;
+        actor.width = 8;
+        catalog.add(actor);
+        struct Scratch {
+            std::filesystem::path path = "generated-pack-" +
+                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+            ~Scratch() { std::error_code error; std::filesystem::remove_all(path, error); }
+        } scratch;
+        export_test_packs(catalog, scratch.path);
+        for (const int density : {1, 2, 4}) {
+            std::array layers{load_pack(catalog, scratch.path / (std::to_string(density) + "x"), sdl::read_pack_png)};
+            if (layers[0].replacements.size() != catalog.items().size() || layers[0].contains_original_art) return 84;
+            const auto& clip = layers[0].replacements.at(121);
+            if (clip.frames.size() != 3 || clip.frames.back()->width() != 4 * density || !clip.glow ||
+                layers[0].replacements.at(122).sound.pcm.size() != 9600) return 85;
+
+            sdl::SceneRenderer generated(d.renderer());
+            sdl::ScenePack pack(generated);
+            pack.use(&catalog, layers);
+            SceneSample final{1, {}, {{{1, 1}, 120, {4, 4}, {1, 1},
+                                       AnimationPhase{121, 1., 0, 0, Playback::Hold}}}};
+            pack.bind(final, [](std::uint64_t) -> Sprite { throw std::runtime_error("Missing test actor"); });
+            draws.clear();
+            generated.draw_clipped(final, {0, 0, 80, 60}, {8, 6}, {0, 0, 40, 50}, Filter::Nearest, true, {}, &draws);
+            if (draws.size() != 1 || draws[0].frame != 2 || draws[0].x != 10 || draws[0].y != 10 ||
+                pack.glows(final).objects.size() != 1) return 86;
+            final.objects[0].animation->playback = Playback::Loop;
+            draws.clear();
+            generated.draw(final, {0, 0, 80, 60}, {8, 6}, Filter::Nearest, true, {}, &draws);
+            if (draws.size() != 1 || draws[0].frame != 0) return 87;
+
+            TerrainResolver resolver;
+            const std::array<std::uint64_t, 4> grid{124, 124, 124, 124};
+            resolver.update(layers, grid, 2, 2, 1, 0);
+            if (!resolver.at(0, 0).connection || !resolver.at(1, 0).surface) return 88;
+            using Cell = PackTerrainStructure::Cell;
+            layers[0].terrain = PackTerrain{.cell_size = 4, .from_row = 0, .to_row = 0,
+                .structures = {{127, 2, 1, false, {{.tiles = {124}, .match = Cell::named},
+                                                {.tiles = {124}, .match = Cell::named}}}},
+                .regions = {{.tiles = {124}, .surface = 126}}};
+            resolver.update(layers, grid, 2, 2, 2, 0);
+            if (resolver.at(1, 0).column != 1 || resolver.at(0, 0).surface->binding != 127) return 89;
+            layers[0].terrain->structures.clear();
+            resolver.update(layers, grid, 2, 2, 3, 0);
+            if (!resolver.at(0, 0).repeat || resolver.at(0, 0).surface->binding != 126) return 90;
+            sdl::TerrainPicture terrain(d.renderer());
+            constexpr std::array<std::int16_t, 4> lines{0, 1, 2, 3};
+            terrain.draw({0, 0, 80, 40}, 4, 2, 4, lines, 0, 0, {},
+                         [&](int x, int row, int) { return resolver.at(x, row); });
+            sdl::SurfacePtr ground(SDL_RenderReadPixels(d.renderer(), nullptr), SDL_DestroySurface);
+            Color actual{};
+            const auto ink = resolver.at(0, 0).surface->frames[0]->pixel(2 * density, 3 * density);
+            if (!ground || !SDL_ReadSurfacePixel(ground.get(), 20, 30, &actual.r, &actual.g, &actual.b, &actual.a) ||
+                actual != ink) return 91;
+        }
     }
     SDL_Quit();
 }

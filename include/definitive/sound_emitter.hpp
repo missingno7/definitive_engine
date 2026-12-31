@@ -46,13 +46,8 @@ private:
                 hold();
             return;
         }
-        AudioPoint point{object->position.x, object->position.y};
-        while (object->parent) {
-            object = scene->find(*object->parent);
-            point.x += object->position.x;
-            point.y += object->position.y;
-        }
-        position_ = point;
+        const auto point = scene->world_position(*object);
+        position_ = AudioPoint{point.x, point.y};
     }
 
     std::optional<VisualId> source_;

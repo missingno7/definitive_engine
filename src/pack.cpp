@@ -1,6 +1,7 @@
 #include <definitive/pack.hpp>
 #include <definitive/png.hpp>
 #include <definitive/settings_json.hpp>
+#include <definitive/ui_canvas.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -15,7 +16,8 @@ namespace {
 namespace fs = std::filesystem;
 constexpr std::size_t manifest_limit = 8 * 1024 * 1024;
 constexpr std::size_t media_limit = 64 * 1024 * 1024;
-constexpr std::size_t pixel_budget = 32 * 1024 * 1024;
+// A 4x catalogue can cover several display modes and all of their landscape layers.
+constexpr std::size_t pixel_budget = 44 * 1024 * 1024;
 constexpr std::string_view kinds[]{"image", "animation", "tile", "layer", "glyph", "sound", "music"};
 
 bool valid_name(std::string_view name) {
@@ -26,6 +28,7 @@ bool valid_name(std::string_view name) {
 }
 
 bool audible(PackKind kind) { return kind == PackKind::sound || kind == PackKind::music; }
+bool art_slot(PackKind kind) { return kind == PackKind::layer || kind == PackKind::animation; }
 
 std::string read(const fs::path& path, std::size_t max) {
     auto file = read_text_file(path, max);
@@ -527,7 +530,7 @@ void PackCatalog::add(PackItem item) {
             item.sound.pcm.empty() || item.sound.pcm.size() > std::size_t(item.sound.rate) * 60)
             throw std::invalid_argument("invalid pack sound: " + item.name);
     } else if (item.width <= 0 || item.height <= 0 || item.frames.size() > 1024 ||
-               (item.frames.empty() && item.kind != PackKind::layer) ||
+               (item.frames.empty() && !art_slot(item.kind)) ||
                std::ranges::any_of(item.frames, [&](const auto& f) {
                    return !f || f->width() != item.frames.front()->width() ||
                           f->height() != item.frames.front()->height() ||
@@ -579,7 +582,7 @@ PackLayer load_pack(const PackCatalog& base, const fs::path& directory, const Pa
             const int height = fields.number("shadowHeight");
             if (height < 0 || height > 64 || (height && audible(original->kind)))
                 throw std::runtime_error("invalid shadow height");
-            const bool slot = original->kind == PackKind::layer && original->frames.empty();
+            const bool slot = art_slot(original->kind) && original->frames.empty();
             const auto* file = fields.find("file");
             auto item = !file && (slot || variants || glow || light || height) ? *original
                         : load_item(*original, fields, dir, read_image, pixels);
@@ -630,6 +633,12 @@ std::optional<AnimationPhase> pack_animation(const PackItem& item, double second
     return AnimationPhase{item.binding, seconds * 1000. / item.period_ms + offset, place};
 }
 
+const Image* pack_frame(const PackItem* item, std::optional<AnimationPhase> phase) {
+    if (!item || item->frames.empty()) return nullptr;
+    const auto index = phase ? ClipTimeline{}.frame(phase->cycles, std::uint32_t(item->frames.size()), phase->playback) : 0;
+    return item->frames[index].get();
+}
+
 void report_pack(std::ostream& out, const PackLayer& layer) {
     constexpr std::string_view labels[]{"replaced", "identical", "missing", "invalid", "unknown"};
     if (layer.contains_original_art)
@@ -644,21 +653,95 @@ void report_pack(std::ostream& out, const PackLayer& layer) {
     }
 }
 
-void export_pack(const PackCatalog& base, const fs::path& directory, std::span<const PackPreview> previews) {
+namespace {
+unsigned marker(std::string_view name) {
+    std::uint32_t value = 2166136261u;
+    for (unsigned char c : name) value = (value ^ c) * 16777619u;
+    return value;
+}
+
+std::shared_ptr<const Image> test_image(const PackItem& item, int scale, unsigned frame) {
+    constexpr Color inks[]{{31, 187, 225}, {217, 68, 173}, {221, 130, 32}, {113, 78, 227}, {55, 206, 101}};
+    auto ink = inks[std::size_t(item.kind)];
+    const auto code = marker(item.name);
+    ink.r ^= (code >> 16) & 31;
+    ink.g ^= (code >> 8) & 31;
+    ink.b ^= (code + frame * 23) & 63;
+    const int width = item.width * scale, height = item.height * scale;
+    std::vector<Color> pixels(std::size_t(width) * height, ink);
+    const int px = std::clamp(item.pivot_x * scale, 0, width - 1);
+    const int py = std::clamp(item.pivot_y * scale, 0, height - 1);
+    const auto label = std::to_string(frame + 1) + " " + item.name;
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            auto& pixel = pixels[std::size_t(y) * width + x];
+            if (x == 0 || y == 0) pixel = {250, 250, 250};
+            if (x == width - 1 || y == height - 1) pixel = {20, 20, 28};
+            if ((x == px && std::abs(y - py) <= 3 * scale) || (y == py && std::abs(x - px) <= 3 * scale))
+                pixel = {255, 40, 35};
+            const int tx = x - 2, ty = y - 2;
+            if (tx >= 0 && ty >= 0 && tx / 8 < int(label.size()) && ty < 8 &&
+                (font8[std::uint8_t(label[tx / 8])][ty] & (0x80 >> (tx % 8))))
+                pixel = {12, 12, 16};
+        }
+    return std::make_shared<Image>(width, height, std::move(pixels));
+}
+
+PackItem test_item(const PackItem& base, int scale) {
+    auto item = base;
+    if (audible(item.kind)) {
+        constexpr int rate = 48000;
+        const unsigned frequency = 300 + marker(item.name) % 500;
+        item.sound = {rate, std::vector<std::int16_t>(rate / 5)};
+        for (unsigned i = 0; i < item.sound.pcm.size(); ++i) {
+            const int taper = std::min({i, unsigned(item.sound.pcm.size() - i - 1), 128u});
+            item.sound.pcm[i] = std::int16_t(std::sin(i * (2 * std::acos(-1.) * frequency / rate)) * 80 * taper);
+        }
+    } else {
+        const unsigned frames = item.kind == PackKind::animation ? (base.frames.size() == 3 ? 5 : 3) : 1;
+        item.frames.clear();
+        for (unsigned frame = 0; frame < frames; ++frame)
+            item.frames.push_back(test_image(item, scale, frame));
+    }
+    return item;
+}
+
+void write_pack(const PackCatalog& base, const fs::path& directory, std::span<const PackPreview> previews,
+                int test_scale, const TestPackTerrain* terrain = nullptr) {
     if (!fs::create_directory(directory))
         throw std::runtime_error("pack export requires a new directory");
     SettingsJsonWriter manifest(1);
     manifest.add("game", base.game(), true);
-    manifest.add("containsOriginalArt", "true", false);
+    manifest.add("containsOriginalArt", test_scale ? "false" : "true", false);
     std::string items = "{";
     std::string page = R"(<!doctype html><meta charset="utf-8"><title>Faithful pack</title>
 <style>body{font:16px system-ui;margin:2rem;color:#ddd;background:#19202a}article{display:inline-block;
 vertical-align:top;background:#263142;border-radius:.4rem;padding:1rem;margin:.5rem}img{image-rendering:pixelated}
 .sprite{background-size:auto 100%;background-repeat:no-repeat;image-rendering:pixelated}figure{margin:.5rem 0}</style>
-<h1>Faithful pack</h1><p>This export contains original game art and sound. Keep it private.</p>)";
+ )";
+    page += test_scale ? "<h1>Test pack</h1><p>Generated media at " + std::to_string(test_scale) + "x.</p>" :
+                         "<h1>Faithful pack</h1><p>This export contains original game art and sound. Keep it private.</p>";
     for (const auto& preview : previews)
         write_image(directory / preview.file, preview.width, preview.height, preview.pixels);
-    for (const auto& [id, item] : base.items()) {
+    bool connection = false;
+    std::string groups = "{";
+    if (terrain) {
+        groups += "\"test-region\":{\"" + terrain->material_tile + "\":true}";
+        SettingsJsonWriter structure(1);
+        structure.add("pattern", terrain->pattern, true);
+        const auto root = "{\"cellSize\":" + std::to_string(terrain->cell_size) +
+            ",\"structures\":{\"" + terrain->structure + "\":" + std::move(structure).finish() +
+            "},\"regions\":{\"test-region\":{\"surface\":\"" + terrain->surface + "\"}}}";
+        manifest.add("terrain", root, false);
+    }
+    for (const auto& [id, original] : base.items()) {
+        auto generated = test_scale ? std::optional(test_item(original, test_scale)) : std::nullopt;
+        if (terrain && generated && generated->name == terrain->surface) {
+            generated->period_ms = 900;
+            generated->frames.push_back(test_image(*generated, test_scale, 1));
+            generated->frames.push_back(test_image(*generated, test_scale, 2));
+        }
+        const auto& item = generated ? *generated : original;
         SettingsJsonWriter fields(1);
         const auto add_number = [&](auto name, auto value) { fields.add(name, std::to_string(value), false); };
         fields.add("kind", kinds[std::size_t(item.kind)], true);
@@ -699,6 +782,21 @@ vertical-align:top;background:#263142;border-radius:.4rem;padding:1rem;margin:.5
             } else {
                 fields.add("color", "painted", true);
             }
+            if (test_scale && item.kind == PackKind::animation) {
+                fields.add("glow", "{\"x\":" + std::to_string(item.width / 2) + ",\"y\":" +
+                    std::to_string(item.height / 2) + ",\"radius\":8,\"rgb\":\"20e090\",\"opacity\":96}", false);
+            }
+            if (test_scale && item.kind == PackKind::tile && !connection) {
+                connection = true;
+                if (groups.size() > 1) groups += ',';
+                groups += "\"test-connection\":{\"" + item.name + "\":true}";
+                const auto variant = stem + "-connection.png";
+                const auto linked = test_image(item, test_scale, 1);
+                auto tile = item;
+                tile.frames = {linked};
+                write_image(directory / variant, linked->width(), linked->height(), strip(tile, false));
+                fields.add("variants", "{\"test-east\":{\"file\":\"" + variant + "\",\"east\":\"test-connection\"}}", false);
+            }
             page += "<div>" + std::to_string(item.width) + " × " + std::to_string(item.height) +
                     " · " + std::to_string(item.frames.size()) + " frame(s)</div>";
             const int scale = std::clamp(128 / std::max(item.width, item.height), 1, 4);
@@ -720,11 +818,25 @@ vertical-align:top;background:#263142;border-radius:.4rem;padding:1rem;margin:.5
         items += (items.size() > 1 ? ",\n\"" : "\n\"") + item.name + "\":" + std::move(fields).finish();
     }
     items += "\n}";
+    if (groups.size() > 1) manifest.add("tileGroups", groups + '}', false);
     manifest.add("items", items, false);
     page += R"(<script>const animated=[...document.querySelectorAll('.sprite')].filter(e=>e.dataset.count>1);
 function frame(t){for(const e of animated){const n=+e.dataset.count;const f=Math.floor(t*n/e.dataset.period)%n;
 e.style.backgroundPositionX=100*f/(n-1)+'%'}requestAnimationFrame(frame)}if(animated.length) requestAnimationFrame(frame);</script>)";
     write(directory / "index.html", page);
     write(directory / "pack.json", std::move(manifest).finish());
+}
+} // namespace
+
+void export_pack(const PackCatalog& base, const fs::path& directory, std::span<const PackPreview> previews) {
+    write_pack(base, directory, previews, 0);
+}
+
+void export_test_packs(const PackCatalog& base, const fs::path& directory, const TestPackTerrain* terrain) {
+    if (terrain && (!base.find(terrain->structure) || !base.find(terrain->material_tile) || !base.find(terrain->surface)))
+        throw std::invalid_argument("test terrain requires declared structure, tile and surface slots");
+    if (!fs::create_directory(directory)) throw std::runtime_error("test pack export requires a new directory");
+    for (const int scale : {1, 2, 4})
+        write_pack(base, directory / (std::to_string(scale) + "x"), {}, scale, terrain);
 }
 } // namespace def
