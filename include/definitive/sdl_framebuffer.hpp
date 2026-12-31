@@ -53,7 +53,7 @@ public:
         bounds_ = {};
     }
 
-    bool draw(const XrgbFrame& frame, Filter filter, FrameScale mode) {
+    bool draw(const XrgbFrame& frame, Filter filter, FrameScale mode, std::optional<Box> area = {}) {
         const auto [width, height, pixels, aspect, density, serial] = frame;
         if (density < 1 || width < density || height < density ||
             pixels.size() / std::size_t(width) < std::size_t(height))
@@ -62,7 +62,7 @@ public:
         if (!SDL_GetCurrentRenderOutputSize(renderer_, &w, &h) || w <= 0 || h <= 0)
             return false;
         const int lw = width / density, lh = height / density;
-        const auto r = project_frame({0, 0, w, h}, lw, lh, aspect, mode, alignment_);
+        const auto r = project_frame(area.value_or(Box{0, 0, w, h}), lw, lh, aspect, mode, alignment_);
         {
             Measure timing(stats_, def::Phase::upload);
             picture_.upload_xrgb(width, height, pixels.first(std::size_t(width) * std::size_t(height)),
@@ -97,6 +97,8 @@ public:
         }
         return true;
     }
+
+    FrameBounds bounds() const { return bounds_; }
 
     // Keep margin coordinates for captured drags.
     std::optional<FramePoint> window_to_frame(float nx, float ny) const {

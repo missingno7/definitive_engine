@@ -3,6 +3,8 @@ package definitive.android;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.graphics.Point;
+import android.graphics.Rect;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -15,16 +17,66 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.RelativeLayout;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import org.libsdl.app.SDLActivity;
+import org.libsdl.app.NameEdit;
 
 public final class GameActivity extends SDLActivity {
     private final Handler input = new Handler(Looper.getMainLooper());
     private Runnable unregisterBack;
+    private volatile int keyboardOverlap;
+    private boolean keyboardVisible;
+
+    // Called on the SDL thread. Values are in Android surface coordinates.
+    public int nameKeyboardOverlap() { return keyboardOverlap; }
+
+    private void updateKeyboardOverlap(WindowInsets animationInsets) {
+        if (mSurface == null) return;
+        View decor = getWindow().getDecorView();
+        int[] surface = new int[2];
+        mSurface.getLocationOnScreen(surface);
+        int keyboardTop;
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsets insets = animationInsets != null ? animationInsets : decor.getRootWindowInsets();
+            keyboardVisible = insets != null && insets.isVisible(WindowInsets.Type.ime());
+            if (!keyboardVisible) {
+                keyboardOverlap = 0;
+                return;
+            }
+            keyboardTop = getWindowManager().getCurrentWindowMetrics().getBounds().bottom
+                    - insets.getInsets(WindowInsets.Type.ime()).bottom;
+        } else {
+            Rect visible = new Rect();
+            decor.getWindowVisibleDisplayFrame(visible);
+            Point display = new Point();
+            getWindowManager().getDefaultDisplay().getRealSize(display);
+            keyboardVisible = display.y - visible.bottom > display.y / 5;
+            keyboardTop = visible.bottom;
+        }
+        keyboardOverlap = keyboardVisible ? Math.max(0, surface[1] + mSurface.getHeight() - keyboardTop) : 0;
+    }
+
+    @android.annotation.TargetApi(30)
+    private void trackKeyboardAnimation(View decor) {
+        decor.setWindowInsetsAnimationCallback(new android.view.WindowInsetsAnimation.Callback(
+                android.view.WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            @Override public WindowInsets onProgress(WindowInsets insets,
+                    List<android.view.WindowInsetsAnimation> runningAnimations) {
+                updateKeyboardOverlap(insets);
+                return insets;
+            }
+            @Override public void onEnd(android.view.WindowInsetsAnimation animation) {
+                updateKeyboardOverlap(null);
+            }
+        });
+    }
 
     @android.annotation.TargetApi(33)
     private static final class PredictiveBack {
@@ -38,6 +90,15 @@ public final class GameActivity extends SDLActivity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (mLayout != null) {
+            mTextEdit = new NameEdit(this);
+            mTextEdit.setVisibility(View.GONE);
+            mLayout.addView(mTextEdit, new RelativeLayout.LayoutParams(0, 0));
+            getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            View decor = getWindow().getDecorView();
+            decor.getViewTreeObserver().addOnGlobalLayoutListener(() -> updateKeyboardOverlap(null));
+            if (Build.VERSION.SDK_INT >= 30) trackKeyboardAnimation(decor);
+        }
         if (GameConfig.FORWARD_BACK && Build.VERSION.SDK_INT >= 33) unregisterBack = PredictiveBack.register(this);
         if (GameConfig.IMMERSIVE) hideBars();
     }
@@ -93,6 +154,14 @@ public final class GameActivity extends SDLActivity {
     }
 
     private void forwardBack() {
+        updateKeyboardOverlap(null);
+        if (nativeGetHintBoolean("DEF_NAME_INPUT", false) && mTextEdit != null &&
+                (Build.VERSION.SDK_INT >= 30 ? keyboardVisible : keyboardOverlap > 0)) {
+            InputMethodManager ime = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (ime != null) ime.hideSoftInputFromWindow(mTextEdit.getWindowToken(), 0);
+            onNativeScreenKeyboardHidden();
+            return;
+        }
         key(KeyEvent.ACTION_DOWN);
         input.postDelayed(() -> key(KeyEvent.ACTION_UP), 120);
     }

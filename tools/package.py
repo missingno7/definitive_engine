@@ -646,7 +646,7 @@ def apk(cfg, args, build):
         dex.mkdir()
         own_java = [source(cfg["root"], name) for name in android.get("java", [])]
         run(javac, "--release", "8", "-Xlint:-options", "-cp", os.pathsep.join(map(str, (platform, jar))), "-d", classes,
-            *sorted(JAVA.glob("*.java")), generated, *own_java)
+            *sorted((ENGINE / "android/src").rglob("*.java")), generated, *own_java)
         run(java, "-cp", tools / "lib/d8.jar", "com.android.tools.r8.D8", "--min-api", android.get("min_sdk", 21),
             "--lib", platform, "--output", dex, jar, *sorted(classes.rglob("*.class")))
         files["classes.dex"] = dex / "classes.dex"
