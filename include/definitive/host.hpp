@@ -1,8 +1,17 @@
 #pragma once
 #include "diagnostics.hpp"
 #include <algorithm>
+#include <optional>
 
 namespace def {
+// A host can supply an exact sleep after its own pacing and admission
+// decisions. Zero retries immediately. An empty result ends the session.
+template <class Iterate, class Delay>
+void run_host(Iterate iteration, Delay delay) {
+    while (const auto rest = iteration())
+        if (*rest) delay(*rest);
+}
+
 struct Pace {
     bool vsync{};
     int cap{};
@@ -23,13 +32,13 @@ void run_host(Diagnostics& stats, Now now, Delay delay, Poll poll, Suspended sus
               Done done, Pacing pacing) {
     std::uint64_t last = now();
     bool sleeping = suspended(), first = true;
-    for (;;) {
+    run_host([&]() -> std::optional<std::uint64_t> {
         const std::uint64_t start = now();
         const auto cost = stats.cut();
         {
             Measure input(&stats, Phase::input);
             if (!poll())
-                break;
+                return {};
         }
         const bool asleep = suspended();
         const auto elapsed = sleeping || asleep || start < last ? 0 : start - last;
@@ -41,16 +50,17 @@ void run_host(Diagnostics& stats, Now now, Delay delay, Poll poll, Suspended sus
         if (!asleep)
             frame(elapsed);
         if (done())
-            break;
+            return {};
         const auto target = asleep ? 50'000'000ULL : pacing().period_ns();
         if (target) {
             const std::uint64_t end = now();
             const auto spent = end >= start ? end - start : 0;
-            if (spent < target) {
-                Measure idle(&stats, Phase::idle);
-                delay(target - spent);
-            }
+            if (spent < target) return target - spent;
         }
-    }
+        return 0;
+    }, [&](std::uint64_t rest) {
+        Measure idle(&stats, Phase::idle);
+        delay(rest);
+    });
 }
 } // namespace def

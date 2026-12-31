@@ -28,6 +28,14 @@ inline Circle clamp_inside(Circle circle, float width, float height) {
     return circle;
 }
 
+// Offsets are measured from the selected corner. The caller chooses the
+// units and can mirror the resulting layout without changing saved offsets.
+inline Circle anchor(Circle circle, float width, float height, bool right, bool bottom) {
+    if (right) circle.x = width - circle.x;
+    if (bottom) circle.y = height - circle.y;
+    return clamp_inside(circle, width, height);
+}
+
 // Resolve an editable set of circles with deterministic pairwise repulsion. The active mask lets
 // callers retain hidden or temporary controls without treating them as obstacles. Returns false
 // when the requested layout cannot be separated inside the bounds. On failure, centers may have

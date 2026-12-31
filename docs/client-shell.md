@@ -42,3 +42,17 @@ Vlak captures from the SDL software renderer:
 The original Vlak smoke script's editor capture selected the adjacent Touch controls row. The baseline editor image was recorded by selecting the editor row in the old smoke driver.
 
 The Vlak password keyboard and Pre2 desktop settings overlay matched their baseline captures pixel for pixel. Engine tests passed on MinGW and MSVC with SDL enabled. Vlak passed the smoke test and both reference-screen tours. Aladdin passed the app, platform and client tests with the original ROM supplied through the environment.
+
+## Second migration
+
+The shared key catalog carries the HID names and the PC set-1 spellings. Tests of the old tables against the catalog found the same 87 Pre2 names and 97 Aladdin names. The binding editor shares field selection, capture lifetime, menu navigation and bitmap rows. Pre2 keeps its swap and required-menu rules. Aladdin keeps its ability to assign one input to several original controller buttons.
+
+The game shells use the same command-line dispatcher. The host loop can accept an exact sleep request after a client iteration, so Aladdin can still poll between console frame admissions. Pre2 assembles events in its original batch order. Vlak still advances to the input event's timestamp.
+
+Desktop Pre2 builds the scripted self-test and comparison options in `pre2-client-probe`. The console executable retains its check path through `options.txt`. Source counts include the probe code. Aladdin keeps its replay and capture paths in the app target.
+
+The Pre2 desktop settings capture from the probe matched the first migration's capture pixel for pixel. C++ source in the same scopes as above fell from 8,903 to 8,689 lines in Pre2, from 7,307 to 7,232 in Aladdin, and from 1,682 to 1,676 in Vlak. The engine grew from 11,275 to 11,593 lines.
+
+- [Pre2's touch editor](../../pre2/src/app/touch_editor.cpp) still resolves float circle collisions, makes room by moving neighbouring controls, and supports a movable panel. The engine's rectangular editor uses different hit and drag rules. The two games now use common corner projection and circle painting.
+- [Aladdin's touch adapter](../../aladdin/src/app/touch_controls.hpp) keeps button presses pending until their controller group reads them. It still uses fixed touch presets.
+- [Aladdin's loop adapter](../../aladdin/src/shell/main.cpp) still owns replay admission, grouped controller input, and that title's diagnostic trace. Moving those paths between files would leave their source cost intact.

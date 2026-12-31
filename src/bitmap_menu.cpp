@@ -1,7 +1,57 @@
 #include "definitive/bitmap_menu.hpp"
+#include "definitive/binding_editor.hpp"
 
 namespace def {
 using namespace dialog_colour;
+
+namespace {
+constexpr int primary = 15 * 8, secondary = 29 * 8;
+}
+
+void binding_columns(Canvas8& c, Box row) {
+    const int y = row.y + (row.h - 8) / 2;
+    c.text(row.x + 4 + primary, y, "Primary", kMuted, 1, UiDraw::Align::left);
+    c.text(row.x + 4 + secondary, y, "Secondary", kMuted, 1, UiDraw::Align::left);
+}
+
+int binding_row(Canvas8& c, Box row, std::string_view label, std::span<const std::string> values,
+                int selected_slot, bool waiting) {
+    if (values.size() == 1) {
+        return c.setting_row(row, {std::string(label), values.front()}, kText, waiting ? kTitle : kValue,
+                             UiDraw::Align::center, UiDraw::Align::center);
+    }
+    const int y = row.y + (row.h - 8) / 2;
+    c.text(row.x + 4, y, label, kText, 1, UiDraw::Align::left);
+    for (int i = 0; i < 2; ++i) {
+        const auto& value = values[static_cast<std::size_t>(i)];
+        const int at = row.x + 4 + (i == 0 ? primary : secondary);
+        const Box cell{at - 4, row.y + 1, std::min(secondary - primary - 6, row.x + row.w - at), row.h - 2};
+        if (i == selected_slot) c.fill(cell, kTabOn);
+        c.frame(cell, i == selected_slot ? kTitle : 0xFF465270);
+        c.text(at, y, fit_menu_text(value, (cell.w - 6) / 8), value == "-" ? kMuted : kValue);
+    }
+    return row.x + secondary;
+}
+
+Box binding_prompt(Canvas8& c, std::string_view action, BindingDevice device, std::size_t slot,
+                   std::int64_t remaining) {
+    const bool key = device == BindingDevice::keyboard;
+    const auto seconds = std::to_string((remaining + 999'999'999) / 1'000'000'000);
+    const std::string lines[]{std::string(action) + (slot ? ", secondary" : ", primary"),
+                              key ? "Press the new key" : "Press the new gamepad button",
+                              (key ? "Esc or " : "Wait ") + seconds + " s: leave it as it is"};
+    const int w = std::min(c.width() - 4, 8 * 34), h = 86;
+    const Box box{(c.width() - w) / 2, (c.height() - h) / 2, w, h};
+    c.fill(box, kPanel | 0xFF000000u);
+    c.frame(box, kTitle);
+    const std::uint32_t ink[]{kTitle, kText, kMuted};
+    for (int i = 0; i < 3; ++i)
+        c.text(box.x + (w - Canvas8::text_width(lines[i])) / 2, box.y + 10 + 16 * i, lines[i], ink[i]);
+    const Box clear{box.x + w / 2 - 36, box.y + h - 26, 72, 20};
+    c.frame(clear, kBorder);
+    c.text(clear.x + (clear.w - Canvas8::text_width("Clear")) / 2, clear.y + 6, "Clear", kText);
+    return clear;
+}
 
 void BitmapSettingsPanel::draw(Canvas8& c, std::span<const char* const> names, int selected, int most,
                                int height, int max_width, int footer_rows, UiDraw::Align align) {

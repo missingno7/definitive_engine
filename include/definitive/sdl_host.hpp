@@ -6,6 +6,11 @@
 #include <type_traits>
 
 namespace def::sdl {
+inline void separate_pointer_devices() {
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+    SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
+}
+
 // Declare before any SDL device owners so shutdown follows their teardown.
 class Runtime {
 public:

@@ -1,4 +1,6 @@
 #include <definitive/menu.hpp>
+#include <definitive/binding_editor.hpp>
+#include <definitive/key_names.hpp>
 #include <definitive/ui_canvas.hpp>
 
 #include <array>
@@ -45,4 +47,26 @@ int main() {
         commands.setting_row({0, 0, 88, 16}, item, 0xffffffff, 0xffffcc00) != 76 ||
         commands.drawing().size() != 2 || bitmap.publish().argb.empty())
         return 9;
+
+    using enum def::BindingDevice;
+    def::BindingEditor<int> editor;
+    const auto rejected = [](int, std::size_t) { return "Reserved input"; };
+    const auto accepted = [](int, std::size_t) { return ""; };
+    editor.start(1, keyboard, 6);
+    if (editor.input(gamepad, accepted) || editor.waiting() || editor.note().empty()) return 10;
+    editor.start(2, gamepad);
+    if (editor.input(keyboard, accepted) || !editor.waiting() || editor.input(gamepad, rejected) ||
+        !editor.waiting() || editor.note().empty() || editor.input(gamepad, accepted) != 2 || editor.waiting())
+        return 11;
+    editor.start(3, keyboard, 6);
+    editor.tick(6);
+    if (editor.waiting()) return 12;
+
+    // Keypad Up is distinct in HID settings and the same make code in PC settings.
+    const auto* up = def::keyboard::by_usage(82);
+    const auto* keypad = def::keyboard::by_usage(96);
+    if (!up || !keypad || up->pc_make != keypad->pc_make ||
+        std::string_view(keypad->sdl) != "Keypad 8" ||
+        std::string_view(def::keyboard::by_pc(up->pc_make)->legacy) != "up")
+        return 13;
 }
