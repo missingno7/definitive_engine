@@ -114,6 +114,8 @@ public:
     }
     // Hosts reserve essential navigation outside the editable controls.
     int opacity() const { return (editing_ ? draft_style_ : style_).opacity; }
+    bool fixed_stick() const { return (editing_ ? draft_style_ : style_).fixed_stick; }
+    void set_fixed_stick(bool value) { if (editing_) draft_style_.fixed_stick = value; }
     int percent(std::size_t i) const { return (editing_ ? draft_style_ : style_).items.at(i).size; }
     bool hidden(std::size_t i) const { return (editing_ ? draft_style_ : style_).items.at(i).hidden; }
     void set_opacity(int value);
@@ -147,6 +149,7 @@ private:
     struct Style {
         int opacity = 70;
         std::vector<Item> items;
+        bool fixed_stick{};
     };
     Style style_, draft_style_;
     Box area_;

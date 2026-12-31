@@ -1,5 +1,6 @@
 #include "definitive/touch_panel.hpp"
 #include "definitive/settings_menu.hpp"
+#include <cmath>
 
 namespace def {
 using namespace dialog_colour;
@@ -35,8 +36,16 @@ std::optional<int> TouchPanel::at(int x, int y) const {
     return {};
 }
 
-bool TouchPanel::down(float x, float y) {
-    if (!panel_.contains(int(x), int(y))) return false;
+bool TouchPanel::down(float x, float y, float scale, float slop) {
+    lost();
+    down_x_ = x;
+    down_y_ = y;
+    scale_ = scale;
+    slop_ = slop;
+    x /= scale_;
+    y /= scale_;
+    outside_ = !panel_.contains(int(x), int(y));
+    if (outside_) return false;
     pressed_ = at(int(x), int(y));
     moving_ = movable_ && !pressed_;
     grip_x_ = x - dx_;
@@ -44,15 +53,18 @@ bool TouchPanel::down(float x, float y) {
     return true;
 }
 
-void TouchPanel::move(float x, float y) {
+bool TouchPanel::move(float x, float y) {
+    if (!moved_ && std::hypot(x - down_x_, y - down_y_) < slop_) return false;
+    moved_ = true;
     if (moving_) {
-        dx_ = int(x - grip_x_);
-        dy_ = int(y - grip_y_);
+        dx_ = int(x / scale_ - grip_x_);
+        dy_ = int(y / scale_ - grip_y_);
     }
+    return outside_;
 }
 
 std::optional<int> TouchPanel::up(float x, float y) {
-    const auto hit = at(int(x), int(y));
+    const auto hit = at(int(x / scale_), int(y / scale_));
     const auto result = pressed_ == hit ? hit : std::nullopt;
     lost();
     return result;

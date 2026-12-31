@@ -5,6 +5,8 @@
 #include <SDL3/SDL.h>
 #include <array>
 #include <cstddef>
+#include <type_traits>
+#include <vector>
 
 namespace def::sdl {
 
@@ -124,41 +126,66 @@ inline bool init_gamepads() {
     return false;
 }
 
+// Numbered slots have a fixed limit. Zero keeps every connected device,
+// with the caller free to expose SDL's IDs instead of the storage slots.
 template <std::size_t Capacity = 4> class Gamepads {
 public:
     int slot(SDL_JoystickID id) const noexcept {
-        for (std::size_t i = 0; i < Capacity; ++i)
-            if (pads_[i] != nullptr && SDL_GetGamepadID(pads_[i].get()) == id)
+        for (std::size_t i = 0; i < pads_.size(); ++i)
+            if (pads_[i].handle && SDL_GetGamepadID(pads_[i].handle.get()) == id)
                 return static_cast<int>(i);
         return -1;
     }
 
     // Returns the existing slot for duplicate add events, a new slot on
     // success, or -1 when SDL cannot open the device or capacity is exhausted.
-    int connect(SDL_JoystickID id) noexcept {
+    int connect(SDL_JoystickID id) noexcept(Capacity != 0) {
         if (int existing = slot(id); existing >= 0)
             return existing;
-        for (std::size_t i = 0; i < Capacity; ++i) {
-            if (pads_[i] != nullptr)
+        for (std::size_t i = 0; i < pads_.size(); ++i) {
+            if (pads_[i].handle)
                 continue;
-            pads_[i] = open_gamepad(id);
-            return pads_[i] == nullptr ? -1 : static_cast<int>(i);
+            pads_[i].handle = open_gamepad(id);
+            return pads_[i].handle ? static_cast<int>(i) : -1;
+        }
+        if constexpr (Capacity == 0) {
+            if (auto handle = open_gamepad(id)) {
+                pads_.push_back({std::move(handle), {}});
+                return static_cast<int>(pads_.size() - 1);
+            }
         }
         return -1;
     }
 
     // Returns the slot that was closed, or -1 for an unknown device.
     int disconnect(SDL_JoystickID id) noexcept {
+        return disconnect(id, [](int, PadControl, bool) {});
+    }
+
+    template<class Emit> int disconnect(SDL_JoystickID id, Emit emit) {
         const int i = slot(id);
         if (i < 0)
             return -1;
-        pads_[static_cast<std::size_t>(i)].reset();
+        auto& pad = pads_[static_cast<std::size_t>(i)];
+        pad.controls.release([&](PadControl control, bool down) { emit(i, control, down); });
+        pad = {};
         return i;
+    }
+
+    template<class Emit> void digital_event(const SDL_Event& event, Emit emit) {
+        const int i = route(event);
+        if (i < 0) return;
+        auto notify = [&](PadControl control, bool down) { emit(i, control, down); };
+        auto& pad = controls(static_cast<std::size_t>(i));
+        if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION)
+            pad.axis(static_cast<SDL_GamepadAxis>(event.gaxis.axis), event.gaxis.value, notify);
+        else if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || event.type == SDL_EVENT_GAMEPAD_BUTTON_UP)
+            pad.button(static_cast<SDL_GamepadButton>(event.gbutton.button), event.gbutton.down, notify);
     }
 
     // Route once before dispatch to gameplay or menus. Removal returns the
     // former slot so the caller can release only that controller's actions.
-    int route(const SDL_Event& event) noexcept {
+    int route(const SDL_Event& event) noexcept(Capacity != 0) {
         switch (event.type) {
         case SDL_EVENT_GAMEPAD_ADDED:
             return connect(event.gdevice.which);
@@ -174,15 +201,23 @@ public:
         }
     }
 
-    SDL_Gamepad* get(std::size_t i) const noexcept { return i < Capacity ? pads_[i].get() : nullptr; }
+    SDL_Gamepad* get(std::size_t i) const noexcept { return i < pads_.size() ? pads_[i].handle.get() : nullptr; }
+    const char* name(std::size_t i) const noexcept {
+        if (auto* pad = get(i))
+            if (const char* name = SDL_GetGamepadName(pad)) return name;
+        return "?";
+    }
+    DigitalPad& controls(std::size_t i) { return pads_[i].controls; }
+    void clear_controls() { for (auto& pad : pads_) pad.controls = {}; }
     static constexpr std::size_t capacity() noexcept { return Capacity; }
 
     void clear() noexcept {
-        for (auto& pad : pads_) pad.reset();
+        for (auto& pad : pads_) pad = {};
     }
 
 private:
-    std::array<GamepadHandle, Capacity> pads_{};
+    struct Pad { GamepadHandle handle; DigitalPad controls; };
+    std::conditional_t<Capacity == 0, std::vector<Pad>, std::array<Pad, Capacity>> pads_{};
 };
 
 } // namespace def::sdl

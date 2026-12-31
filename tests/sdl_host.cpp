@@ -1,10 +1,48 @@
 #include <definitive/sdl_host.hpp>
 #include <definitive/sdl_paths.hpp>
+#include <definitive/sdl_gamepads.hpp>
+#include <definitive/sdl_data_folder.hpp>
 
 struct Device {
     bool asleep{};
     void suspend(bool value) { asleep = value; }
 };
+
+bool pad_policies() {
+    using namespace def::sdl;
+    if (!init_gamepads()) return false;
+    Gamepads<> slots;
+    Gamepads<0> devices;
+    std::array<SDL_JoystickID, 5> ids{};
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        SDL_VirtualJoystickDesc description;
+        SDL_INIT_INTERFACE(&description);
+        description.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        description.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+        ids[i] = SDL_AttachVirtualJoystick(&description);
+        if (!ids[i] || slots.connect(ids[i]) != (i < slots.capacity() ? static_cast<int>(i) : -1) ||
+            devices.connect(ids[i]) != static_cast<int>(i)) return false;
+    }
+    SDL_Event event{};
+    event.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    event.gbutton.which = ids.back();
+    event.gbutton.button = SDL_GAMEPAD_BUTTON_SOUTH;
+    event.gbutton.down = true;
+    int pressed = 0;
+    const auto emit = [&](int slot, def::PadControl control, bool down) {
+        if (slot == 4 && control == def::PadControl::south && down) ++pressed;
+    };
+    devices.digital_event(event, emit);
+    devices.digital_event(event, emit);
+    bool released_before_close = false;
+    const auto removed = devices.disconnect(ids.back(), [&](int slot, def::PadControl control, bool down) {
+        released_before_close = slot == 4 && !down && control == def::PadControl::south && devices.get(4);
+    });
+    devices.clear();
+    slots.clear();
+    for (const auto id : ids) SDL_DetachVirtualJoystick(id);
+    return pressed == 1 && removed == 4 && released_before_close;
+}
 
 int main() {
     using namespace def::sdl;
@@ -43,10 +81,20 @@ int main() {
     if (!transition.release_input || transition.stop_clock || reasons) return 19;
     if (!SDL_Init(SDL_INIT_VIDEO))
         return 1;
+    if (!pad_policies()) return 20;
     {
         def::sdl::Display display("test", 320, 200, 80, 50, true, SDL_WINDOW_HIDDEN);
         if (display.vsync() || !display.present())
             return 2;
+        const auto preferences = std::filesystem::current_path() / "test-startup-preferences";
+        std::filesystem::create_directories(preferences);
+        const auto picked = preferences / "game-folder.txt";
+        if (write_text_file_atomic(picked, "another game folder").status != TextWriteStatus::Written) return 21;
+        const auto chosen = recover_data_folder("Test game", "Missing test data", preferences,
+            [](const auto& folder) { return folder / "game.dat"; });
+        std::filesystem::remove(picked);
+        std::filesystem::remove(preferences);
+        if (chosen != std::filesystem::path("another game folder") / "game.dat") return 22;
         display.set_window_size(400, 250);
         int width{}, height{};
         display.window_size(width, height);

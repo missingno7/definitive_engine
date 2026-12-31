@@ -9,10 +9,13 @@ public:
     void layout(Box safe, Box panel, bool movable = false);
     void button(int id, Box bounds, std::string label, bool active = false, bool enabled = true, bool action = false);
     Box bounds(int id) const;
-    bool down(float x, float y);
-    void move(float x, float y);
+    // Outside the panel the gesture belongs to the layout. Slop is in input pixels.
+    bool down(float x, float y, float scale = 1, float slop = 0);
+    bool move(float x, float y);
     std::optional<int> up(float x, float y);
-    void lost() { pressed_.reset(); moving_ = false; }
+    bool holding_control() const { return outside_; }
+    bool dragging_control() const { return outside_ && moved_; }
+    void lost() { pressed_.reset(); moving_ = outside_ = moved_ = false; }
     void reset() { lost(); dx_ = dy_ = 0; panel_ = {}; buttons_.clear(); }
     void caption(Box bounds, std::string label, bool highlight = false);
     std::span<const UiDraw> draw();
@@ -30,8 +33,9 @@ private:
     std::vector<Button> buttons_;
     std::vector<UiDraw> captions_, drawing_;
     std::optional<int> pressed_;
-    bool movable_{}, moving_{};
+    bool movable_{}, moving_{}, outside_{}, moved_{};
     int dx_{}, dy_{};
     float grip_x_{}, grip_y_{};
+    float down_x_{}, down_y_{}, scale_ = 1, slop_{};
 };
 } // namespace def
