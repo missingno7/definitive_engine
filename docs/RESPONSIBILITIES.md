@@ -1,0 +1,29 @@
+# Who does what
+
+A game is rules and content. Everything that goes out of it or comes into it is the engine's work. This page decides where new code goes and which copies have to disappear.
+
+| Subject | The game | The engine |
+| --- | --- | --- |
+| Rules | Records, movement, collisions, random numbers, order of events, scores, original faults a player can meet | Nothing. It never writes into rules |
+| Time | How long a step is and what happens in it | Clock, pacing, catching up, sampling between steps |
+| What is seen | Publishes objects and layers each step: identity, place, parts, animation and its phase, order, effect, palette | Draws them, moves them smoothly, scales, crops, widens, replaces them from a pack |
+| What is heard | Says which music plays and which sound starts on which object | Timing, voices, mixing, place, volume, device |
+| Input | Asks for its own actions | Keys, pads, touch, bindings, their editor, dead zones, held and pressed |
+| Menus | The original menus and their flow | The settings pages and their rows, drawn in the game's own menu if it has one, else as an overlay |
+| Settings and files | Its own fields and its original save format | Storage, limits, safe replacement, folders, import of the player's files |
+| Assets | Decodes the original once and declares every item by name | Catalog, packs, export, checks |
+| Devices | Nothing | Window, Android, packages, log, screenshots, diagnostics |
+
+## Rules
+
+1. One subject has one implementation. Two games that need the same thing use the engine. A second version is a fault, also when it is small.
+2. A part moves into the engine together with its first two users, and their copies are deleted in the same change. A part without users is not added.
+3. The engine knows no game: no names, formats, priorities or special cases. If a game needs an exception, it gets a parameter that a second game could use, or keeps the matter to itself.
+4. If a game has to bend its rules or its original picture or sound for a shared part, the part is wrong for it. Say so and leave it in the game.
+5. Data flows one way. Rules publish, the engine presents. Input arrives as actions at the point where the game asks.
+6. Replacements are data of a pack. A better renderer, for example one with 3D models, lights and shadows, is an optional part of the engine behind the same published objects. Games do not notice it.
+7. A shared part is proved by each user's own comparison with its original, with the settings a player has.
+
+## Special things a game keeps
+
+Some effects are part of one game's picture and stay there as a named layer or effect that it publishes: water and its tint in UGH!, the dark with fireflies in Rayman, joined tiles with XOR in Dangerous Dave, the iris in Prehistorik 2. When a second game needs the same effect, rule 2 applies.
