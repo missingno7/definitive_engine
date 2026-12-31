@@ -61,9 +61,21 @@ def read_game(description):
         version = re.search(cfg["cmake_version"], (cfg["root"] / "CMakeLists.txt").read_text())[1]
         major, minor, patch = (int(value) for value in version.split("."))
         cfg.update(version=version, code=major * 10000 + minor * 100 + patch)
-    for spec in cfg["import"]["files"]:
-        if source(Path(), spec[0]).name != spec[0] or not spec[1:]:
-            raise ValueError("Each import needs a plain file name and at least one identity")
+    data = cfg["import"]
+    tree = data.get("tree", False)
+    paths = [spec[0] for spec in data["files"]]
+    if tree and (not paths or data.get("decoder") or len(set(p.upper() for p in paths)) != len(paths)):
+        raise ValueError("Tree import requires distinct paths and no decoder")
+    for pattern in [*data.get("optional", []), *data.get("optional_parent", [])]:
+        if not tree or not re.fullmatch(r"[a-zA-Z0-9_.* /+-]+", pattern) or any(
+                part in ("", ".", "..") for part in pattern.split("/")):
+            raise ValueError(f"Invalid optional import pattern {pattern}")
+    for spec in data["files"]:
+        path = source(Path(), spec[0])
+        if (not tree and PurePosixPath(spec[0]).name != spec[0]) or not spec[1:] or (
+                tree and not re.fullmatch(r"[a-zA-Z0-9_. /+-]+", spec[0])) or any(
+                    part in ("", ".", "..") for part in spec[0].split("/")):
+            raise ValueError(f"Invalid game file path or identity: {path}")
         for size, checksum in spec[1:]:
             if not isinstance(size, int) or size <= 0 or not re.fullmatch("[0-9a-f]{64}|fnv64:[0-9a-f]{16}", checksum):
                 raise ValueError(f"Invalid file identity for {spec[0]}")
@@ -80,6 +92,8 @@ def java_config(cfg, debug, target):
     fields = {
         "LIBRARIES": java_array(["SDL3", *cfg["android"].get("libraries", []), "main"]),
         "ARGUMENTS": java_array(cfg["android"].get("arguments", [])),
+        "OPTIONAL": java_array(data.get("optional", [])),
+        "OPTIONAL_PARENT": java_array(data.get("optional_parent", [])),
         "DESTINATION": json.dumps(data["destination"]),
         "IMPORT_MESSAGE": json.dumps(data["message"]),
         "SLOT_PREFERENCES": json.dumps(data.get("preferences", "")),
@@ -88,7 +102,7 @@ def java_config(cfg, debug, target):
         "PROFILE_FLAG": json.dumps(cfg["android"].get("profile_flag", "")),
         "DEBUG_TRIGGER": json.dumps(debug_start.get("trigger", "")),
     }
-    booleans = {"DEBUG": debug}
+    booleans = {"DEBUG": debug, "TREE": data.get("tree", False)}
     for flag in ("external", "external_fallback", "auto_play", "trust_existing", "other_editions"):
         booleans[flag.upper()] = data.get(flag, False)
     for flag in ("forward_back", "immersive", "native_audio_rate"):
@@ -298,7 +312,7 @@ def inspect_entry(name, path, cfg):
     source(Path(), name)
     if not path.is_file() or path.is_symlink():
         raise ValueError(f"Missing or nonregular package file: {name}")
-    data_names = {spec[0].casefold() for spec in cfg["import"]["files"]}
+    data_names = {PurePosixPath(spec[0]).name.casefold() for spec in cfg["import"]["files"]}
     data_names.update(item.casefold() for item in cfg.get("private_files", []))
     if any(part.casefold() in data_names for part in PurePosixPath(name).parts):
         raise ValueError(f"Game data in package: {name}")
@@ -767,7 +781,8 @@ def import_test(cfg, args, build):
         generated = work / "GameConfig.java"
         java_config(cfg, True, generated)
         decoder = [source(cfg["root"], name) for name in cfg["android"].get("java", [])]
-        run(javac, "-d", work, JAVA / "DataFiles.java", generated, *decoder, ENGINE / "android/test/ImportTest.java")
+        run(javac, "-d", work, JAVA / "DataFiles.java", JAVA / "TreeImport.java", generated, *decoder,
+            ENGINE / "android/test/ImportTest.java")
         expected = [args.test_decoded] if args.test_decoded else []
         run(java, "-cp", work, "definitive.android.ImportTest", args.test_source, work / "import", *expected)
 

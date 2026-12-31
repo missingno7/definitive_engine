@@ -35,6 +35,8 @@ public final class ImportActivity extends Activity {
     private Button documentButton;
     private Button folderButton;
     private Button play;
+    private static volatile String progress;
+    private static long lastProgress;
     private TextView status;
 
     @Override public void onCreate(Bundle state) {
@@ -48,6 +50,11 @@ public final class ImportActivity extends Activity {
         int padding = Math.round(24 * getResources().getDisplayMetrics().density);
         layout.setPadding(padding, padding, padding, padding);
         status = new TextView(this);
+        if (GameConfig.TREE) {
+            status.setMaxLines(8);
+            status.setVerticalScrollBarEnabled(true);
+            status.setMovementMethod(new android.text.method.ScrollingMovementMethod());
+        }
         layout.addView(status);
         documentButton = button(layout, fileset() ? "Choose a ZIP file" : "Choose " + GameConfig.FILES[0].name,
                                 () -> pick(DOCUMENT));
@@ -80,7 +87,7 @@ public final class ImportActivity extends Activity {
     }
 
     private static boolean fileset() {
-        return GameConfig.FILES.length > 1;
+        return GameConfig.TREE || GameConfig.FILES.length > 1;
     }
 
     private void refresh(String detail) {
@@ -92,7 +99,7 @@ public final class ImportActivity extends Activity {
         String prompt = problem != null && problem.isFile()
             ? "The game could not use its files. Choose them again. " + GameConfig.IMPORT_MESSAGE
             : GameConfig.IMPORT_MESSAGE;
-        status.setText(importing ? "Importing game files…" : detail != null ? detail :
+        status.setText(importing ? progress == null ? "Importing game files…" : progress : detail != null ? detail :
                        available ? "Game files are ready." : prompt);
     }
 
@@ -144,6 +151,7 @@ public final class ImportActivity extends Activity {
                 if (external == null) return false;
                 path = new File(external, GameConfig.DESTINATION);
             }
+            if (GameConfig.TREE) return TreeImport.installed(path);
             String[] names = path.list();
             if (names == null) return false;
             Map<String, String> present = new HashMap<>();
@@ -179,6 +187,8 @@ public final class ImportActivity extends Activity {
         if ((request != DOCUMENT && request != FOLDER) || result != RESULT_OK
                 || data == null || data.getData() == null || importing) return;
         Uri uri = data.getData();
+        lastProgress = 0;
+        progress = null;
         importing = true;
         refresh(null);
         IMPORTS.execute(() -> {
@@ -193,6 +203,7 @@ public final class ImportActivity extends Activity {
             String message = detail;
             runOnUiThread(() -> {
                 importing = false;
+                progress = null;
                 ImportActivity active = foreground.get();
                 if (active == null) return;
                 active.refresh(message);
@@ -249,6 +260,10 @@ public final class ImportActivity extends Activity {
                 }
             }
             try (ZipFile zip = new ZipFile(temporary)) {
+                if (GameConfig.TREE) {
+                    install(TreeImport.zipEntries(zip));
+                    return;
+                }
                 Map<String, Map<String, DataFiles.Source>> folders = new LinkedHashMap<>();
                 java.util.Set<String> expected = new java.util.HashSet<>();
                 for (DataFiles.Spec spec : GameConfig.FILES) expected.add(DataFiles.key(spec.name));
@@ -278,7 +293,46 @@ public final class ImportActivity extends Activity {
         }
     }
 
+    private static final class Folder {
+        final String id, prefix;
+        Folder(String id, String prefix) {
+            this.id = id;
+            this.prefix = prefix;
+        }
+    }
+
     private void importTree(Uri tree) throws IOException {
+        if (GameConfig.TREE) {
+            Map<String, DataFiles.Source> entries = new LinkedHashMap<>();
+            ArrayDeque<Folder> pending = new ArrayDeque<>();
+            pending.add(new Folder(DocumentsContract.getTreeDocumentId(tree), ""));
+            java.util.Set<String> visited = new java.util.HashSet<>();
+            while (!pending.isEmpty()) {
+                Folder folder = pending.remove();
+                if (!visited.add(folder.id)) continue;
+                if (visited.size() > 3000 || entries.size() > 20000)
+                    throw new IOException("Choose a smaller folder containing the game files.");
+                Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder.id);
+                try (Cursor cursor = getContentResolver().query(children, new String[]{
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE}, null, null, null)) {
+                    while (cursor != null && cursor.moveToNext()) {
+                        String name = cursor.getString(1);
+                        if (name == null || name.contains("/") || !TreeImport.safePath(name)) continue;
+                        String path = folder.prefix + name;
+                        if (DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(2)))
+                            pending.add(new Folder(cursor.getString(0), path + "/"));
+                        else {
+                            Uri uri = DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0));
+                            entries.putIfAbsent(path, () -> getContentResolver().openInputStream(uri));
+                        }
+                    }
+                }
+            }
+            install(entries);
+            return;
+        }
         ArrayDeque<String> folders = new ArrayDeque<>();
         folders.add(DocumentsContract.getTreeDocumentId(tree));
         String id = DocumentsContract.Document.COLUMN_DOCUMENT_ID;
@@ -303,9 +357,23 @@ public final class ImportActivity extends Activity {
         throw new IOException("No folder contains all the required game files.");
     }
 
+    private void copying(String name, int current, int total) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (total != 0 && current != 1 && now - lastProgress < 100) return;
+        lastProgress = now;
+        progress = total == 0 ? "Importing optional file " + name :
+            "Importing " + current + " of " + total + ": " + name;
+        runOnUiThread(() -> {
+            ImportActivity active = foreground.get();
+            if (importing && active != null) active.refresh(null);
+        });
+    }
+
     private boolean install(Map<String, DataFiles.Source> files) throws IOException {
-        for (DataFiles.Spec spec : GameConfig.FILES) if (!files.containsKey(DataFiles.key(spec.name))) return false;
+        if (!GameConfig.TREE)
+            for (DataFiles.Spec spec : GameConfig.FILES) if (!files.containsKey(DataFiles.key(spec.name))) return false;
         File target = target();
+        if (target == null) throw new IOException("Android could not open app storage.");
         File staged = new File(target.getPath() + ".new");
         File backup = new File(target.getPath() + ".old");
         remove(staged);
@@ -314,7 +382,10 @@ public final class ImportActivity extends Activity {
         }
         remove(backup);
         try {
-            for (DataFiles.Spec spec : GameConfig.FILES) {
+            if (GameConfig.TREE) TreeImport.copy(files, staged, this::copying);
+            else for (int i = 0; i < GameConfig.FILES.length; ++i) {
+                DataFiles.Spec spec = GameConfig.FILES[i];
+                copying(spec.name, i + 1, GameConfig.FILES.length);
                 DataFiles.copy(spec, spec.name, files.get(DataFiles.key(spec.name)), new File(staged, spec.name));
             }
             if (target.exists() && !target.renameTo(backup)) throw new IOException("Cannot save the previous import.");
