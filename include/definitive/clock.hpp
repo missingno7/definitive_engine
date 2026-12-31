@@ -9,16 +9,18 @@ namespace def {
 // Incremental conversion avoids rounding each host frame independently.
 class Clock {
 public:
-    Clock(std::uint32_t numerator, std::uint32_t denominator = 1)
-        : rate_(numerator), divisor_(1'000'000'000ULL * denominator) {
-        if (!rate_ || !denominator)
+    Clock(std::uint32_t numerator, std::uint32_t denominator = 1,
+          std::uint32_t units_per_second = 1'000'000'000)
+        : rate_(numerator), divisor_(std::uint64_t(units_per_second) * denominator) {
+        if (!rate_ || !divisor_)
             throw std::invalid_argument("invalid clock rate");
     }
 
     Tick target() const { return target_; }
     // Interpolate published poses with the same remainder that drives simulation.
     double fraction() const { return double(remainder_) / double(divisor_); }
-    Tick advance_ns(std::uint64_t elapsed) {
+    Tick advance_ns(std::uint64_t elapsed) { return advance_units(elapsed); }
+    Tick advance_units(std::uint64_t elapsed) {
         // Chunk at the largest interval for which remainder + rate * ns fits.
         auto target = target_;
         auto rest = remainder_;

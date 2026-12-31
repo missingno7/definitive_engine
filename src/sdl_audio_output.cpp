@@ -268,4 +268,63 @@ void AudioOutput::report(Diagnostics& diagnostics) const {
     diagnostics.audio_clears = impl_->stats.clears;
 }
 
+SoundOutput::SoundOutput(SoundOutputConfig config)
+    : output_(config.device),
+      queue_(output_.available() ? std::size_t(output_.sample_rate())
+                                  : std::max({config.target_frames, config.period_frames, std::size_t(1)}),
+             config.target_frames, config.period_frames),
+      quiet_(config.quiet_threshold), trim_(config.trim), paused_(config.device.start_paused) {}
+
+bool SoundOutput::push(std::span<const float> pcm) {
+    if (paused_ || suspended_ || pcm.empty())
+        return true;
+    const auto depth = output_.try_queued_frames();
+    if (!depth)
+        return false;
+    const auto lanes = output_.channels();
+    if (queue_.write(*depth, pcm, lanes, lanes, quiet_, queued_, stats_) && !output_.clear())
+        return false;
+    // Positive trim increases consumption without changing any source samples.
+    if (trim_ && !output_.set_frequency_ratio(1.f + stats_.trim / 1'000'000.f))
+        return false;
+    return output_.queue(queued_);
+}
+
+bool SoundOutput::push(std::span<const Stereo> pcm) {
+    static_assert(sizeof(Stereo) == 2 * sizeof(float));
+    if (channels() != 2)
+        return false;
+    // Copy through SDL's float-input contract. Stereo still exposes named lanes.
+    queued_stereo_.resize(pcm.size() * 2);
+    for (std::size_t i = 0; i < pcm.size(); ++i) {
+        queued_stereo_[2 * i] = pcm[i].left;
+        queued_stereo_[2 * i + 1] = pcm[i].right;
+    }
+    return push(std::span<const float>(queued_stereo_));
+}
+
+bool SoundOutput::reset() {
+    queue_.reset();
+    stats_.trim = 0;
+    return !available() || (output_.clear() && (!trim_ || output_.set_frequency_ratio(1)));
+}
+
+bool SoundOutput::pause(bool paused) {
+    if (paused == paused_)
+        return true;
+    if (available() && !output_.pause(paused))
+        return false;
+    paused_ = paused;
+    return !paused || reset();
+}
+
+void SoundOutput::suspend(bool suspended) {
+    if (suspended == suspended_)
+        return;
+    suspended_ = suspended;
+    output_.suspend(suspended);
+    if (suspended)
+        reset();
+}
+
 } // namespace def::sdl

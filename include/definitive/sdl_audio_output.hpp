@@ -6,6 +6,7 @@
 #include <optional>
 #include <span>
 
+#include <definitive/audio_queue.hpp>
 #include <definitive/diagnostics.hpp>
 #include <definitive/media.hpp>
 #include <definitive/spatial_audio.hpp>
@@ -67,6 +68,43 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
+};
+
+struct SoundOutputConfig {
+    AudioOutputConfig device;
+    std::size_t target_frames;
+    std::size_t period_frames;
+    float quiet_threshold = 1e-6f;
+    bool trim = true;
+};
+
+// Playback controller for interleaved, already routed PCM from a SoundStream.
+// Device recovery and rate trim do not feed back into the logical timeline.
+class SoundOutput {
+public:
+    explicit SoundOutput(SoundOutputConfig config);
+    bool available() const { return output_.available(); }
+    std::span<const Speaker> speaker_layout() const { return output_.speaker_layout(); }
+    int channels() const { return output_.channels(); }
+    int sample_rate() const { return output_.sample_rate(); }
+    std::size_t queued_frames() const { return output_.queued_frames(); }
+    AudioOutputStats stats() const { return output_.stats(); }
+    const QueueStats& queue_stats() const { return stats_; }
+    void report(Diagnostics& diagnostics) const { output_.report(diagnostics); }
+
+    bool push(std::span<const float> pcm);
+    bool push(std::span<const Stereo> pcm);
+    bool reset();
+    bool pause(bool paused);
+    void suspend(bool suspended);
+
+private:
+    AudioOutput output_;
+    AudioQueue queue_;
+    QueueStats stats_;
+    std::vector<float> queued_, queued_stereo_;
+    float quiet_;
+    bool trim_, paused_, suspended_ = false;
 };
 
 } // namespace def::sdl

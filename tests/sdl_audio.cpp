@@ -74,6 +74,22 @@ int main() {
             missing.set_frequency_ratio(1.0f) || missing.stats().queue_samples)
             return 17;
     }
+    {
+        def::sdl::SoundOutput sound({{48000, 4, true, 0}, 1200, 480});
+        std::array<float, 480 * 4> quad{};
+        quad[3] = .25f;
+        if (!sound.available() || !sound.push(quad) || sound.stats().pushes != 0 ||
+            !sound.pause(false) || !sound.push(quad) || sound.stats().pushed_frames != 1680)
+            return 18;
+        sound.suspend(true);
+        if (!sound.push(quad) || sound.stats().pushes != 1 || sound.queued_frames() != 0)
+            return 19;
+        if (!sound.pause(true))
+            return 20;
+        sound.suspend(false);
+        if (!sound.push(quad) || sound.stats().pushes != 1 || !sound.reset())
+            return 21;
+    }
     SDL_Quit();
     std::cout << "SDL PCM queue ok\n";
     return 0;

@@ -198,6 +198,8 @@ Collision helpers are optional. Vlak checks board occupancy, Dave combines tile 
 
 ## 4. Audio
 
+[Sound migration](sound-migration.md) records the current stream, source and device APIs, the first client integrations and the reference checks for the next clients.
+
 ### Play by cue
 
 A gameplay programmer should be able to request `play(click)` or `play(click, options)`. The game supplies a cue ID and optional parameters. Its current simulation boundary supplies the timestamp and ordinal. The caller does not select a decoder, path, sample buffer, output channel or device. A game can also publish a domain event that its presentation adapter translates to a cue.

@@ -6,11 +6,15 @@ Include `definitive/opl3.hpp` and own a `def::Opl3` at the output rate. `write` 
 
 ## UGH migration
 
+The shared OPL3 integration is already present in `port/sdl/audio.cpp`. See [the sound migration](sound-migration.md#ugh) for the next step from that integration to the shared stream.
+
 Enable the option before adding the engine and link `def::opl3` in the SDL desktop and Android targets. In `port/sdl/backend.h` and `port/sdl/audio.c`, replace the by-value `opl3_chip` with an owned `def::Opl3` behind the existing C service interface. A small C++ audio adapter can retain that interface. Construct the chip at 48 kHz and destroy it with the backend. Replace the chip-wide `memset` with explicit initialization of the remaining service state. Keep the buffered write, elapsed-time remainder, register diagnostics and stereo push callback. Drop the chip linker input from video or input tests that only included the old header through `backend.h`.
 
 Delete `third_party/nuked-opl3/` once the SDL adapter uses the shared target. Update desktop post-build packaging, `android/app/build.gradle`, `GameActivity.java`, `android/README.md` and `THIRD_PARTY.md` for the new runtime library name and engine source location. Keep `UGH_CAPTURE_OPL=1` in the verification backend. It records service traffic and does not need the desktop chip implementation.
 
 ## Overkill migration
+
+The OPL3 integration and shared sound stream are in use. See [the sound migration](sound-migration.md#overkill) for the current routing and exactness checks.
 
 Enable the option and link `def::opl3` in `ok_client`. Replace `ok::OplChip` with `def::Opl3` at the existing output rate, use `write` for the buffered events and call `render_stereo` at the same boundaries in `src/rules_audio.hpp` and the live client. Keep the existing stereo-to-float sum and clock scheduling so sample rounding and event order remain the same. A client can explicitly reassert register `0x105` with `Write::immediate` if it retains that startup write.
 
