@@ -1,3 +1,5 @@
+include("${CMAKE_CURRENT_LIST_DIR}/Runtime.cmake")
+
 # Opt in per executable. The headless library does not discover SDL or fonts.
 function(def_overlay target)
     find_package(SDL3 3.2 CONFIG REQUIRED)
@@ -24,8 +26,7 @@ function(def_overlay target)
             endif()
         endforeach()
     endif()
-    add_custom_command(TARGET ${target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E
-        copy_if_different ${resources} "$<TARGET_FILE_DIR:${target}>" VERBATIM)
+    def_runtime(${target} ${resources})
     if("INSTALL" IN_LIST ARGN)
         install(FILES ${resources} DESTINATION .)
     endif()

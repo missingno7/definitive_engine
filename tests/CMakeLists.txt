@@ -31,8 +31,7 @@ if(DEF_BUILD_SDL)
         add_executable(${module}_tests ${module}.cpp)
         target_link_libraries(${module}_tests PRIVATE def::engine SDL3::SDL3)
         if(WIN32 AND TARGET SDL3::SDL3-shared)
-            add_custom_command(TARGET ${module}_tests POST_BUILD COMMAND ${CMAKE_COMMAND} -E
-                copy_if_different "$<TARGET_FILE:SDL3::SDL3-shared>" "$<TARGET_FILE_DIR:${module}_tests>")
+            def_runtime(${module}_tests "$<TARGET_FILE:SDL3::SDL3-shared>")
         endif()
         add_test(NAME ${module} COMMAND ${module}_tests)
         set_tests_properties(${module} PROPERTIES TIMEOUT 15 ENVIRONMENT
