@@ -1,11 +1,37 @@
 #pragma once
 #include "diagnostics.hpp"
 #include "framebuffer.hpp"
+#include "png.hpp"
 #include "sdl_bitmap_overlay.hpp"
 #include "sdl_picture.hpp"
+#include <cstring>
 #include <vector>
 
 namespace def::sdl {
+// Read the current render target before swapping. Use the surface pitch,
+// which can differ from the packed stride expected by XrgbFrame and PNG.
+inline XrgbFrame read_frame(SDL_Renderer* renderer, std::vector<std::uint32_t>& pixels) {
+    using Surface = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>;
+    const Surface read(SDL_RenderReadPixels(renderer, nullptr), SDL_DestroySurface);
+    if (!read) return {};
+    const Surface rgb(SDL_ConvertSurface(read.get(), SDL_PIXELFORMAT_XRGB8888), SDL_DestroySurface);
+    if (!rgb) return {};
+    const auto width = static_cast<std::size_t>(rgb->w);
+    const auto stride = width * sizeof(std::uint32_t);
+    pixels.resize(width * static_cast<std::size_t>(rgb->h));
+    for (int y = 0; y < rgb->h; ++y) {
+        std::memcpy(pixels.data() + std::size_t(y) * width,
+                    static_cast<const char*>(rgb->pixels) + std::ptrdiff_t(y) * rgb->pitch, stride);
+    }
+    return {rgb->w, rgb->h, pixels};
+}
+
+inline bool capture_png(SDL_Renderer* renderer, const std::filesystem::path& path) {
+    std::vector<std::uint32_t> pixels;
+    const auto frame = read_frame(renderer, pixels);
+    return frame.width > 0 && write_png(path, frame.width, frame.height, frame.xrgb);
+}
+
 // Draw into the current output. Leave the final swap to the caller so it
 // can paint commands, add diagnostics or read back the completed picture.
 class FramePresenter {

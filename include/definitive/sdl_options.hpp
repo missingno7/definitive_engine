@@ -27,6 +27,7 @@ class Options {
 public:
     void reset() { cursor_ = {}; enabled_.clear(); }
     int selected() const { return cursor_.row; }
+    Box row_bounds(int row) const { return cell(row); }
     void layout(Box safe, int rows) {
         count_ = rows;
         cursor_.reveal(rows, rows);
@@ -162,6 +163,7 @@ public:
         int tab{}, row{}, direction{1};
     };
     void open(int initial_tab = 0) { select_tab(std::max(initial_tab, 0)); }
+    void cancel_capture() { waiting_ = invalid_ = false; }
     bool waiting() const { return waiting_; }
     int tab() const { return tab_; }
     int column() const { return column_; }

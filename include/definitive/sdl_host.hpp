@@ -6,6 +6,18 @@
 #include <type_traits>
 
 namespace def::sdl {
+// Declare before any SDL device owners so shutdown follows their teardown.
+class Runtime {
+public:
+    explicit Runtime(SDL_InitFlags flags, const char* name = nullptr) {
+        if (name) SDL_SetHint(SDL_HINT_APP_NAME, name);
+        if (!SDL_Init(flags)) throw std::runtime_error(SDL_GetError());
+    }
+    Runtime(const Runtime&) = delete;
+    Runtime& operator=(const Runtime&) = delete;
+    ~Runtime() { SDL_Quit(); }
+};
+
 enum class AppEvent { other, quit, focus_lost, focus_gained, suspended, resumed, reset };
 inline AppEvent app_event(Uint32 type) {
     switch (type) {
@@ -62,6 +74,8 @@ public:
     }
     SDL_Window* window() const { return window_.get(); }
     SDL_Renderer* renderer() const { return renderer_.get(); }
+    bool fullscreen() const { return (SDL_GetWindowFlags(window()) & SDL_WINDOW_FULLSCREEN) != 0; }
+    bool set_fullscreen(bool on) { return fullscreen(window(), on); }
     void window_size(int& width, int& height) const {
         width = height = 0;
         SDL_GetWindowSizeInPixels(window(), &width, &height);

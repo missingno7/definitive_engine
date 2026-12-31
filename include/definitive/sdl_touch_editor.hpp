@@ -4,6 +4,7 @@
 #include <definitive/sdl_actions.hpp>
 #include <definitive/sdl_overlay.hpp>
 #include <definitive/sdl_pointer.hpp>
+#include <definitive/touch.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -21,6 +22,8 @@ namespace def::sdl {
 // The host owns persistence and projects TouchLayout before drawing and input.
 class TouchEditor {
 public:
+    enum class Action { smaller, larger, opacity_down, opacity_up, mirror, toggle, reset, apply, cancel };
+
     explicit TouchEditor(std::optional<std::size_t> dpad = {},
                          std::optional<std::pair<std::size_t, std::size_t>> mirror_pair = {})
         : dpad_(dpad), mirror_pair_(mirror_pair) {}
@@ -57,15 +60,16 @@ public:
                 draw_dpad(ui, b, ink);
             else {
                 const int pad = b.w / 12;
-                ui.text({b.x + pad, b.y + 2, b.w - 2 * pad, b.h}, labels[i], std::max(10, b.h / 4),
+                ui.text({b.x + pad, b.y + 2, b.w - 2 * pad, b.h}, labels[i], std::max(10, b.h / 3),
                         {0, 0, 0, ink});
-                ui.text({b.x + pad, b.y, b.w - 2 * pad, b.h}, labels[i], std::max(10, b.h / 4),
+                ui.text({b.x + pad, b.y, b.w - 2 * pad, b.h}, labels[i], std::max(10, b.h / 3),
                         {247, 250, 255, ink});
             }
             if (layout.editing()) {
                 auto status =
                     layout.hidden(i) ? std::string("Hidden") : std::to_string(layout.percent(i)) + "%";
-                ui.text({b.x, b.y + b.h * 3 / 4, b.w, b.h / 6}, status, b.h / 8, {250, 221, 136, 255});
+                ui.text({b.x, b.y + b.h * 3 / 4, b.w, b.h / 6}, status, std::max(10, b.h / 6),
+                        {250, 221, 136, 255});
             }
         }
         if (layout.editing())
@@ -78,28 +82,21 @@ public:
         if (!layout.editing())
             return false;
         if (event.phase == Phase::cancel) {
-            if (pointer_id_ && *pointer_id_ == event.id) {
-                layout.lost();
-                pointer_id_.reset();
-                toolbar_action_.reset();
-            }
+            if (pointer_.owns(event.id, event.finger)) lost(layout);
             return false;
         }
         if (event.phase == Phase::down) {
-            if (pointer_id_)
-                return false;
-            pointer_id_ = event.id;
-
+            if (!pointer_.acquire(event.id, event.finger)) return false;
             toolbar_action_ = action_at(event.x, event.y, safe_);
             selected_ = toolbar_action_ ? selected_ : layout.screen_hit(event.x, event.y);
             if (!toolbar_action_ && !layout.screen_grab(event.id, event.x, event.y)) {
-                pointer_id_.reset();
+                pointer_.cancel();
                 selected_.reset();
                 return false;
             }
             return false;
         }
-        if (!pointer_id_ || *pointer_id_ != event.id)
+        if (!pointer_.owns(event.id, event.finger))
             return false;
         if (event.phase == Phase::move) {
             if (!toolbar_action_)
@@ -116,19 +113,33 @@ public:
         } else {
             layout.release(event.id);
         }
-        pointer_id_.reset();
+        pointer_.cancel();
         toolbar_action_.reset();
         return apply;
     }
 
     void safe_area(Box value) { safe_ = value; }
+    void select(std::size_t i) { selected_ = i; }
+    void select_next(const TouchLayout& layout) {
+        if (!layout.boxes().empty())
+            selected_ = selected_ ? (*selected_ + 1) % layout.boxes().size() : 0;
+    }
+    void lost(TouchLayout& layout) {
+        layout.lost();
+        pointer_.cancel();
+        toolbar_action_.reset();
+    }
+    Box tool_bounds(Action action) const {
+        for (const auto& [id, bounds] : buttons(safe_))
+            if (id == action) return bounds;
+        return {};
+    }
 
 private:
-    enum class Action { smaller, larger, opacity_down, opacity_up, mirror, toggle, reset, apply, cancel };
     std::optional<std::size_t> dpad_;
     std::optional<std::pair<std::size_t, std::size_t>> mirror_pair_;
     Box safe_{};
-    std::optional<std::uint64_t> pointer_id_;
+    PointerCapture pointer_;
     std::optional<Action> toolbar_action_;
     std::optional<std::size_t> selected_;
 
@@ -160,6 +171,7 @@ private:
                 return action;
         return {};
     }
+public:
     bool activate(TouchLayout& layout, Action action) {
         auto hit = selected_;
         if (action == Action::apply) {
@@ -193,6 +205,7 @@ private:
 
         return false;
     }
+private:
     static void draw_dpad(Overlay& ui, Box b, Uint8 ink) {
         const int unit = std::max(1, std::min(b.w, b.h) / 4);
         const int cx = b.x + b.w / 2, cy = b.y + b.h / 2, t = std::max(1, unit / 3);

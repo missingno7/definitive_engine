@@ -12,6 +12,10 @@ struct Circle {
     float radius = 0;
 };
 
+inline bool contains(Circle circle, float x, float y, float reach = 1.33f) {
+    return std::hypot(x - circle.x, y - circle.y) <= reach * circle.radius;
+}
+
 inline bool overlaps(Circle a, Circle b) {
     const float dx = a.x - b.x;
     const float dy = a.y - b.y;

@@ -155,9 +155,6 @@ private:
         bool tapped = false;
     };
 
-    static bool contains(Circle circle, float x, float y, float scale) {
-        return std::hypot(x - circle.x, y - circle.y) <= scale * circle.radius;
-    }
     int find(std::uint64_t id) const {
         for (std::size_t i = 0; i < fingers_.size(); ++i)
             if (fingers_[i].used && fingers_[i].id == id)

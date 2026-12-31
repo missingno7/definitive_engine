@@ -9,15 +9,18 @@ namespace def {
 // release events so another finger cannot complete or cancel the first one.
 class PointerCapture {
 public:
-    bool acquire(std::uint64_t id) {
+    bool acquire(std::uint64_t id, bool finger = false) {
         if (owner_)
             return false;
         owner_ = id;
+        finger_ = finger;
         return true;
     }
-    bool owns(std::uint64_t id) const { return owner_ && *owner_ == id; }
-    bool release(std::uint64_t id) {
-        if (!owns(id))
+    bool owns(std::uint64_t id, bool finger = false) const {
+        return owner_ && *owner_ == id && finger_ == finger;
+    }
+    bool release(std::uint64_t id, bool finger = false) {
+        if (!owns(id, finger))
             return false;
         owner_.reset();
         return true;
@@ -27,6 +30,7 @@ public:
 
 private:
     std::optional<std::uint64_t> owner_;
+    bool finger_{};
 };
 
 } // namespace def

@@ -118,6 +118,16 @@ public:
     ActionBinding binding(std::size_t i) const {
         return {defaults_.at(i).label, keys_[i][0], keys_[i][1], buttons_[i][0], buttons_[i][1]};
     }
+    // Games that consume ordered commands can look up each physical event
+    // directly, without merging it with other held inputs.
+    std::optional<Action> lookup(SDL_Scancode key) const {
+        const auto row = action_for(keys_, key, SDL_SCANCODE_UNKNOWN);
+        return row ? std::optional(static_cast<Action>(*row)) : std::nullopt;
+    }
+    std::optional<Action> lookup(SDL_GamepadButton button) const {
+        const auto row = action_for(buttons_, button, SDL_GAMEPAD_BUTTON_INVALID);
+        return row ? std::optional(static_cast<Action>(*row)) : std::nullopt;
+    }
     bool bind(std::size_t i, std::size_t slot, SDL_Scancode key) {
         if (key <= SDL_SCANCODE_UNKNOWN || key >= SDL_SCANCODE_COUNT ||
             !rebind(keys_, i, slot, key, SDL_SCANCODE_UNKNOWN))
