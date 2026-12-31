@@ -95,8 +95,15 @@ public:
                                 !SDL_RenderFillRect(renderer_, &dst))
                                 throw std::runtime_error(SDL_GetError());
                         }
-                        if (tile.connection)
+                        const auto record = [](const PackItem* item) {
+                            if (!item) return;
+                            PackUsage::record(item->binding, PackUse::requested);
+                            PackUsage::record(item->binding, PackUse::drawn);
+                        };
+                        if (tile.connection) {
                             part(*tile.connection, dst, 1, 1, 0, 0, skip, count, cell_size, false, 255, palette);
+                            record(tile.connection_item);
+                        }
                         if (tile.surface && !tile.surface->frames.empty()) {
                             const auto& item = *tile.surface;
                             const auto* frame = pack_frame(&item, pack_animation(item, seconds, 0));
@@ -106,10 +113,13 @@ public:
                                 const int ty = tile.repeat ? tile.row % h : tile.row;
                                 part(*frame, dst, w, h, tx, ty, skip, count, cell_size, tile.mirror,
                                      tile.opacity, palette);
+                                record(tile.surface);
                             }
                         }
-                        if (tile.border)
+                        if (tile.border) {
                             part(*tile.border, dst, 1, 1, 0, 0, skip, count, cell_size, false, tile.opacity, palette);
+                            record(tile.border_item);
+                        }
                     }
                 }
                 first += count;

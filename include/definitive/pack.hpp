@@ -74,6 +74,26 @@ private:
     std::map<std::string, std::uint64_t, std::less<>> names_;
 };
 
+enum class PackUse { requested, drawn, played };
+
+// An opt-in capture covers one presentation run, including its audio worker.
+// Registering textures or enumerating the catalog must not count as a request.
+class PackUsage {
+public:
+    PackUsage();
+    ~PackUsage();
+    PackUsage(const PackUsage&) = delete;
+    PackUsage& operator=(const PackUsage&) = delete;
+
+    static bool active();
+    static void record(std::uint64_t binding, PackUse use);
+    void report(std::ostream& out, const PackCatalog& catalog) const;
+    void report(const std::filesystem::path& path, const PackCatalog& catalog) const;
+
+private:
+    std::map<std::uint64_t, std::array<std::uint64_t, 3>> counts_;
+};
+
 enum class PackStatus { replaced, identical, missing, invalid, unknown };
 struct PackEntryCheck {
     std::string name;
@@ -120,6 +140,10 @@ using PackImageReader = std::function<std::vector<Color>(const std::filesystem::
 PackLayer load_pack(const PackCatalog& base, const std::filesystem::path& directory,
                     const PackImageReader& read_image);
 const PackItem* pack_replacement(std::span<const PackLayer> layers, std::uint64_t binding);
+inline const PackItem* request_pack(std::span<const PackLayer> layers, std::uint64_t binding) {
+    PackUsage::record(binding, PackUse::requested);
+    return pack_replacement(layers, binding);
+}
 std::optional<AnimationPhase> pack_animation(const PackItem& item, double seconds, std::uint64_t place);
 const Image* pack_frame(const PackItem* item, std::optional<AnimationPhase> phase = {});
 
@@ -134,13 +158,17 @@ public:
     bool empty() const { return layers_.empty(); }
 
     const Image* frame(std::uint64_t asset, double width, double height, std::optional<AnimationPhase> phase,
-                       double seconds, std::uint64_t place) const {
+                       double seconds, std::uint64_t place, std::uint64_t* selected = nullptr) const {
         if (phase) {
-            const auto* clip = replacement(phase->clip);
+            const auto* clip = request_pack(layers_, phase->clip);
             if (clip && clip->width == width && clip->height == height)
-                if (const auto* art = pack_frame(clip, phase)) return art;
+                if (const auto* art = pack_frame(clip, phase)) {
+                    if (selected) *selected = phase->clip;
+                    return art;
+                }
         }
-        const auto* item = replacement(asset);
+        const auto* item = request_pack(layers_, asset);
+        if (selected) *selected = asset;
         return pack_frame(item, item ? pack_animation(*item, seconds, place) : std::nullopt);
     }
 

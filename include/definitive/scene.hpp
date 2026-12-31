@@ -9,6 +9,7 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -170,6 +171,9 @@ struct VisualObject {
     // Replacement ownership does not imply attachment or shared effects.
     std::optional<VisualId> owner{};
     std::optional<VisualExtent> extent{};
+    std::string_view role{}; // static name of the object's presentation role
+    std::uint64_t authored{}; // optional level record, independent of render-slot lifetime
+    bool mirrored{};
     VisualId visual_owner() const { return owner.value_or(id); }
 };
 
@@ -263,6 +267,9 @@ struct PresentedObject {
     std::optional<VisualId> owner{};
     std::optional<VisualExtent> extent{};
     std::optional<VisualId> parent{}; // attachment identity, position is already resolved
+    std::string_view role{};
+    std::uint64_t authored{};
+    bool mirrored{};
     VisualId visual_owner() const { return owner.value_or(id); }
 };
 
@@ -279,7 +286,8 @@ SceneSample resolve_scene(const SceneSnapshot& current, Point2 camera, Sample sa
     out.objects.reserve(current.objects().size());
     for (const auto& object : current.objects()) {
         out.objects.push_back({object.id, object.asset, object.size, object.position, object.animation,
-                               object.effect, object.effect_phase, object.owner, object.extent, object.parent});
+                               object.effect, object.effect_phase, object.owner, object.extent, object.parent,
+                               object.role, object.authored, object.mirrored});
         sample(object, out.objects.back());
     }
     std::vector<unsigned char> done(current.objects().size());

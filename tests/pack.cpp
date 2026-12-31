@@ -3,6 +3,7 @@
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 
 #define CHECK(expr) do { if (!(expr)) throw std::runtime_error(#expr); } while (0)
 
@@ -62,6 +63,21 @@ int main() try {
     CHECK(!def::TerrainResolver::connection(tile, 2, 0, {}));
     CHECK(!def::TerrainResolver::connection(tile, 1, 0, {std::uint64_t{1}, {}, {}, {}}));
     CHECK(tile.tile_variants[0].image->pixel(0, 0) == changed);
+    {
+        def::PackUsage usage;
+        const auto layers = std::span(&layer, 1);
+        CHECK(def::pack_replacement(layers, 1) == nullptr);
+        CHECK(def::request_pack(layers, 2) == nullptr);
+        CHECK(def::request_pack(layers, 3) == &tile);
+        def::PackUsage::record(3, def::PackUse::drawn);
+        def::PackUsage::record(4, def::PackUse::played);
+        std::ostringstream result;
+        usage.report(result, catalog);
+        CHECK(result.str() == "name\tkind\trequested\tdrawn\tplayed\n"
+            "tile/1\ttile\t0\t0\t0\ntile/2\ttile\t1\t0\t0\n"
+            "tile/3\ttile\t1\t1\t0\ntile/4\ttile\t0\t0\t1\n");
+    }
+    CHECK(!def::PackUsage::active());
 
     auto terrain = layer;
     for (const auto key : {5u, 6u, 7u, 8u}) {

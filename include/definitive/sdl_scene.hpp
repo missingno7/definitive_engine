@@ -1,6 +1,7 @@
 #pragma once
 #include "inspection.hpp"
 #include "overlay.hpp"
+#include "pack.hpp"
 #include "scene.hpp"
 #include "sdl_picture.hpp"
 #include "tiles.hpp"
@@ -75,6 +76,7 @@ using EffectTrigger = std::variant<SpriteEffect, EffectKind>;
 struct EffectStrip {
     EffectTrigger effect;
     std::vector<std::shared_ptr<const Image>> frames;
+    std::optional<std::uint64_t> pack_binding{};
 };
 
 struct ClipBinding {
@@ -97,6 +99,7 @@ class SceneRenderer {
         Filter filter{};
         bool dirty{};
         std::unique_ptr<Picture> silhouette{};
+        std::optional<std::uint64_t> pack_binding{};
     };
     template <class T> struct Variants {
         T base;
@@ -120,6 +123,7 @@ class SceneRenderer {
     std::unordered_map<std::uint64_t, Variants<Entry>> entries_;
     std::unordered_map<std::uint64_t, Clip> clips_;
     std::unordered_map<std::uint64_t, Entry> extents_;
+    std::map<std::uint64_t, std::map<EffectTrigger, std::uint64_t>> pack_effects_;
     std::vector<Color> palette_;
     SpriteInks inks_;
 
@@ -290,6 +294,12 @@ public:
         entries_.insert_or_assign(id, Variants<Entry>{{std::move(sprite), {}, {}}});
     }
     bool contains(std::uint64_t id) const { return entries_.contains(id); }
+    void track_pack_image(std::uint64_t id, std::uint64_t binding) {
+        entries_.at(id).base.pack_binding = binding;
+    }
+    void track_pack_effect(std::uint64_t clip, EffectTrigger effect, std::uint64_t binding) {
+        pack_effects_[clip].emplace(effect, binding);
+    }
     // Resolve the HD image or clip for a single part before composing
     // indexed pixels. Whole-object suppression requires the entire scene.
     bool has_part_replacement(const PresentedObject& part) {
@@ -331,7 +341,8 @@ public:
             return false;
         decltype(clips_) pending;
         for (const auto& [id, width, height, frames, timeline, effects] : bindings) {
-            auto load = [&](const auto& source, std::vector<Entry>& target) {
+            auto load = [&](const auto& source, std::vector<Entry>& target,
+                            std::optional<std::uint64_t> pack_binding) {
                 if (source.empty() || source.size() > 1024 || !source.front())
                     return false;
                 const auto w = source.front()->width(), h = source.front()->height();
@@ -342,17 +353,19 @@ public:
                     if (!frame || frame->width() != w || frame->height() != h)
                         return false;
                     target.push_back({{frame, width, height, 0, 0}, frame, {}});
+                    target.back().pack_binding = pack_binding;
                 }
                 return true;
             };
             auto [it, added] = pending.try_emplace(id, Clip{timeline, {}});
             auto& strips = it->second.strips;
-            if (!added || width <= 0 || height <= 0 || !load(frames, strips.base))
+            if (!added || width <= 0 || height <= 0 || !load(frames, strips.base, id))
                 return false;
             for (const auto& variant : effects) {
                 const auto effect = variant.effect;
                 if (effect == EffectTrigger{SpriteEffect::Normal} ||
-                    strips.authored.contains(effect) || !load(variant.frames, strips.authored[effect]))
+                    strips.authored.contains(effect) ||
+                    !load(variant.frames, strips.authored[effect], variant.pack_binding))
                     return false;
             }
         }
@@ -400,7 +413,8 @@ public:
                 }
         }
         SDL_Rect clip{};
-        const bool clipped = inspection && SDL_RenderClipEnabled(renderer_);
+        const bool audit = PackUsage::active();
+        const bool clipped = (inspection || audit) && SDL_RenderClipEnabled(renderer_);
         if (clipped && !SDL_GetRenderClipRect(renderer_, &clip))
             throw std::runtime_error(SDL_GetError());
         for (const auto& item : scene.objects) {
@@ -414,6 +428,23 @@ public:
             }
             auto effect = item.effect;
             auto size = item.size;
+            auto binding = item.asset;
+            if (audit) {
+                if (const auto it = entries_.find(item.asset); it != entries_.end())
+                    binding = it->second.base.pack_binding.value_or(binding);
+                PackUsage::record(binding, PackUse::requested);
+                if (item.extent) PackUsage::record(item.extent->key, PackUse::requested);
+                if (item.animation && item.animation->clip != binding)
+                    PackUsage::record(item.animation->clip, PackUse::requested);
+                if (item.animation) {
+                    if (const auto it = pack_effects_.find(item.animation->clip); it != pack_effects_.end()) {
+                        for (const auto& [trigger, key] : it->second)
+                            if (trigger == EffectTrigger{item.effect} ||
+                                (item.effect_phase && trigger == EffectTrigger{item.effect_phase->kind}))
+                                PackUsage::record(key, PackUse::requested);
+                    }
+                }
+            }
             double x = item.position.x - scene.camera.x;
             double y = item.position.y - scene.camera.y;
             Entry* art;
@@ -426,6 +457,7 @@ public:
                     continue;
                 }
                 art = match->second;
+                binding = item.extent->key;
                 size = item.extent->size;
                 if (record)
                     record->source = "whole";
@@ -444,14 +476,15 @@ public:
             const double right = std::round((x + size.width) * sx), bottom = std::round((y + size.height) * sy);
             const bool visible = left < viewport.w && top < viewport.h && right > 0 && bottom > 0 &&
                                  right > left && bottom > top;
+            const bool inside_clip = !clipped || !(viewport.x + right <= clip.x ||
+                viewport.y + bottom <= clip.y || viewport.x + left >= double(clip.x) + clip.w ||
+                viewport.y + top >= double(clip.y) + clip.h);
             if (record) {
                 const auto& image = *(hd && art->hd ? art->hd : art->original.image);
                 record->tex_width = image.width();
                 record->tex_height = image.height();
                 record->applied = effect;
-                record->culled = !visible || (clipped && (viewport.x + right <= clip.x ||
-                    viewport.y + bottom <= clip.y || viewport.x + left >= double(clip.x) + clip.w ||
-                    viewport.y + top >= double(clip.y) + clip.h));
+                record->culled = !visible || !inside_clip;
                 if (visible) {
                     auto pixel = [](double value) {
                         if (!(value >= std::numeric_limits<int>::min() && value <= std::numeric_limits<int>::max()))
@@ -470,6 +503,8 @@ public:
                           float(bottom - top)};
             if (!SDL_RenderTexture(renderer_, texture(*art, hd, filter, effect), nullptr, &dst))
                 throw std::runtime_error(SDL_GetError());
+            if (audit && inside_clip)
+                PackUsage::record(art->pack_binding.value_or(binding), PackUse::drawn);
         }
     }
 };

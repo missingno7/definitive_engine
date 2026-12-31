@@ -208,3 +208,39 @@ landscape assignments are in the manifest.
 The pilot covers a radial glow. Particle emitters and additional attached
 layer effects can enter when a client needs them. The file format carries
 mono music media, but Dave has no separate streaming music adapter.
+# Recorded use
+
+The desktop replay tests can write a TSV with one row per declaration. Set
+`DEF_PACK_USAGE` to an output file. For Overkill's rules readbacks and Dave's
+DOS replay, set `DEF_PACK_PROBE` to a generated pack. For UGH, pass the
+generated directory as `--asset-pack` when running the desktop smoke route.
+For UGH's DOS presenter corpus, set `UGH_TEST_PACK` to that directory and
+`UGH_PACK_USAGE=1`. Each verified replay writes `presenter-pack-usage.tsv`
+beside its readback log.
+Use a different output file for every route. Run
+`python tools/pack_usage.py route1.tsv route2.tsv` to list the items no route
+requested. The TSV also keeps requested items that failed to produce a
+visible draw or reach the audio mix.
+The [round's coverage report](pack-usage.md) records the inputs and results.
+
+The counters describe submissions at the renderer and mix. They can count an
+image again on a later picture or a sound again when a new instance starts.
+Texture registration, pack loading and catalog enumeration contribute no
+requests. A renderer can submit an item that a later draw covers. Count zero
+establishes that a route never requested the item. Source and route evidence
+determines whether the reason is missing input coverage, missing publication,
+or an unused resource.
+
+## Object publication
+
+| Publisher | Shared scene boundary | What the compositor still owns |
+| --- | --- | --- |
+| UGH | The game publishes ordered objects, attachment offsets and role-specific lifetimes. | Palette-index rendering, water tint and the reveal width of the demo picture. |
+| Overkill | Each flight step publishes ordered draws, stable instances, whole-beam extents and emitter identities. | Cockpit and front raster stamps, the scrolling terrain ring and transition cuts. |
+| Prehistorik 2 | The native scene exposes slot/generation, authored level records, the gorilla's parts, attachments and timed hit and blink passes through `SceneSnapshot`. | Descending planar passes, OR dots, per-sprite foreground, the HUD strip and camera cuts. |
+| Rayman | Its local adapter already publishes shared roots. | Ordered spans for the renderer's repeated parts, sprite passes, margins and boss meter. |
+| Aladdin | The native scene still uses actor generations and frame-local piece ordinals. | First-opaque sprite arbitration across the Genesis planes, palettes, per-piece flip and the wide merge. |
+
+Dave publishes world and page objects through the shared scene. Vlak publishes
+the board, train and cue sources using shared identities. Its live indexed
+raster still decides which tile, title strip or text cell last wrote a pixel.

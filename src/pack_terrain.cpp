@@ -166,6 +166,7 @@ void TerrainResolver::update(std::span<const PackLayer> layers, std::span<const 
                     const auto* border = region.border ? pack_replacement(layers, *region.border) : nullptr;
                     const auto* edge = border && border->frames.size() == 16 ? border->frames[mask].get() : nullptr;
                     choice = {surface, nullptr, edge, x, y, false, true};
+                    choice.border_item = border;
                     if (region.fringe.contains(grid[i])) {
                         choice.opacity = 112;
                         choice.border = nullptr;
@@ -175,9 +176,10 @@ void TerrainResolver::update(std::span<const PackLayer> layers, std::span<const 
             }
             if (choice.surface || (windowed && !inside)) continue;
             if (const auto* art = pack_replacement(layers, grid[i])) {
-                if (const auto variant = connection(*art, x, y, nearby))
+                if (const auto variant = connection(*art, x, y, nearby)) {
                     choice.connection = art->tile_variants[*variant].image.get();
-                else if (!art->frames.empty())
+                    choice.connection_item = art;
+                } else if (!art->frames.empty())
                     choice.surface = art;
             }
         }

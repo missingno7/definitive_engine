@@ -11,6 +11,8 @@ struct TerrainChoice {
     int column{}, row{};
     bool mirror{}, repeat{}, clear{};
     std::uint8_t opacity{255};
+    const PackItem* connection_item{};
+    const PackItem* border_item{};
 };
 
 // Coordinates are top-down. Zero denotes an empty cell. The client owns the
