@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include "binding_editor.hpp"
 #include "menu.hpp"
 #include "menu_input.hpp"
@@ -84,6 +85,8 @@ private:
     void select_tab(int tab);
     Result edit(MenuCommand command);
     int binding_split(Box row) const;
+    int value_middle(Box box, const MenuRow& item) const;
+    int font() const { return style_.autosize ? std::max(10, height_ / 2) : 8; }
     int binding_start(Box row) const;
 
     bool open_{};

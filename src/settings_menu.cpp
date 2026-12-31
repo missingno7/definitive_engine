@@ -90,6 +90,17 @@ int Menu::binding_start(Box box) const {
     return std::min(box.x + box.w * 4 / 11, binding_split(box) - 16);
 }
 
+// Between the arrows of "< value >", wherever the row's width puts them.
+int Menu::value_middle(Box box, const MenuRow& item) const {
+    const bool arrows = !style_.list || item.value.starts_with('<');
+    if (!arrows) return box.x + box.w * 3 / 4;
+    const auto line = inset(box, std::max(4, height_ / 3));
+    const int go = item.kind == MenuRowKind::step_action ? height_ * 2 - 4 : 0;
+    const int characters = int(item.value.size()) + (style_.list ? 0 : 4);
+    const int width = std::min(characters * std::max(8, font() / 2), line.w * 2 / 3);
+    return line.x + line.w - go - width / 2;
+}
+
 void Menu::scroll(int by) {
     if (is_open() && !capture.waiting())
         cursor_.scroll(int(rows().size()), by, [&](int i) { return selectable(i); });
@@ -156,13 +167,12 @@ Menu::Result Menu::tap(int x, int y) {
         if (!box.contains(x, y)) continue;
         if (!cursor_.select(i, int(rows().size()), [&](int r) { return selectable(r); })) return {};
         const auto& item = rows()[i];
-        const int middle = box.x + box.w * 3 / 4;
         if (item.kind == MenuRowKind::binding) {
             if (!style_.binding_label_activates && x < binding_start(box)) return {};
             capture.slot = item.slots == 2 && x >= binding_split(box);
         } else if (item.kind == MenuRowKind::value ||
                    (item.kind == MenuRowKind::step_action && x < box.x + box.w - height_ * 2)) {
-            return edit(x < middle ? MenuCommand::Left : MenuCommand::Right);
+            return edit(x < value_middle(box, item) ? MenuCommand::Left : MenuCommand::Right);
         }
         return edit(MenuCommand::Activate);
     }
@@ -174,7 +184,7 @@ std::span<const UiDraw> Menu::draw(Box output, std::string_view title, const Men
     clear_ = up_ = down_ = {};
     if (!open_) return drawing_;
     using enum UiDraw::Align;
-    const int font = style_.autosize ? std::max(10, height_ / 2) : 8;
+    const int font = this->font();
     const auto fill = [&](Box b, std::uint32_t c) { drawing_.push_back({UiDraw::Kind::fill, b, c}); };
     const auto text = [&](Box b, std::string_view s, std::uint32_t c, UiDraw::Align align = left, int size = 0) {
         if (!s.empty()) drawing_.push_back({UiDraw::Kind::text, b, c, std::string(s), 0, align, size ? size : font});
