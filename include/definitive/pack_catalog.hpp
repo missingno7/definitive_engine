@@ -1,0 +1,140 @@
+#pragma once
+
+#include "animation.hpp"
+#include "media.hpp"
+#include "scene.hpp"
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <set>
+#include <string>
+#include <variant>
+
+namespace def {
+
+struct CatalogPart {
+    std::uint64_t item{};
+    double x{}, y{};
+    bool flipped{};
+    bool operator==(const CatalogPart&) const = default;
+};
+
+struct CatalogFrame {
+    unsigned steps = 1;
+    std::vector<CatalogPart> parts;
+    std::optional<VisualExtent> bounds{};
+};
+
+enum class ContentSource { table, script, rule, observed };
+
+struct CatalogClip {
+    Playback playback = Playback::Loop;
+    std::vector<CatalogFrame> frames;
+};
+
+struct CatalogDriver {
+    std::string name;
+    double first{}, last{};
+    std::vector<CatalogPart> choices;
+};
+
+struct CatalogSlot {
+    std::string name;
+    Point2 anchor;
+    std::vector<CatalogPart> choices;
+};
+
+struct CatalogComposition {
+    std::vector<CatalogSlot> slots;
+};
+
+struct CatalogGenerated {
+    // Named parameters have inclusive bounds when the game knows them.
+    std::map<std::string, std::pair<double, double>> parameters;
+};
+
+struct CatalogLook {
+    std::string name;
+    ContentSource source = ContentSource::table;
+    std::variant<CatalogClip, CatalogDriver, CatalogComposition, CatalogGenerated> form;
+};
+
+struct CatalogState {
+    std::string name;
+    ContentSource source = ContentSource::rule;
+    std::optional<std::uint64_t> look;
+    std::string next{};
+    std::vector<std::pair<std::string, int>> parameters{};
+};
+
+struct CatalogRelation {
+    std::string verb, target;
+    ContentSource source = ContentSource::rule;
+};
+
+struct CatalogObject {
+    std::string name;
+    ContentSource source = ContentSource::table;
+    std::map<std::uint64_t, CatalogLook> looks;
+    std::vector<CatalogState> states;
+    std::map<std::string, Point2> anchors;
+    std::vector<CatalogRelation> relations;
+};
+
+struct CatalogView {
+    std::string name;
+    std::function<Image()> capture;
+};
+
+class PackCatalog;
+struct PackPreview;
+struct SoundEmission;
+struct CatalogPose {
+    VisualId id;
+    std::span<const CatalogPart> parts;
+};
+struct SceneText;
+
+SceneSnapshot catalog_scene(const SceneSnapshot&, std::span<const SceneText>,
+                            std::optional<VisualObject> extra = {});
+
+// Each run owns its counters. A report contains the first example of each
+// distinct gap, plus the names of all matched clips.
+class CatalogAudit {
+public:
+    explicit CatalogAudit(const PackCatalog&);
+    void observe(const SceneSnapshot&, std::span<const SoundEmission> cues = {},
+                 std::span<const CatalogPose> poses = {});
+    bool pose(const ContentInstance&, std::optional<AnimationPhase>, std::span<const CatalogPart>);
+    int report(std::ostream&, const std::filesystem::path& json) const;
+
+private:
+    const PackCatalog& catalog_;
+    std::set<std::string> seen_;
+    std::map<std::string, std::string> gaps_, observations_;
+    using Identity = std::pair<std::uint64_t, VisualId>;
+    struct IdentityLess {
+        bool operator()(const Identity&, const Identity&) const;
+    };
+    struct Instance {
+        std::string label, state;
+        std::uint64_t look{};
+        std::optional<AnimationPhase> phase;
+        SpriteEffect effect{};
+        std::optional<VisualId> attachment;
+    };
+    std::map<Identity, Instance, IdentityLess> live_;
+    std::map<Identity, bool, IdentityLess> followed_;
+    std::map<std::string, std::size_t> events_;
+    std::size_t poses_{}, described_{}, stated_{}, began_{}, ended_{};
+};
+
+// An art-free logical framebuffer. The consumer may scale it like any game picture.
+void stand_in(const PackCatalog&, const SceneSnapshot&, int width, int height, std::vector<Color>&);
+
+namespace detail {
+void write_catalog_browser(const PackCatalog&, const std::filesystem::path& directory,
+                           const std::map<std::uint64_t, std::string>& media,
+                           std::span<const PackPreview> previews, bool faithful);
+}
+}

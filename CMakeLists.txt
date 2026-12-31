@@ -12,7 +12,8 @@ add_library(definitive STATIC src/media.cpp src/overlay.cpp src/planar.cpp src/i
     src/scaler.cpp src/diagnostics.cpp src/settings_file.cpp src/settings_json.cpp src/ui_canvas.cpp src/settings_menu.cpp src/touch_panel.cpp src/font8.cpp
     src/audio_queue.cpp src/sound_stream.cpp src/sound_worker.cpp src/sound_settings.cpp
     src/music_stream.cpp third_party/stb/decoder.c
-    src/resampler.cpp src/sample_sinc.cpp src/sample_voices.cpp src/png.cpp src/pack.cpp src/pack_terrain.cpp src/cpu_time.cpp)
+    src/resampler.cpp src/sample_sinc.cpp src/sample_voices.cpp src/png.cpp src/pack.cpp src/pack_catalog.cpp
+    src/pack_terrain.cpp src/cpu_time.cpp)
 add_library(def::engine ALIAS definitive)
 set_source_files_properties(third_party/stb/decoder.c PROPERTIES COMPILE_OPTIONS
     "$<IF:$<C_COMPILER_ID:MSVC>,/w,-w>")

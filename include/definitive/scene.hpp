@@ -150,6 +150,18 @@ struct VisualExtent {
     bool operator==(const VisualExtent&) const = default;
 };
 
+// Optional outward-only description. A look key is scoped to its object.
+// Ownership and attachment in VisualObject do not assert creation.
+struct ContentInstance {
+    std::uint64_t object{}, look{};
+    std::string_view state{};
+    std::optional<double> driver{};
+    std::string_view direction{};
+    std::optional<VisualId> creator{};
+    std::vector<std::pair<std::string_view, double>> parameters{};
+    std::optional<VisualId> attachment{}; // observation only, never a drawing transform
+};
+
 inline Point2 extent_origin(VisualExtent extent, Point2 root, bool mirror_x, bool mirror_y) {
     return {root.x - (mirror_x ? extent.size.width - extent.pivot.x : extent.pivot.x),
             root.y - (mirror_y ? extent.size.height - extent.pivot.y : extent.pivot.y)};
@@ -182,6 +194,7 @@ struct VisualObject {
     std::string_view role{}; // static name of the object's presentation role
     std::uint64_t authored{}; // optional level record, independent of render-slot lifetime
     bool mirrored{};
+    std::optional<ContentInstance> content{};
     VisualId visual_owner() const { return owner.value_or(id); }
 };
 

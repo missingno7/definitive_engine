@@ -1,5 +1,6 @@
 #include <definitive/pack.hpp>
 #include <definitive/pack_terrain.hpp>
+#include <definitive/sound_emitter.hpp>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -117,6 +118,36 @@ int main() try {
     terrain_resolver.update(layers, cells, 5, 2, 2, 2);
     CHECK(terrain_resolver.at(0, 0).surface == &terrain.replacements.at(6));
     CHECK(terrain_resolver.at(0, 0).repeat && terrain_resolver.at(0, 1).mirror);
+
+    def::CatalogObject figure;
+    figure.name = "figure";
+    figure.states = {{"carried", def::ContentSource::rule, 1}};
+    figure.looks.emplace(1, def::CatalogLook{"pose", def::ContentSource::script,
+        def::CatalogComposition{{{"hand", {3, 5}, {{2}}}}}});
+    catalog.objects.emplace(1, std::move(figure));
+    def::VisualObject root{{10, 0}, 0, {8, 8}, {12, 12}};
+    root.content = def::ContentInstance{1, 1, "carried"};
+    def::VisualObject hand{{11, 0}, 2, {1, 1}, {3, 5}, root.id};
+    hand.owner = root.id;
+    const def::SceneSnapshot pose{0, {}, {root, hand}};
+    def::CatalogAudit audit(catalog);
+    def::SoundEmitter emitter;
+    emitter.start(&pose, root.id);
+    const auto emission = emitter.emission(2);
+    audit.observe(pose, {&emission, 1});
+    audit.observe({0, {}, {}});
+    std::ostringstream audit_text;
+    CHECK(audit.report(audit_text, scratch.dir / "route.json") == 0);
+    CHECK(audit_text.str().find("cue figure -> tile/2") != std::string::npos);
+    CHECK(audit_text.str().find("1/1 matched at every publication") != std::string::npos);
+    std::vector<def::Color> stand_in_pixels;
+    def::stand_in(catalog, pose, 64, 48, stand_in_pixels);
+    CHECK(stand_in_pixels.size() == 64 * 48);
+    CHECK(std::ranges::find(stand_in_pixels, def::Color{0x72, 0xdf, 0xc4}) != stand_in_pixels.end());
+    hand.position.x += 1;
+    audit.observe({0, {}, {root, hand}});
+    audit_text.str({});
+    CHECK(audit.report(audit_text, scratch.dir / "wrong-route.json") == 2);
 
     def::PackCatalog large("large");
     for (unsigned id = 1; id <= 5; ++id) {

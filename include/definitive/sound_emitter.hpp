@@ -5,6 +5,12 @@
 
 namespace def {
 
+struct SoundEmission {
+    std::uint64_t cue{};
+    std::optional<VisualId> source;
+    std::optional<std::uint64_t> epoch;
+};
+
 // Coordinates use the scene's world space. Clients choose the listener and
 // project those coordinates for their own distance and panning law.
 class SoundEmitter {
@@ -29,6 +35,8 @@ public:
     std::optional<AudioPoint> position() const {
         return position_;
     }
+
+    SoundEmission emission(std::uint64_t cue) const { return {cue, source_, epoch_}; }
 
 private:
     void observe(const SceneSnapshot* scene) {
