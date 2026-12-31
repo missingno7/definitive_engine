@@ -1444,6 +1444,8 @@ Before declaring a shared interface stable, demonstrate it in two independently 
 
 The linked projects informed this design through source and documentation review. Existing comparison counts apply only to their documented revisions and scopes. Pin the source revision, edition and data fingerprint before treating a result as an engine release gate. The design itself certifies no game, backend or hardware target.
 
+[Optional AdLib synthesis](OPL3.md) covers the separate LGPL chip library, the MIT client API and migration steps.
+
 ### Codex kickoff prompt
 
 ```text

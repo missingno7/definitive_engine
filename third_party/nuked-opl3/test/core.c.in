@@ -1,0 +1,32 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later */
+/* Compile each external core unchanged, with names local to this comparison. */
+#define OPL3_Reset @name@_core_reset
+#define OPL3_WriteReg @name@_core_write
+#define OPL3_WriteRegBuffered @name@_core_buffer
+#define OPL3_Generate @name@_core_generate
+#define OPL3_GenerateResampled @name@_core_resample
+#define OPL3_GenerateStream @name@_core_stream
+#define OPL3_Generate4Ch @name@_core_generate4
+#define OPL3_Generate4ChResampled @name@_core_resample4
+#define OPL3_Generate4ChStream @name@_core_stream4
+#include "@directory@/opl3.c"
+
+static opl3_chip chip;
+
+void @name@_reset(uint32_t rate)
+{
+    OPL3_Reset(&chip, rate);
+}
+
+void @name@_write(uint16_t reg, uint8_t value, int buffered)
+{
+    if (buffered)
+        OPL3_WriteRegBuffered(&chip, reg, value);
+    else
+        OPL3_WriteReg(&chip, reg, value);
+}
+
+void @name@_stereo(int16_t *samples, uint32_t frames)
+{
+    OPL3_GenerateStream(&chip, samples, frames);
+}

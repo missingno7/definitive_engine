@@ -1,0 +1,20 @@
+cmake_minimum_required(VERSION 3.20)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    project(definitive_nuked_opl3 LANGUAGES C)
+endif()
+
+add_library(definitive_nuked_opl3 SHARED opl3.c chip.c)
+set_target_properties(definitive_nuked_opl3 PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED YES C_VISIBILITY_PRESET hidden
+    OUTPUT_NAME definitive_nuked_opl3 WINDOWS_EXPORT_ALL_SYMBOLS OFF)
+target_compile_definitions(definitive_nuked_opl3 PRIVATE NUKED_OPL3_BUILD)
+target_include_directories(definitive_nuked_opl3 INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")
+if(WIN32)
+    set_target_properties(definitive_nuked_opl3 PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+endif()
+if(ANDROID)
+    target_link_options(definitive_nuked_opl3 PRIVATE "-Wl,-z,max-page-size=16384")
+    if(ANDROID_ABI STREQUAL "armeabi-v7a")
+        target_compile_options(definitive_nuked_opl3 PRIVATE -marm -mtune=cortex-a53)
+    endif()
+endif()
