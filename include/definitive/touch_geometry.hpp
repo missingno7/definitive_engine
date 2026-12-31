@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <span>
 
 namespace def::touch {
@@ -34,6 +35,30 @@ inline Circle anchor(Circle circle, float width, float height, bool right, bool 
     if (right) circle.x = width - circle.x;
     if (bottom) circle.y = height - circle.y;
     return clamp_inside(circle, width, height);
+}
+
+// Slide the selected circle along the fixed ones without letting it leave the safe area.
+inline std::optional<Circle> slide(Circle candidate, std::span<const Circle> circles,
+                                   std::span<const bool> obstacles, float width, float height, float gap) {
+    candidate = clamp_inside(candidate, width, height);
+    for (int turn = 0; turn < 12; ++turn) {
+        bool moved = false;
+        for (std::size_t i = 0; i < circles.size(); ++i) {
+            if (!obstacles[i]) continue;
+            const auto o = circles[i];
+            const float dx = candidate.x - o.x, dy = candidate.y - o.y;
+            const float distance = std::hypot(dx, dy), apart = candidate.radius + o.radius;
+            if (distance >= apart) continue;
+            candidate.x = o.x + (distance > 0.01f ? dx / distance : 1.0f) * (apart + gap);
+            candidate.y = o.y + (distance > 0.01f ? dy / distance : 0.0f) * (apart + gap);
+            moved = true;
+        }
+        if (!moved) return candidate;
+        candidate = clamp_inside(candidate, width, height);
+    }
+    for (std::size_t i = 0; i < circles.size(); ++i)
+        if (obstacles[i] && overlaps(candidate, circles[i])) return {};
+    return candidate;
 }
 
 // Resolve an editable set of circles with deterministic pairwise repulsion. The active mask lets

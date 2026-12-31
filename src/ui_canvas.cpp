@@ -24,6 +24,28 @@ void Canvas8::resize(int width, int height) {
 
 void Canvas8::clear() { drawing_.clear(); std::fill(pixels_.begin(), pixels_.end(), 0u); }
 
+void Canvas8::paint(std::span<const UiDraw> items) {
+    if (!font_) {
+        drawing_.insert(drawing_.end(), items.begin(), items.end());
+        return;
+    }
+    for (const auto& item : items) {
+        const auto b = item.bounds;
+        if (item.kind == UiDraw::Kind::fill) fill(b, item.argb);
+        else if (item.kind == UiDraw::Kind::ring)
+            ring(b.x + b.w / 2.0, b.y + b.h / 2.0, std::min(b.w, b.h) / 2.0, item.thickness, item.argb);
+        else {
+            const int scale = std::max(1, std::min(b.h, item.text_pixels ? item.text_pixels : b.h) / 8);
+            const int cells = std::max(0, b.w / (8 * scale));
+            const auto label = std::string_view(item.label).substr(0, cells);
+            const int extra = b.w - text_width(label, scale);
+            const int x = b.x + (item.align == UiDraw::Align::left ? 0
+                : item.align == UiDraw::Align::right ? extra : extra / 2);
+            text(x, b.y + (b.h - 8 * scale) / 2, label, item.argb, scale);
+        }
+    }
+}
+
 // Straight-alpha "over".
 void Canvas8::blend(int x, int y, std::uint32_t c) {
     if (x < 0 || y < 0 || x >= width_ || y >= height_) return;

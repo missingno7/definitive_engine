@@ -1,95 +1,75 @@
 #pragma once
-#include "menu.hpp"
 #include "sdl_actions.hpp"
 #include "sdl_overlay.hpp"
-#include "settings_rows.hpp"
+#include "settings_menu.hpp"
 
 namespace def::sdl {
 using Option = SettingRow;
+namespace detail {
+inline bool option_tap(const std::optional<Pointer>& p) { return p && p->phase == Phase::down; }
 
-// One page at a time. Clients supply the content and decide what selection
-// means. Keep input hit testing and rendering on the same safe-area grid.
+inline std::optional<MenuCommand> option_command(const SDL_Event& e) {
+    if (e.type == SDL_EVENT_KEY_DOWN) {
+        if (e.key.scancode == SDL_SCANCODE_AC_BACK && !e.key.repeat) return MenuCommand::Close;
+        return menu_key(e.key.scancode, e.key.repeat, e.key.mod & SDL_KMOD_SHIFT, false, true);
+    }
+    PadControl control{};
+    if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && pad_button(SDL_GamepadButton(e.gbutton.button), control))
+        return menu_pad(control, false, true, false);
+    return {};
+}
+
+inline MenuRow option_row(const Option& option) {
+    return {MenuRowKind::value, option.label, option.value,
+            option.enabled ? "" : option.value.empty() ? "Unavailable" : option.value};
+}
+
+inline Menu::Result option_event(Menu& menu, const SDL_Event& e, const std::optional<Pointer>& p) {
+    if (option_tap(p)) return menu.tap(p->x, p->y);
+    if (e.type == SDL_EVENT_MOUSE_WHEEL) menu.scroll(int(e.wheel.y));
+    if (auto c = option_command(e)) return menu.command(*c);
+    return {};
+}
+
+inline void paint_menu(Overlay& ui, Menu& menu, std::string_view title, MenuHints hints = {}) {
+    const auto box = ui.output();
+    ui.paint(box.w, box.h, menu.draw(box, title, hints));
+}
+} // namespace detail
+
 class Options {
-    MenuCursor cursor_;
-    int count_{};
-    std::vector<bool> enabled_;
-
-    bool enabled(int row) const {
-        return enabled_.empty() || (row < int(enabled_.size()) && enabled_[row]);
-    }
-    Box panel_{};
-    int height_{};
-    Box cell(int row) const {
-        return {panel_.x + height_ / 3, panel_.y + (row + 1) * height_, panel_.w - 2 * (height_ / 3),
-                height_};
-    }
-
+    Menu menu_;
+    static constexpr MenuStyle style{.footer_rows = 1, .list = true, .skip_disabled = true,
+                                     .outside_closes = false, .autosize = true};
 public:
-    void reset() { cursor_ = {}; enabled_.clear(); }
-    int selected() const { return cursor_.row; }
-    Box row_bounds(int row) const { return cell(row); }
+    void reset() { menu_.open(0); }
+    int selected() const { return menu_.row(); }
+    Box row_bounds(int row) const { return menu_.row_bounds(row); }
     void layout(Box safe, int rows) {
-        count_ = rows;
-        cursor_.reveal(rows, rows);
-        height_ = std::max(1, std::min(safe.h / (rows + 5), safe.w / 12));
-        const int w = std::min(safe.w, 7 * height_);
-        const int h = (rows + 2) * height_;
-        panel_ = {safe.x + (safe.w - w) / 2, safe.y + (safe.h - h) / 2, w, h};
+        menu_.pages({{"", std::vector<MenuRow>(rows)}});
+        if (!menu_.is_open()) reset();
+        menu_.layout(safe, style);
     }
     void draw(Overlay& ui, std::string_view title, std::span<const Option> items,
               std::string_view footer = {}) {
-        enabled_.clear();
-        for (const auto& item : items)
-            enabled_.push_back(item.enabled);
-        layout(ui.safe(), int(items.size()));
-        ui.fill(ui.output(), {2, 6, 14, 154});
-        ui.fill(panel_, {18, 28, 44, 248}, height_ / 4);
-        const Color gold{255, 209, 94}, light{240, 246, 255}, muted{158, 190, 218};
-        ui.text(cell(-1), title, height_ * 3 / 5, gold);
-        for (int i = 0; i < count_; ++i) {
-            auto box = cell(i);
-            const auto& item = items[i];
-            const bool focus = i == cursor_.row;
-            if (focus)
-                ui.fill(box, {38, 83, 128}, height_ / 7);
-            const int pad = height_ / 4;
-            box.x += pad;
-            box.w -= 2 * pad;
-            auto left = box;
-            if (!item.value.empty()) {
-                left.w = box.w / 2;
-                box.x += left.w;
-                box.w -= left.w;
-                ui.text(box, item.value, height_ * 9 / 20, focus ? gold : muted, Align::right);
-            }
-            ui.text(left, item.label, height_ / 2, item.enabled ? light : muted, Align::left);
-        }
-        ui.text(cell(count_), footer, height_ * 3 / 8, muted);
+        MenuPage page{"", {}};
+        for (const auto& item : items) page.rows.push_back(detail::option_row(item));
+        menu_.pages({std::move(page)});
+        if (!menu_.is_open()) reset();
+        menu_.layout(ui.safe(), style);
+        detail::paint_menu(ui, menu_, title, {std::string(footer)});
     }
 
-    // Negative results represent back or no selection, respectively.
     static constexpr int back = -1, none = -2;
     int event(const SDL_Event& e, const std::optional<Pointer>& p) {
-        const auto key = e.type == SDL_EVENT_KEY_DOWN ? e.key.scancode : SDL_SCANCODE_UNKNOWN;
-        const int pad = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ? e.gbutton.button : -1;
-        if (key == SDL_SCANCODE_UP || pad == SDL_GAMEPAD_BUTTON_DPAD_UP)
-            cursor_.step(count_, -1, [&](int row) { return enabled(row); });
-        else if (key == SDL_SCANCODE_DOWN || pad == SDL_GAMEPAD_BUTTON_DPAD_DOWN)
-            cursor_.step(count_, 1, [&](int row) { return enabled(row); });
-        else if (e.type == SDL_EVENT_KEY_DOWN && e.key.repeat)
+        // The single-page API reports confirmation without a direction.
+        if (auto c = detail::option_command(e); c == MenuCommand::Left || c == MenuCommand::Right)
             return none;
-        else if (key == SDL_SCANCODE_ESCAPE || key == SDL_SCANCODE_AC_BACK ||
-                 pad == SDL_GAMEPAD_BUTTON_EAST || pad == SDL_GAMEPAD_BUTTON_BACK)
-            return back;
-        else if (key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER || key == SDL_SCANCODE_SPACE ||
-                 pad == SDL_GAMEPAD_BUTTON_SOUTH)
-            return count_ && enabled(cursor_.row) ? cursor_.row : none;
-        else if (p && p->phase == Phase::down) {
-            for (int i = 0; i < count_; ++i)
-                if (cell(i).contains(p->x, p->y) && cursor_.select(i, count_, [&](int row) { return enabled(row); }))
-                    return i;
+        switch (detail::option_event(menu_, e, p).kind) {
+        case Menu::Kind::close: return back;
+        case Menu::Kind::adjust: case Menu::Kind::activate: return selected();
+        default: return none;
         }
-        return none;
     }
 };
 
@@ -100,24 +80,11 @@ struct Tab {
     std::span<const Option> items{};
 };
 
-// Tab definitions and option values stay with the client. Binding pages come
-// from the action table and use the same grid for focus, drawing and hit tests.
 template <class Action, std::size_t N> class Settings {
     using Map = Actions<Action, N>;
-    int tab_{}, column_{}, unit_{1};
-    Box panel_{};
-    bool waiting_{}, invalid_{};
-    MenuCursor cursor_{};
-    static constexpr Color ink{239, 245, 251}, dim{159, 184, 207}, gold{255, 210, 107};
-    Box line(int n) const { return {panel_.x + unit_ / 2, panel_.y + n * unit_, panel_.w - unit_, unit_}; }
-    static Box part(Box b, int index, int count) {
-        const int x = b.w * index / count;
-        return {b.x + x, b.y, b.w * (index + 1) / count - x, b.h};
-    }
-    static Box inset(Box b, int x, int y) { return {b.x + x, b.y + y, b.w - 2 * x, b.h - 2 * y}; }
-    Box button(int i) const { return inset(part(line(0), i, 5), unit_ / 12, unit_ / 7); }
-    Box tab_box(int index, int total) const { return part(line(1), index, total); }
-    Box row_box(int index) const { return line(3 + index - cursor_.first); }
+    Menu menu_;
+    static constexpr MenuStyle style{.max_rows = 9, .skip_disabled = true,
+                                     .outside_closes = false, .autosize = true, .binding_label_activates = false};
     static std::string name(ActionBinding b, bool pad, int column) {
         if (pad) {
             const auto code = column ? b.alternate_button : b.button;
@@ -146,14 +113,27 @@ template <class Action, std::size_t N> class Settings {
         auto key = column ? b.alternate : b.key;
         return key == SDL_SCANCODE_UNKNOWN ? "-" : SDL_GetScancodeName(key);
     }
-    int rows(const Tab& t) const {
-        return t.device == DevicePage::settings ? int(t.items.size()) : int(N) + 1;
-    }
-    void select_tab(int i) {
-        tab_ = i;
-        column_ = 0;
-        cursor_ = {};
-        waiting_ = invalid_ = false;
+
+    void pages(std::span<const Tab> tabs, const Map* actions = nullptr) {
+        std::vector<MenuPage> pages;
+        for (const auto& tab : tabs) {
+            MenuPage page{tab.title, {}};
+            if (tab.device == DevicePage::settings) {
+                for (const auto& item : tab.items) page.rows.push_back(detail::option_row(item));
+            } else {
+                page.binding_columns = true;
+                const bool pad = tab.device == DevicePage::pad;
+                for (std::size_t i = 0; i < N; ++i) {
+                    const auto a = actions ? actions->binding(i) : ActionBinding{};
+                    page.rows.push_back({MenuRowKind::binding, std::string(a.label), actions ? name(a, pad, 0) : "",
+                                         {}, actions ? name(a, pad, 1) : "", 2,
+                                         pad ? BindingDevice::gamepad : BindingDevice::keyboard});
+                }
+                page.rows.push_back({MenuRowKind::action, pad ? "Reset gamepad buttons" : "Reset keys"});
+            }
+            pages.push_back(std::move(page));
+        }
+        menu_.pages(std::move(pages));
     }
 
 public:
@@ -162,215 +142,68 @@ public:
         Kind kind{};
         int tab{}, row{}, direction{1};
     };
-    void open(int initial_tab = 0) { select_tab(std::max(initial_tab, 0)); }
-    void cancel_capture() { waiting_ = invalid_ = false; }
-    bool waiting() const { return waiting_; }
-    int tab() const { return tab_; }
-    int column() const { return column_; }
-    int selected() const { return cursor_.row; }
+    void open(int initial_tab = 0) { menu_.open(std::max(0, initial_tab)); }
+    void cancel_capture() { menu_.capture.cancel(); }
+    bool waiting() const { return menu_.capture.waiting(); }
+    int tab() const { return menu_.tab(); }
+    int column() const { return int(menu_.capture.slot); }
+    int selected() const { return menu_.row(); }
     void layout(Box safe, std::span<const Tab> tabs) {
-        if (tabs.empty())
-            throw std::invalid_argument("empty settings");
-        if (tab_ >= int(tabs.size()))
-            select_tab(0);
-        int lines = 1;
-        for (auto& page : tabs)
-            lines = std::max(lines, rows(page));
-        lines = std::min(lines, 9);
-        unit_ = std::max(1, std::min(safe.h / (lines + 5), safe.w / 12));
-        const int w = std::min(safe.w, unit_ * 16), h = unit_ * (lines + 4);
-        panel_ = {safe.x + (safe.w - w) / 2, safe.y + (safe.h - h) / 2, w, h};
-        cursor_.reveal(rows(tabs[tab_]), lines);
+        if (tabs.empty()) throw std::invalid_argument("empty settings");
+        pages(tabs);
+        menu_.layout(safe, style);
     }
     void draw(Overlay& ui, std::span<const Tab> tabs, const Map& actions, std::string_view warning = {},
               bool touch = false) {
-        layout(ui.safe(), tabs);
-        auto& current = tabs[tab_];
-        bool bind = current.device != DevicePage::settings;
-        bool pad = current.device == DevicePage::pad;
-        auto u = unit_;
-        ui.fill(ui.output(), {2, 6, 14, 164});
-        ui.fill(panel_, {16, 26, 41, 252}, u / 3);
-        ui.text(line(0), "Settings", u * 3 / 5, ink);
-        ui.fill(button(4), {42, 62, 81}, u / 8);
-        ui.text(button(4), waiting_ ? "Cancel" : "Back", u * 2 / 5, ink);
-        if (waiting_) {
-            ui.fill(button(0), {100, 56, 60}, u / 8);
-            ui.text(button(0), "Clear", u * 2 / 5, ink);
-        }
-        for (int i = 0; i < int(tabs.size()); ++i) {
-            auto b = tab_box(i, int(tabs.size()));
-            const bool focus = i == tab_;
-            ui.fill(inset(b, 1, 1), focus ? Color{39, 75, 108} : Color{25, 41, 60}, u / 10);
-            if (focus)
-                ui.fill({b.x, b.y + b.h - u / 15, b.w, std::max(1, u / 15)}, gold);
-            ui.text(inset(b, u / 10, 0), tabs[i].title, u * 9 / 20, focus ? gold : dim);
-        }
-        if (bind) {
-            auto label = line(2);
-            ui.text(inset(part(label, 0, 3), u / 3, 0), "Action", u * 3 / 8, dim, Align::left);
-            ui.text(part(label, 1, 3), "Primary", u * 3 / 8, dim);
-            ui.text(part(label, 2, 3), "Secondary", u * 3 / 8, dim);
-        }
-        for (int i = cursor_.first; i < cursor_.first + cursor_.visible && i < rows(current); ++i) {
-            const bool selected = i == cursor_.row;
-            auto b = row_box(i);
-            if (!bind)
-                b.y -= u / 2;
-            if (selected || i % 2 == 0)
-                ui.fill(inset(b, 0, 1), selected ? Color{34, 68, 99} : Color{21, 34, 52}, u / 9);
-            if (bind && i < int(N)) {
-                auto a = actions.binding(i);
-                ui.text(inset(part(b, 0, 3), u / 3, 0), a.label, u * 9 / 20, ink, Align::left);
-                for (int col = 0; col < 2; ++col) {
-                    const bool focus = selected && col == column_;
-                    auto box = inset(part(b, col + 1, 3), u / 10, u / 10);
-                    ui.fill(box, focus ? gold : Color{35, 51, 70}, u / 8);
-                    auto text =
-                        focus && waiting_ ? (pad ? "Press a button" : "Press a key") : name(a, pad, col);
-                    ui.text(inset(box, u / 8, 0), text, u * 2 / 5, focus ? Color{12, 24, 39} : ink);
-                }
-            } else if (bind) {
-                ui.text(inset(b, u / 3, 0), pad ? "Reset gamepad buttons" : "Reset keys", u * 9 / 20,
-                        selected ? gold : dim, Align::left);
-            } else {
-                const auto& item = current.items[i];
-                auto text = inset(b, u / 3, 0);
-                ui.text(item.value.empty() ? text : part(text, 0, 2), item.label, u * 9 / 20, item.enabled ? ink : dim,
-                        Align::left);
-                ui.text(part(text, 1, 2), item.value, u * 9 / 20, selected ? gold : dim, Align::right);
-            }
-        }
-        auto footer = line(panel_.h / u - 1);
-        auto note = !warning.empty() ? warning
-                    : invalid_       ? "Reserved input"
-                    : touch          ? ""
-                    : waiting_       ? "Press Esc or Start to cancel"
-                    : bind           ? "Tab / shoulder buttons    Change tab      Delete    Clear binding"
-                                     : "Tab / shoulder buttons    Change tab";
-        if (!note.empty())
-            ui.text(footer, note, u / 3, dim);
+        if (tabs.empty()) throw std::invalid_argument("empty settings");
+        pages(tabs, &actions);
+        menu_.layout(ui.safe(), style);
+        detail::paint_menu(ui, menu_, "Settings",
+                          {touch ? "Tap to change" : tabs[tab()].device == DevicePage::settings
+                               ? "Arrows: choose and change" : "Enter: change, Delete: clear",
+                           {}, touch ? "Drag to scroll" : "Tab / shoulder buttons: change tabs",
+                           std::string(warning)});
     }
+
     template <class Allow>
     Result event(const SDL_Event& e, const std::optional<Pointer>& p, Map& actions, Allow allow,
                  std::span<const Tab> tabs) {
-        const auto key = e.type == SDL_EVENT_KEY_DOWN ? e.key.scancode : SDL_SCANCODE_UNKNOWN;
-        const auto pad = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ? SDL_GamepadButton(e.gbutton.button)
-                                                                 : SDL_GAMEPAD_BUTTON_INVALID;
-        const bool tap = p && p->phase == Phase::down;
-        if (tabs.empty() || tab_ >= int(tabs.size()))
-            return {};
-        const auto& page = tabs[tab_];
-        const bool binding = page.device != DevicePage::settings;
-        const bool gamepad = page.device == DevicePage::pad;
-        const int n = rows(page);
-        const auto enabled = [&](int row) { return binding || page.items[row].enabled; };
-        const bool back = key == SDL_SCANCODE_ESCAPE || key == SDL_SCANCODE_AC_BACK;
-        auto clear = [&] {
-            waiting_ = invalid_ = false;
-            if (gamepad)
-                actions.unbind_button(cursor_.row, column_);
-            else
-                actions.unbind_key(cursor_.row, column_);
-            return Result{Kind::changed};
-        };
-        if (waiting_) {
-            if (e.type == SDL_EVENT_KEY_DOWN && e.key.repeat)
-                return {};
-            if (tap && button(0).contains(p->x, p->y))
-                return clear();
-            if (tap || back || pad == SDL_GAMEPAD_BUTTON_START)
-                waiting_ = invalid_ = false;
-            else if (gamepad && pad != SDL_GAMEPAD_BUTTON_INVALID) {
-                invalid_ = !allow(pad) || !actions.bind(cursor_.row, column_, pad);
-                if (!invalid_) {
-                    waiting_ = false;
-                    return {Kind::changed};
-                }
-            } else if (!gamepad && key != SDL_SCANCODE_UNKNOWN) {
-                invalid_ = !allow(key) || !actions.bind(cursor_.row, column_, key);
-                if (!invalid_) {
-                    waiting_ = false;
-                    return {Kind::changed};
-                }
+        if (tabs.empty()) return {};
+        pages(tabs, &actions);
+        const auto device = tabs[tab()].device;
+        const bool pad_page = device == DevicePage::pad;
+        auto& capture = menu_.capture;
+        Menu::Result result;
+        if (waiting() && !detail::option_tap(p)) {
+            if (e.type == SDL_EVENT_KEY_DOWN && e.key.repeat) return {};
+            const auto key = e.type == SDL_EVENT_KEY_DOWN ? e.key.scancode : SDL_SCANCODE_UNKNOWN;
+            const auto pad = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ? SDL_GamepadButton(e.gbutton.button)
+                                                                    : SDL_GAMEPAD_BUTTON_INVALID;
+            if (key == SDL_SCANCODE_ESCAPE || key == SDL_SCANCODE_AC_BACK || pad == SDL_GAMEPAD_BUTTON_START)
+                cancel_capture();
+            else if (key != SDL_SCANCODE_UNKNOWN) {
+                if (capture.input(BindingDevice::keyboard, [&](int row, std::size_t slot) {
+                        return allow(key) && actions.bind(row, slot, key) ? "" : "Reserved input";
+                    })) return {Kind::changed};
+            } else if (pad != SDL_GAMEPAD_BUTTON_INVALID) {
+                if (capture.input(BindingDevice::gamepad, [&](int row, std::size_t slot) {
+                        return allow(pad) && actions.bind(row, slot, pad) ? "" : "Reserved input";
+                    })) return {Kind::changed};
             }
             return {};
         }
-        if (key == SDL_SCANCODE_UP || pad == SDL_GAMEPAD_BUTTON_DPAD_UP) {
-            cursor_.step(n, -1, enabled);
-            return {};
+        result = detail::option_event(menu_, e, p);
+        if (result.kind == Menu::Kind::close) return {Kind::back};
+        if (result.kind == Menu::Kind::clear) {
+            if (pad_page) actions.unbind_button(selected(), column());
+            else actions.unbind_key(selected(), column());
+            return {Kind::changed};
         }
-        if (key == SDL_SCANCODE_DOWN || pad == SDL_GAMEPAD_BUTTON_DPAD_DOWN) {
-            cursor_.step(n, 1, enabled);
-            return {};
-        }
-        if (e.type == SDL_EVENT_MOUSE_WHEEL) {
-            cursor_.scroll(n, int(e.wheel.y), enabled);
-            return {};
-        }
-        if (e.type == SDL_EVENT_KEY_DOWN && e.key.repeat)
-            return {};
-        if (back || pad == SDL_GAMEPAD_BUTTON_EAST || pad == SDL_GAMEPAD_BUTTON_BACK ||
-            (tap && button(4).contains(p->x, p->y)))
-            return {Kind::back};
-        int delta = 0;
-        if (key == SDL_SCANCODE_TAB)
-            delta = (e.key.mod & SDL_KMOD_SHIFT) ? -1 : 1;
-        if (pad == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)
-            delta = -1;
-        if (pad == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)
-            delta = 1;
-        int total = int(tabs.size());
-        if (delta) {
-            select_tab(step_tab(tab_, total, delta));
-            return {};
-        }
-        if (binding && cursor_.row < int(N) && key == SDL_SCANCODE_DELETE)
-            return clear();
-        bool activate = key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER ||
-                        key == SDL_SCANCODE_SPACE || pad == SDL_GAMEPAD_BUTTON_SOUTH;
-        if (tap) {
-            for (int i = 0; i < total; ++i) {
-                if (tab_box(i, total).contains(p->x, p->y)) {
-                    select_tab(i);
-                    return {};
-                }
-            }
-            for (int i = cursor_.first; i < cursor_.first + cursor_.visible && i < n; ++i) {
-                auto b = row_box(i);
-                if (!binding)
-                    b.y -= unit_ / 2;
-                if (!b.contains(p->x, p->y))
-                    continue;
-                if (!cursor_.select(i, n, enabled)) return {};
-                if (binding && i < int(N)) {
-                    if (part(b, 0, 3).contains(p->x, p->y))
-                        return {};
-                    column_ = part(b, 2, 3).contains(p->x, p->y) ? 1 : 0;
-                }
-                activate = true;
-                break;
-            }
-        }
-        const bool left = key == SDL_SCANCODE_LEFT || pad == SDL_GAMEPAD_BUTTON_DPAD_LEFT;
-        const bool right = key == SDL_SCANCODE_RIGHT || pad == SDL_GAMEPAD_BUTTON_DPAD_RIGHT;
-        if (!n)
-            return {};
-        if (!binding) {
-            if ((activate || left || right) && enabled(cursor_.row))
-                return {Kind::adjust, tab_, cursor_.row, left ? -1 : 1};
-        } else if (activate) {
-            if (cursor_.row == int(N)) {
-                if (gamepad)
-                    actions.reset_buttons();
-                else
-                    actions.reset_keys();
-                return {Kind::changed};
-            }
-            waiting_ = true;
-        } else if (left || right)
-            column_ = right ? 1 : 0;
-        return {};
+        if (result.kind != Menu::Kind::adjust && result.kind != Menu::Kind::activate) return {};
+        if (device == DevicePage::settings) return {Kind::adjust, tab(), selected(), result.direction};
+        if (pad_page) actions.reset_buttons();
+        else actions.reset_keys();
+        return {Kind::changed};
     }
 };
 } // namespace def::sdl

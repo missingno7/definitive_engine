@@ -127,7 +127,8 @@ void Overlay::paint(int w, int h, std::span<const UiDraw> items) {
             fill(dst, c);
             break;
         case UiDraw::Kind::text:
-            text(dst, item.label, dst.h, c, static_cast<Align>(item.align));
+            text(dst, item.label, item.text_pixels ? int(std::lround(item.text_pixels * sy)) : dst.h,
+                 c, static_cast<Align>(item.align));
             break;
         case UiDraw::Kind::ring: {
             double outer = std::min(dst.w, dst.h) / 2.0;

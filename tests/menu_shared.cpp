@@ -1,6 +1,7 @@
 #include <definitive/menu.hpp>
 #include <definitive/binding_editor.hpp>
 #include <definitive/key_names.hpp>
+#include <definitive/settings_menu.hpp>
 #include <definitive/ui_canvas.hpp>
 
 #include <array>
@@ -69,4 +70,21 @@ int main() {
         std::string_view(keypad->sdl) != "Keypad 8" ||
         std::string_view(def::keyboard::by_pc(up->pc_make)->legacy) != "up")
         return 13;
+
+    // Resetting between layout and the first paint must leave all visible rows tappable.
+    def::Menu menu;
+    menu.pages({{"", std::vector<def::MenuRow>(4)}});
+    const def::Box safe{0, 0, 320, 200};
+    menu.layout(safe, {.list = true});
+    menu.open(0);
+    const auto row = menu.row_bounds(2);
+    if (menu.tap(row.x + 3, row.y + 3).kind != def::Menu::Kind::activate || menu.row() != 2)
+        return 14;
+    const auto drawing = menu.draw(safe, "Paused");
+    bitmap.resize(safe.w, safe.h);
+    commands.resize(safe.w, safe.h);
+    bitmap.paint(drawing);
+    commands.paint(drawing);
+    if (commands.drawing().size() != drawing.size() || bitmap.at(row.x + 3, row.y + 3) == 0)
+        return 15;
 }

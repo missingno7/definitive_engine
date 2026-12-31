@@ -27,6 +27,7 @@ struct UiDraw {
     float thickness = 0;
     enum class Align { left, center, right };
     Align align = Align::center;
+    int text_pixels = 0;
 };
 
 // Position in parent bitmap coordinates. Pixel versions are local to a stable
@@ -65,14 +66,17 @@ std::optional<FramePoint> frame_point(Box picture, int width, int height, float 
 
 // Control indices belong to the caller. Supply a fixed logical safe area
 // that excludes permanent navigation. The host converts device coordinates.
+enum class TouchShape { box, round };
+
 class TouchLayout {
 public:
-    TouchLayout(Box safe, std::vector<Box> controls);
+    TouchLayout(Box safe, std::vector<Box> controls, std::vector<TouchShape> shapes = {});
     std::span<const Box> boxes() const { return editing_ ? draft_ : committed_; }
     std::optional<std::size_t> hit(int x, int y) const;
     bool editing() const { return editing_; }
     void begin();
     void reset();
+    bool reset(std::size_t control);
     void finish(bool apply);
     bool grab(std::uint64_t id, int x, int y);
     void move(std::uint64_t id, int x, int y);
@@ -96,6 +100,7 @@ public:
     // aspect ratio and use the same physical bounds for rendering and input.
     void project(Box area, double max_scale);
     Box screen(std::size_t index) const;
+    TouchShape shape(std::size_t index) const { return shapes_[index]; }
     std::optional<std::size_t> screen_hit(int x, int y) const;
     bool screen_grab(std::uint64_t id, int x, int y);
     void screen_move(std::uint64_t id, int x, int y);
@@ -106,6 +111,7 @@ private:
         int dx, dy;
     };
     bool fits(std::size_t index, Box candidate) const;
+    bool contains(std::size_t index, Box bounds, int x, int y) const;
     Box safe_;
     struct Item {
         int size = 100;
@@ -119,6 +125,7 @@ private:
     Box area_;
     double scale_ = 1;
     std::vector<Box> defaults_, committed_, draft_;
+    std::vector<TouchShape> shapes_;
     bool editing_ = false;
     std::optional<Drag> drag_;
     PointerCapture capture_;

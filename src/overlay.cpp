@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <definitive/framebuffer.hpp>
+#include <definitive/touch_geometry.hpp>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -81,11 +82,13 @@ FrameBounds project_frame(Box out, int w, int h, double aspect, FrameScale mode,
     return {float(out.x) + (float(out.w) - fw) / 2, float(out.y) + (float(out.h) - fh) / 2, fw, fh};
 }
 
-TouchLayout::TouchLayout(Box safe, std::vector<Box> controls)
-    : safe_(safe), area_(safe), defaults_(std::move(controls)), committed_(defaults_) {
+TouchLayout::TouchLayout(Box safe, std::vector<Box> controls, std::vector<TouchShape> shapes)
+    : safe_(safe), area_(safe), defaults_(std::move(controls)), committed_(defaults_), shapes_(std::move(shapes)) {
     if (safe.w <= 0 || safe.h <= 0 || right(safe) > INT32_MAX || bottom(safe) > INT32_MAX)
         throw std::invalid_argument("invalid safe area");
     style_.items.resize(defaults_.size());
+    if (shapes_.empty()) shapes_.resize(defaults_.size(), TouchShape::box);
+    if (shapes_.size() != defaults_.size()) throw std::invalid_argument("invalid control shapes");
     for (std::size_t i = 0; i < defaults_.size(); ++i)
         if (!fits(i, defaults_[i]))
             throw std::invalid_argument("invalid control layout");
@@ -117,7 +120,7 @@ Box TouchLayout::screen(std::size_t index) const {
 }
 std::optional<std::size_t> TouchLayout::screen_hit(int x, int y) const {
     for (std::size_t i = 0; i < boxes().size(); ++i)
-        if ((editing_ || !hidden(i)) && screen(i).contains(x, y))
+        if ((editing_ || !hidden(i)) && contains(i, screen(i), x, y))
             return i;
     return {};
 }
@@ -141,15 +144,34 @@ void TouchLayout::screen_move(std::uint64_t id, int x, int y) {
          safe_.y + relative(y, area_.y, area_.h, safe_.h));
 }
 
+namespace {
+touch::Circle circle(Box b) {
+    return {float(b.x) + b.w * .5f, float(b.y) + b.h * .5f, std::min(b.w, b.h) * .5f};
+}
+
+bool collides(Box a, TouchShape sa, Box b, TouchShape sb) {
+    if (a.x >= right(b) || b.x >= right(a) || a.y >= bottom(b) || b.y >= bottom(a)) return false;
+    if (sa == TouchShape::box && sb == TouchShape::box) return true;
+    if (sa == TouchShape::round && sb == TouchShape::round) return touch::overlaps(circle(a), circle(b));
+    if (sb == TouchShape::round) std::swap(a, b);
+    const auto c = circle(a);
+    return std::hypot(c.x - std::clamp(c.x, float(b.x), float(right(b))),
+                      c.y - std::clamp(c.y, float(b.y), float(bottom(b)))) < c.radius;
+}
+} // namespace
+
+bool TouchLayout::contains(std::size_t index, Box bounds, int x, int y) const {
+    return shape(index) == TouchShape::box ? bounds.contains(x, y)
+        : touch::contains(circle(bounds), float(x), float(y), 1.0f);
+}
+
 bool TouchLayout::fits(std::size_t index, Box b) const {
     if (b.w <= 0 || b.h <= 0 || b.x < safe_.x || b.y < safe_.y || right(b) > right(safe_) ||
         bottom(b) > bottom(safe_))
         return false;
     auto list = boxes();
     for (std::size_t i = 0; i < list.size(); ++i) {
-        auto other = list[i];
-        if (i != index && b.x < right(other) && other.x < right(b) && b.y < bottom(other) &&
-            other.y < bottom(b))
+        if (i != index && collides(b, shape(index), list[i], shape(i)))
             return false;
     }
     return true;
@@ -158,7 +180,7 @@ bool TouchLayout::fits(std::size_t index, Box b) const {
 std::optional<std::size_t> TouchLayout::hit(int x, int y) const {
     auto list = boxes();
     for (std::size_t i = 0; i < list.size(); ++i)
-        if ((editing_ || !hidden(i)) && list[i].contains(x, y))
+        if ((editing_ || !hidden(i)) && contains(i, list[i], x, y))
             return i;
     return {};
 }
@@ -176,6 +198,14 @@ void TouchLayout::reset() {
         draft_ = defaults_;
         draft_style_ = {70, std::vector<Item>(defaults_.size())};
     }
+}
+
+bool TouchLayout::reset(std::size_t control) {
+    if (!editing_ || control >= draft_.size() || !fits(control, defaults_[control])) return false;
+    lost();
+    draft_[control] = defaults_[control];
+    draft_style_.items[control] = {};
+    return true;
 }
 
 void TouchLayout::finish(bool apply) {
@@ -297,7 +327,7 @@ bool TouchLayout::restore(std::string_view positions) {
     if (input >> schema)
         return false;
     try {
-        TouchLayout checked(safe_, std::move(proposed));
+        TouchLayout checked(safe_, std::move(proposed), shapes_);
         committed_ = std::move(checked.committed_);
         style_ = std::move(style);
         return true;

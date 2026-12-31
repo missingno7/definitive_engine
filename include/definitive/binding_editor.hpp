@@ -1,5 +1,8 @@
 #pragma once
-#include "bitmap_menu.hpp"
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
 
 namespace def {
 enum class BindingDevice { keyboard, gamepad };
@@ -38,15 +41,8 @@ public:
         if (changed || timed_) target_.reset();
         return changed ? std::optional(id) : std::nullopt;
     }
-    Box draw_prompt(Canvas8& canvas, std::string_view action) const;
+    bool timed() const { return timed_; }
+    BindingDevice device() const { return device_; }
+    std::int64_t remaining() const { return remaining_; }
 };
-
-Box binding_prompt(Canvas8&, std::string_view action, BindingDevice, std::size_t slot, std::int64_t remaining);
-void binding_columns(Canvas8&, Box);
-int binding_row(Canvas8&, Box, std::string_view label, std::span<const std::string> values,
-                int selected_slot = -1, bool waiting = false);
-
-template <class Id> Box BindingEditor<Id>::draw_prompt(Canvas8& canvas, std::string_view action) const {
-    return binding_prompt(canvas, action, device_, slot, remaining_);
-}
 } // namespace def

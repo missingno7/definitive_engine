@@ -20,6 +20,7 @@ public:
     std::uint32_t at(int x, int y) const { return pixels_.at(static_cast<std::size_t>(y) * static_cast<std::size_t>(width_) + static_cast<std::size_t>(x)); }
 
     std::span<const def::UiDraw> drawing() const { return drawing_; }
+    void paint(std::span<const UiDraw> items);
     void clear();                                   // fully transparent
     void fill(Box r, std::uint32_t color);                   // blended over what is there
     void frame(Box r, std::uint32_t color, int thickness = 1);

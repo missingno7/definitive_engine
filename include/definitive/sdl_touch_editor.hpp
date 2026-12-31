@@ -4,7 +4,7 @@
 #include <definitive/sdl_actions.hpp>
 #include <definitive/sdl_overlay.hpp>
 #include <definitive/sdl_pointer.hpp>
-#include <definitive/touch.hpp>
+#include <definitive/touch_panel.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -36,7 +36,6 @@ public:
         const auto controls = layout.boxes();
         const auto count = std::min(controls.size(), labels.size());
         const auto safe = ui.safe();
-        safe_ = safe;
         for (std::size_t i = 0; i < count; ++i) {
             if (!layout.editing() && layout.hidden(i))
                 continue;
@@ -72,8 +71,11 @@ public:
                         {250, 221, 136, 255});
             }
         }
-        if (layout.editing())
-            draw_toolbar(ui, safe, layout);
+        if (layout.editing()) {
+            const bool selected = selected_ && *selected_ < layout.boxes().size();
+            toolbar(safe, selected, selected && layout.hidden(*selected_));
+            ui.paint(ui.output().w, ui.output().h, panel_.draw());
+        }
     }
 
     // Returns true only when Apply commits a draft. Cancel and all other
@@ -87,9 +89,10 @@ public:
         }
         if (event.phase == Phase::down) {
             if (!pointer_.acquire(event.id, event.finger)) return false;
-            toolbar_action_ = action_at(event.x, event.y, safe_);
-            selected_ = toolbar_action_ ? selected_ : layout.screen_hit(event.x, event.y);
-            if (!toolbar_action_ && !layout.screen_grab(event.id, event.x, event.y)) {
+            panel_active_ = panel_.down(float(event.x), float(event.y));
+            if (panel_active_) return false;
+            selected_ = layout.screen_hit(event.x, event.y);
+            if (!layout.screen_grab(event.id, event.x, event.y)) {
                 pointer_.cancel();
                 selected_.reset();
                 return false;
@@ -99,26 +102,25 @@ public:
         if (!pointer_.owns(event.id, event.finger))
             return false;
         if (event.phase == Phase::move) {
-            if (!toolbar_action_)
-                layout.screen_move(event.id, event.x, event.y);
+            if (panel_active_) panel_.move(float(event.x), float(event.y));
+            else layout.screen_move(event.id, event.x, event.y);
             return false;
         }
         if (event.phase != Phase::up)
             return false;
         bool apply = false;
-        if (toolbar_action_) {
-            const auto action = action_at(event.x, event.y, safe_);
-            if (action == toolbar_action_)
-                apply = activate(layout, *action);
+        if (panel_active_) {
+            if (auto action = panel_.up(float(event.x), float(event.y)))
+                apply = activate(layout, static_cast<Action>(*action));
         } else {
             layout.release(event.id);
         }
         pointer_.cancel();
-        toolbar_action_.reset();
+        panel_active_ = false;
         return apply;
     }
 
-    void safe_area(Box value) { safe_ = value; }
+    void safe_area(Box value) { toolbar(value, selected_.has_value(), false); }
     void select(std::size_t i) { selected_ = i; }
     void select_next(const TouchLayout& layout) {
         if (!layout.boxes().empty())
@@ -127,50 +129,38 @@ public:
     void lost(TouchLayout& layout) {
         layout.lost();
         pointer_.cancel();
-        toolbar_action_.reset();
+        panel_.lost();
+        panel_active_ = false;
     }
-    Box tool_bounds(Action action) const {
-        for (const auto& [id, bounds] : buttons(safe_))
-            if (id == action) return bounds;
-        return {};
-    }
+    Box tool_bounds(Action action) const { return panel_.bounds(static_cast<int>(action)); }
 
 private:
     std::optional<std::size_t> dpad_;
     std::optional<std::pair<std::size_t, std::size_t>> mirror_pair_;
-    Box safe_{};
     PointerCapture pointer_;
-    std::optional<Action> toolbar_action_;
+    TouchPanel panel_;
+    bool panel_active_{};
     std::optional<std::size_t> selected_;
 
-    static int scale(Box safe) { return std::max(1, std::min(safe.w / 96, safe.h / 72)); }
-    static Box toolbar(Box safe) {
-        const int unit = scale(safe);
-        const int limit = std::max(1, safe.h * 17 / 100 - 2 * unit);
-        const int height = std::clamp(unit * 9, 1, limit);
-        return {safe.x + unit * 2, safe.y + unit * 2, std::max(1, safe.w - unit * 4), height};
+    void toolbar(Box safe, bool selected, bool hidden) {
+        const int unit = std::max(1, std::min(safe.w / 96, safe.h / 72));
+        const int height = std::min(unit * 9, std::max(1, safe.h * 17 / 100 - 2 * unit));
+        const int width = std::max(1, safe.w - unit * 4);
+        panel_.layout(safe, {safe.x + unit * 2, safe.y + unit * 2, width, height}, true);
+        const int pad = std::max(4, height / 10), gap = std::max(3, height / 12);
+        constexpr int count = 9;
+        const int w = (width - 2 * pad - gap * (count - 1)) / count;
+        const char* labels[] = {"Size -", "Size +", "Opacity -", "Opacity +", "Mirror",
+                                hidden ? "Show" : "Hide", selected ? "Reset one" : "Reset all", "Apply", "Cancel"};
+        const char* short_labels[] = {"S-", "S+", "O-", "O+", "Flip", hidden ? "Show" : "Hide",
+                                      "Reset", "Apply", "Exit"};
+        for (int i = 0; i < count; ++i) {
+            const bool enabled = selected || (i >= 2 && i != 5);
+            panel_.button(i, {pad + i * (w + gap), pad, w, height - 2 * pad},
+                          w < 60 ? short_labels[i] : labels[i], false, enabled);
+        }
     }
-    static std::vector<std::pair<Action, Box>> buttons(Box safe) {
-        auto bar = toolbar(safe);
-        const int pad = std::max(4, bar.h / 10);
-        const int gap = std::max(3, bar.h / 12);
-        const int count = 9;
-        const int width = (bar.w - 2 * pad - gap * (count - 1)) / count;
-        static constexpr Action actions[] = {Action::smaller,    Action::larger, Action::opacity_down,
-                                             Action::opacity_up, Action::mirror, Action::toggle,
-                                             Action::reset,      Action::apply,  Action::cancel};
-        std::vector<std::pair<Action, Box>> out;
-        for (int i = 0; i < count; ++i)
-            out.push_back(
-                {actions[i], {bar.x + pad + i * (width + gap), bar.y + pad, width, bar.h - 2 * pad}});
-        return out;
-    }
-    static std::optional<Action> action_at(int x, int y, Box safe) {
-        for (const auto& [action, b] : buttons(safe))
-            if (b.contains(x, y))
-                return action;
-        return {};
-    }
+
 public:
     bool activate(TouchLayout& layout, Action action) {
         auto hit = selected_;
@@ -184,7 +174,8 @@ public:
             return false;
         }
         if (action == Action::reset) {
-            layout.reset();
+            if (hit) layout.reset(*hit);
+            else layout.reset();
             return false;
         }
         if (action == Action::opacity_down)
@@ -231,30 +222,6 @@ private:
                                        {},
                                        std::max(2.f, knob * .06f)}};
         ui.paint(ui.output().w, ui.output().h, knob_ring);
-    }
-    void draw_toolbar(Overlay& ui, Box safe, const TouchLayout& layout) const {
-        const auto bar = toolbar(safe);
-        ui.fill(bar, {23, 36, 51, 238}, std::max(3, bar.h / 7));
-        const bool selected = selected_ && *selected_ < layout.boxes().size();
-        const std::string_view labels[] = {
-            "Size -",    "Size +", "Opacity -",
-            "Opacity +", "Mirror", selected && layout.hidden(*selected_) ? "Show" : "Hide",
-            "Reset",     "Apply",  "Cancel"};
-        auto list = buttons(safe);
-        for (std::size_t i = 0; i < list.size(); ++i) {
-            const auto [action, b] = list[i];
-            const bool confirm = action == Action::apply;
-            const bool cancel = action == Action::cancel;
-            ui.fill(b,
-                    confirm  ? Color{36, 118, 77, 255}
-                    : cancel ? Color{113, 58, 66, 255}
-                             : Color{49, 71, 92, 255},
-                    std::max(2, b.h / 5));
-            const auto pad = std::max(1, b.w / 12);
-            const bool dim = !selected && (i < 2 || i == 5);
-            ui.text({b.x + pad, b.y, b.w - 2 * pad, b.h}, labels[i], std::max(10, std::min(b.h / 2, b.w / 4)),
-                    dim ? Color{147, 168, 190} : Color{246, 250, 255});
-        }
     }
 };
 

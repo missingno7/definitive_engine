@@ -139,6 +139,17 @@ int main() {
         rejected_overlap = true;
     }
     check(rejected_overlap);
+    def::TouchLayout mixed({0, 0, 100, 100}, {{10, 10, 40, 40}, {45, 45, 12, 12}},
+                           {def::TouchShape::round, def::TouchShape::box});
+    check(!mixed.hit(11, 11) && mixed.hit(30, 30) == 0 && mixed.hit(46, 46) == 1);
+    check(mixed.restore(mixed.save()));
+    mixed.begin();
+    check(mixed.grab(1, 30, 30));
+    mixed.move(1, 80, 30);
+    mixed.release(1);
+    check(mixed.boxes()[0].x == 60 && mixed.reset(0) && mixed.boxes()[0].x == 10);
+    mixed.finish(false);
+
     std::array<def::touch::Circle, 2> circles{{{10, 10, 8}, {10, 10, 8}}};
     const std::array<bool, 2> active{true, true};
     check(def::touch::overlaps(circles[0], circles[1]));
