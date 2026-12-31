@@ -106,12 +106,18 @@ public:
         if (field == field_) return;
         field_ = field;
         if (!active()) return;
+#ifdef __ANDROID__
+        // The layout already keeps the field above the keyboard. Telling Android
+        // where it is would make the system push the whole picture up again.
+        (void)renderer;
+#else
         float x = float(field.x), y = float(field.y);
         float right = float(field.x + field.w), bottom = float(field.y + field.h);
         SDL_RenderCoordinatesToWindow(renderer, x, y, &x, &y);
         SDL_RenderCoordinatesToWindow(renderer, right, bottom, &right, &bottom);
         const SDL_Rect area{int(x), int(y), std::max(1, int(right - x)), std::max(1, int(bottom - y))};
         SDL_SetTextInputArea(window_, &area, 0);
+#endif
     }
 
     template<class Draw>

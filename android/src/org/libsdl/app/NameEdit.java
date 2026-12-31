@@ -16,8 +16,10 @@ public final class NameEdit extends SDLDummyEdit {
     @Override public InputConnection onCreateInputConnection(EditorInfo info) {
         InputConnection connection = super.onCreateInputConnection(info);
         if (!SDLActivity.nativeGetHintBoolean("DEF_NAME_INPUT", false)) return connection;
-        info.inputType &= ~(InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
-        info.inputType |= InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        info.inputType &= ~(InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+                | InputType.TYPE_MASK_VARIATION);
+        // Samsung's keyboard offers words in spite of NO_SUGGESTIONS, except for a visible password.
+        info.inputType |= InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
         info.imeOptions = (info.imeOptions & ~EditorInfo.IME_MASK_ACTION) | EditorInfo.IME_ACTION_DONE
                 | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 | EditorInfo.IME_FLAG_NO_FULLSCREEN;
