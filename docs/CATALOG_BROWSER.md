@@ -1,8 +1,10 @@
-# A catalog browser: what is worth building
+# The content of a game, said once
 
-A study of 31 December 2026. It asked whether one developer tool should show the graphics, animations, composed objects, sounds and levels of every game, and whether such a tool would tell us how well we understood a game. It read the engine, exported seven catalogs and measured them.
+A study of 31 December 2026, revised the same night. It began with a question about a shared catalog browser: should one developer tool show the graphics, animations, composed objects, sounds and levels of every game? It read the engine, exported seven catalogs and measured them.
 
-**Decision.** Yes, but the tool is not the gap. The gap is what the games say. Today a catalog lists pictures. It has to list objects, and a check has to compare that list with what the running game draws. The viewer on top is one page. Editing, live connection and hot reload wait.
+**Aim.** Every game publishes what it contains as completely as it can: objects, their parts, states, animations, attachments, sounds and effects. Joining a game to the engine then deepens our understanding of it and leaves a clean description of the original that does not depend on the old hardware or on the way it is shown. The browser is the first reader of that description. Tests, packs, other ways of drawing and agents are the next.
+
+**Decision.** Build the description first, on Rayman, UGH! and Vlak, then prove it on Aladdin and Prehistorik 2. DuckTales starts with what these teach. The page on top stays one static page. Editing, live connection and hot reload wait.
 
 ## What exists
 
@@ -52,34 +54,52 @@ In part, and only with the second half.
 
 Numbers such as "names without a number" are reported and never a gate. They are easy to satisfy with bad names.
 
-## What the engine offers and what a game publishes
+## The description
 
-The catalog gets one more kind of entry beside pictures and sounds: a definition. It holds references and no pixels.
+Two things are kept apart: **what a thing is** and **how the original shows it**. The original pictures are the first presentation of an object and not its definition.
 
-```cpp
-struct CatalogPart  { std::uint64_t item; int x, y; bool mirror_x, mirror_y; int palette; std::string role; };
-struct CatalogFrame { int steps; std::vector<CatalogPart> parts; };
-struct CatalogClip  { std::uint64_t binding; std::string name; bool repeats; std::vector<CatalogFrame> frames; };
-struct CatalogObject {
-    std::string name, what;                       // "enemies/moskito", "the first boss"
-    enum Source { table, script, observed } source;
-    std::vector<CatalogClip> clips;
-    std::vector<std::string> uses;                // sounds, projectiles, palettes, other objects
-};
-struct CatalogView  { std::string name; std::function<Bitmap()> capture; };  // a level, a page
-```
+| Word | Meaning | Example |
+| --- | --- | --- |
+| Object | Something a person would name | Moskito, the taxi, a wagon |
+| State | What it is doing, if the game knows such a thing | flies in, stung, waits |
+| Look | How a state is shown | see below |
+| Part, anchor | A named piece, a place where something can hang | rotor, hand, seat of a passenger |
+| Relation | Creates, carries, is carried by, plays, tints, belongs to | the boss drops a fruit, the hit plays cue 12 |
+
+A **look** has one of four forms. No game has to press its animation into a shape it does not have.
+
+| Form | When | What is said |
+| --- | --- | --- |
+| Clip | The original has a sequence | Steps with parts, repeat or end |
+| Driven | A rule picks the picture: a distance, a counter, a direction | The pictures and the name and range of what drives them |
+| Composed | Parts are chosen one by one | A slot for each part with its own look |
+| Generated | Code makes it: water, a beam, debris, a text | Its name and its parameters, no pictures. Seen through a capture |
+
+Every statement carries where it comes from: `table` or `script` that the rules read, `rule` when the code itself decides and a person named it, `observed` when recorded routes showed it. Observed facts are collected and never written by hand to look complete.
+
+**What happens in time** is mostly observed. The published scene already has an identity with a generation, an owner and a phase. From recorded routes the engine can say without help from a game: what appeared, what created it, how it ended, which state followed which, at which phase a clip was interrupted, which cue and which palette effect came with it. A game adds to this only what its tables state.
+
+**Enough to draw it differently.** What a game publishes about a living object, that is object, state, phase or driver, direction, parameters and attachments, has to be enough for a presentation that has never seen the original pictures. A replacement can then be chosen at any height: one picture, one part, a clip, a state, the whole object, later a model. The highest one present wins, anything it does not cover falls back to the original.
+
+This is proved by a **stand-in presentation**: it draws every object from the description alone, as a labelled shape with its state, direction, anchors and attachments. Where it loses track of an object, something is still locked in the game.
+
+### Small games stay small
+
+Everything beside the item is optional. An item without an object is complete. An object may have one look and no state. There is no obligatory tree, no base class and no registration of behaviour. If Vlak needs more than a few lines, the interface is wrong.
+
+### Who does what
 
 | The engine | A game |
 | --- | --- |
-| Validates references, writes `catalog.json`, compares declared with published poses, counts use, serves viewer and command line | Fills definitions from the tables its rules already read, and gives a capture for a level or a page |
+| Holds and validates the description, writes `catalog.json`, collects observations, compares them with the statements, offers the page and a command line | States objects and looks from the tables its rules already read, names what the rules decide, gives captures of levels and generated things |
 
 Rules against doing things twice:
 
-1. A definition is read from the table or script the rules use. A second table for the tool is a fault.
-2. If a clip exists only as code, the game says `observed`: the engine collects it from recorded routes. It is never written by hand to look complete.
-3. A level is drawn by the game's own renderer through a capture, as music already is. The tool decodes nothing.
-4. The viewer reads the export. It knows no game and no format of a game.
-5. A field enters the interface when two games fill it.
+1. A statement is read from the table or script the rules use. A second table for the tool is a fault.
+2. The description never drives the rules. Data flows from the game outward.
+3. A level is drawn by the game's own renderer through a capture. The tool decodes nothing.
+4. A reader of the description knows no game.
+5. A field enters the interface when two games fill it. A thing only one game has keeps its own words as a named parameter.
 
 ## Technology
 
@@ -101,24 +121,28 @@ The present page writes one element per item. Rayman's first layer alone is 1.6 
 
 ## Order of work
 
-**Prototype, three games, one round.** Definitions, `catalog.json`, the check, the page.
+**First, three games.** The description, `catalog.json`, observations, the check, the stand-in presentation, the page.
 
-- Rayman: multi-part actors from tables, and 28,150 items as a load test. Its own TSV goes.
-- UGH!: actors moved by scripts, names from its typed identities.
-- Vlak: small, animation decided by the rules, 51 levels by capture. It shows whether a simple game is spared.
+- Rayman: actors of many parts from tables, bosses with states, 28,150 items as a load test. Its own TSV goes.
+- UGH!: actors moved by scripts, a taxi that carries a passenger, signs that hang on it, generated water and rain.
+- Vlak: small, pictures decided by rules, levels by capture. It shows whether a simple game is spared.
 
-The page: tree and search, an object with its clips played from parts, *uses* and *used by*, marks for unnamed, unused, equal and empty items.
+It is judged by what it opens and not only by the mistakes it finds:
 
-It succeeds if
+| Question | Measured by |
+| --- | --- |
+| How much knowledge leaves the games | Objects, states, looks, anchors and relations stated or observed, before and now. Share of what the routes draw that has an object and a state |
+| Is it complete enough | Objects the stand-in presentation follows through a whole route, and where it loses them |
+| What becomes needless | Lines, tables and tools removed from the games, and which could go in the others |
+| Does it help the next port | What a new game gets without writing anything, what it has to write, and how many lines the three needed |
+| Is it true | Drawn and not stated, stated and never drawn, wrong bindings, with causes |
+| Is it bearable | Lines in Vlak, time to open and search Rayman |
 
-- the check finds at least one real gap or mistake in each of Rayman and UGH!,
-- no game needs more than about 150 lines, and Vlak needs almost none,
-- Rayman's page opens in two seconds and a search answers at once,
-- the text of `catalog.json` lets an agent answer "which animations does this boss have and which were never seen on a route" without reading game code.
+**Then Aladdin and Prehistorik 2**, because they are the hard cases: poses of many pieces whose order decides what is visible, a sprite engine with its own animation programs, margins outside the original picture, a gorilla of five parts with changing order, effects that recolour. Whatever does not fit there changes the interface before other games follow.
 
-It stops there if the findings are only cosmetic. The definitions and the check then stay, the page does not grow.
+**DuckTales** begins its own repository with the description from the first day. Its reconstruction already names sprite records by their pictures and lists its rules, waits and states.
 
-**Next, when the prototype holds.** The other games, DuckTales first: it starts from zero, so its definitions guide the work instead of following it. Reasons for a fallback counted in `PackUsage`. A capture of a frame opened in the page.
+**After that** the remaining games, reasons for a fallback counted in `PackUsage`, a captured frame opened in the page, and replacement of whole states and objects.
 
 **When somebody draws art.** Original beside replacement, driven by phase from 0 to 1 and not by frame number, so clips of 4 and 12 frames compare. Hot reload of a pack.
 
