@@ -7,6 +7,7 @@
 
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <numeric>
 #include <sstream>
 
@@ -16,7 +17,7 @@ namespace fs = std::filesystem;
 constexpr auto glyph_run = UINT64_MAX;
 
 std::uint64_t look_key(const ContentInstance& instance, std::optional<AnimationPhase> phase) {
-    return phase ? phase->clip : instance.look;
+    return phase && !instance.driver ? phase->clip : instance.look;
 }
 
 const PackItem* item_look(const PackCatalog& catalog, std::uint64_t key) {
@@ -86,7 +87,8 @@ Messages references(const PackCatalog& catalog) {
         std::set<std::string> states, looks;
         for (const auto& state : object.states)
             if (state.name.empty() || !states.insert(state.name).second ||
-                (state.look && !object.looks.contains(*state.look) && !item_look(catalog, *state.look)))
+                (state.look && !object.looks.contains(*state.look) && !item_look(catalog, *state.look)) ||
+                (state.cue && (!catalog.find(*state.cue) || catalog.find(*state.cue)->kind != PackKind::sound)))
                 errors[object.name + "/" + state.name] = "Invalid state or look reference";
         for (const auto& state : object.states)
             if (!state.next.empty() && !states.contains(state.next))
@@ -100,8 +102,14 @@ Messages references(const PackCatalog& catalog) {
                     errors[name] = "Clip or frame has no steps";
             } else if (const auto* driver = std::get_if<CatalogDriver>(&look.form)) {
                 if (driver->name.empty() || !std::isfinite(driver->first) || !std::isfinite(driver->last) ||
-                    driver->last < driver->first || driver->choices.empty())
+                    driver->last < driver->first || driver->choices.empty() == driver->clips.empty())
                     errors[name] = "Invalid driver";
+                for (const auto& [value, key] : driver->clips) {
+                    const auto target = object.looks.find(key);
+                    if (value < driver->first || value > driver->last || target == object.looks.end() ||
+                        !std::holds_alternative<CatalogClip>(target->second.form))
+                        errors[name] = "Invalid driven clip reference";
+                }
             } else if (const auto* composed = std::get_if<CatalogComposition>(&look.form)) {
                 std::set<std::string> slots;
                 for (const auto& slot : composed->slots)
@@ -185,9 +193,11 @@ Marks mark_items(const PackCatalog& catalog) {
             if (auto* item = catalog.find(relation.target)) use(item->binding);
         for (const auto& [id, look] : object.looks)
             parts_of(look, [&](CatalogPart part) { use(part.item); });
-        for (const auto& state : object.states)
+        for (const auto& state : object.states) {
             if (state.look && !object.looks.contains(*state.look) && item_look(catalog, *state.look))
                 use(*state.look);
+            if (state.cue) use(*state.cue);
+        }
     }
     for (const auto& [key, item] : catalog.items()) {
         if (item.frames.empty()) continue;
@@ -329,8 +339,22 @@ bool CatalogAudit::pose(const ContentInstance& instance, std::optional<Animation
     bool matched = false;
     std::string expected;
     const auto selected = object.looks.find(key);
+    auto active = selected;
     if (selected != object.looks.end()) {
-        const auto& look = selected->second;
+        const auto* driver = std::get_if<CatalogDriver>(&selected->second.form);
+        if (driver && !driver->clips.empty()) {
+            active = object.looks.end();
+            if (instance.driver && *instance.driver >= driver->first && *instance.driver <= driver->last &&
+                *instance.driver >= std::numeric_limits<int>::min() && *instance.driver <= std::numeric_limits<int>::max() &&
+                std::trunc(*instance.driver) == *instance.driver && phase) {
+                const auto clip = driver->clips.find(int(*instance.driver));
+                if (clip != driver->clips.end() && clip->second == phase->clip) active = object.looks.find(clip->second);
+            }
+            expected = "clip selected by " + driver->name;
+        }
+    }
+    if (active != object.looks.end()) {
+        const auto& look = active->second;
         if (const auto* clip = std::get_if<CatalogClip>(&look.form); clip && !clip->frames.empty()) {
             const auto frames = std::span(clip->frames);
             const auto candidates = phase ? frames.subspan(frame_at(*clip, *phase), 1) : frames;
@@ -357,7 +381,7 @@ bool CatalogAudit::pose(const ContentInstance& instance, std::optional<Animation
             }
             expected = "ordered composition slots";
         } else if (const auto* generated = std::get_if<CatalogGenerated>(&look.form)) {
-            matched = true;
+            matched = std::ranges::all_of(parts, [&](const auto& part) { return !part.item || catalog_.find(part.item); });
             for (const auto& [name, range] : generated->parameters) {
                 const auto p = std::ranges::find_if(instance.parameters, [&](auto pair) { return pair.first == name; });
                 if (p == instance.parameters.end() || !(p->second >= range.first && p->second <= range.second)) {
@@ -375,12 +399,15 @@ bool CatalogAudit::pose(const ContentInstance& instance, std::optional<Animation
         expected = implicit->name;
     }
     if ((!object.states.empty() && state == object.states.end()) ||
-        (state != object.states.end() && state->look && *state->look != key)) {
+        (state != object.states.end() && state->look && *state->look != key && !instance.look_pending)) {
         expected = "declared look for state " + std::string(instance.state);
         matched = false;
     }
     if (matched) {
-        if (selected != object.looks.end()) seen_.insert(look_name(object, selected->second));
+        if (selected != object.looks.end()) {
+            seen_.insert(look_name(object, selected->second));
+            if (active != selected) seen_.insert(look_name(object, active->second));
+        }
         else {
             seen_.insert(implicit->name);
         }
@@ -443,12 +470,15 @@ void CatalogAudit::observe(const SceneSnapshot& scene, std::span<const SoundEmis
             if (before->second.state != content.state)
                 ++events_["state " + name + "/" + before->second.state + " -> " + std::string(content.state)];
             if (before->second.phase && (!object.animation || before->second.look != look ||
+                before->second.phase->clip != object.animation->clip ||
                 before->second.phase->instance != object.animation->instance)) {
                 const auto time = ClipTimeline{}.time(before->second.phase->cycles, before->second.phase->playback);
                 if (time < 1) ++events_["phase cut " + name + "/" + std::to_string(before->second.look) +
                                         " at " + std::to_string(std::round(time * 100) / 100)];
             }
         }
+        if (content.look_pending && (before == live_.end() || before->second.state != content.state))
+            ++events_["pending look " + name + "/" + std::string(content.state)];
         if (parent && (before == live_.end() || before->second.attachment != parent))
             ++events_["attaches " + name + " -> " + label(scene.find(*parent))];
         if (object.effect != SpriteEffect::Normal &&
@@ -527,18 +557,59 @@ int CatalogAudit::report(std::ostream& out, const fs::path& path) const {
 }
 
 void stand_in(const PackCatalog& catalog, const SceneSnapshot& scene, int width, int height,
-              std::vector<Color>& output) {
-    Canvas8 canvas(&font8);
-    canvas.resize(width, height);
-    canvas.fill({0, 0, width, height}, 0xff0f2028);
-    const int panel = std::min(height / 3, 64);
-    const double scale = double(height - panel) / height;
+              std::vector<Color>& output, bool append_legend) {
+    const int picture_height = append_legend ? height : height - std::min(height / 3, 64);
+    const double scale = double(picture_height) / height;
     const int inset = int(width * (1 - scale) / 2);
     const auto point = [&](const VisualObject& object) {
         const auto p = scene.world_position(object);
         return std::pair{inset + int(std::round((p.x - scene.camera().x) * scale)),
                          int(std::round((p.y - scene.camera().y) * scale))};
     };
+    const auto name_of = [&](const VisualObject& object) -> std::string_view {
+        if (object.content) {
+            if (const auto found = catalog.objects.find(object.content->object); found != catalog.objects.end())
+                return found->second.name;
+            if (object.content->object == glyph_run) return "glyph runs";
+        }
+        if (const auto* item = catalog.find(object.animation ? object.animation->clip : object.asset))
+            return item->name;
+        return "unpublished";
+    };
+    std::map<std::string_view, std::vector<std::string>> names;
+    for (const auto& object : scene.objects()) {
+        const auto [x, y] = point(object);
+        if (x >= width || y >= picture_height || x + std::max(3., object.size.width * scale) <= 0 ||
+            y + std::max(3., object.size.height * scale) <= 0) continue;
+        names.try_emplace(name_of(object));
+    }
+    std::map<std::string, unsigned> counts;
+    for (auto& [name, candidates] : names) {
+        auto prefix = name;
+        std::string candidate;
+        while (!prefix.empty()) {
+            const auto slash = prefix.find_last_of('/');
+            auto segment = prefix.substr(slash + 1);
+            prefix = slash == std::string_view::npos ? std::string_view{} : prefix.substr(0, slash);
+            if (numbered(std::string(segment))) {
+                segment = segment.substr(0, segment.find_last_of('-'));
+                if (segment == "atlas" || segment == "cel" || segment == "frame" ||
+                    segment == "glyph" || numbered(std::string(segment))) continue;
+            }
+            if (candidate.empty()) candidate = segment;
+            else candidate = std::string(segment) + '/' + candidate;
+            candidates.push_back(candidate);
+            ++counts[candidate];
+        }
+    }
+    constexpr std::string_view symbols = "123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    std::map<std::string_view, char> marks;
+    for (const auto& [name, candidates] : names)
+        if (marks.size() < symbols.size()) marks.emplace(name, symbols[marks.size()]);
+    Canvas8 canvas(&font8);
+    const int total_height = append_legend ? height + int(marks.size() + 1) * 9 : height;
+    canvas.resize(width, total_height);
+    canvas.fill({0, 0, width, total_height}, 0xff0f2028);
     for (const auto& object : scene.objects()) {
         const auto parent = object.content && object.content->attachment ? object.content->attachment :
                             object.parent ? object.parent : object.owner;
@@ -549,11 +620,7 @@ void stand_in(const PackCatalog& catalog, const SceneSnapshot& scene, int width,
         canvas.fill({std::min(x, px), py, std::abs(x - px) + 1, 1}, 0xff94aaa8);
         canvas.fill({x, std::min(y, py), 1, std::abs(y - py) + 1}, 0xff94aaa8);
     }
-    std::map<std::uint64_t, char> marks;
     std::map<char, std::string> legend;
-    constexpr std::string_view symbols = "123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    for (const auto& [key, object] : catalog.objects)
-        marks.emplace(key, symbols[marks.size() % symbols.size()]);
     for (const auto& object : scene.objects()) {
         const auto [x, y] = point(object);
         const auto w = std::max(3, int(object.size.width * scale));
@@ -564,14 +631,17 @@ void stand_in(const PackCatalog& catalog, const SceneSnapshot& scene, int width,
         const bool named = found != catalog.objects.end();
         const bool known = named || item || glyphs;
         const auto ink = known ? 0xff72dfc4u : 0xffff8777u;
-        const char mark = named ? marks.at(found->first) : glyphs ? 'T' :
-                          item ? (item->kind == PackKind::tile ? 'P' : 'A') : '?';
+        const auto name = name_of(object);
+        const auto visible = names.find(name);
+        if (visible == names.end()) continue;
+        const auto letter = marks.find(name);
+        const char mark = letter == marks.end() ? '?' : letter->second;
         canvas.fill({x, y, w, h}, 0xff20434a);
         canvas.frame({x, y, w, h}, ink);
         canvas.fill({x - 1, y - 1, 3, 3}, 0xffffdc8b);
         std::string text{mark};
-        const std::string_view name = named ? found->second.name : item ? item->name : glyphs ? "glyph runs" : "unpublished";
-        text += " " + std::string(name.substr(name.find_last_of('/') + 1));
+        const auto unique = std::ranges::find_if(visible->second, [&](const auto& label) { return counts.at(label) == 1; });
+        text += " " + (unique == visible->second.end() ? std::string(name) : *unique);
         if (named) {
             for (const auto& [name, anchor] : found->second.anchors)
                 canvas.fill({x + int(anchor.x * scale), y + int(anchor.y * scale), 3, 3}, 0xffffdc8b);
@@ -589,8 +659,8 @@ void stand_in(const PackCatalog& catalog, const SceneSnapshot& scene, int width,
                                         std::string_view(&mark, 1), ink, 1, UiDraw::Align::left);
         legend.try_emplace(mark, std::move(text));
     }
-    canvas.fill({0, height - panel, width, panel}, 0xff132c33);
-    int line = height - panel + 1;
+    canvas.fill({0, picture_height, width, total_height - picture_height}, 0xff132c33);
+    int line = picture_height + 1;
     for (const auto& [mark, text] : legend) {
         canvas.text(4, line, text, mark == '?' ? 0xffff8777u : 0xffa4ded0u, 1, UiDraw::Align::left);
         line += 9;
@@ -698,6 +768,7 @@ void detail::write_catalog_browser(const PackCatalog& catalog, const fs::path& d
                 else body << ",\"item\":" << quote(catalog.find(*state.look)->name);
             }
             if (!state.next.empty()) body << ",\"next\":" << quote(state.next);
+            if (state.cue) body << ",\"cue\":" << quote(catalog.find(*state.cue)->name);
             if (!state.parameters.empty()) {
                 body << ",\"parameters\":";
                 array(body, state.parameters, [&](const auto& parameter) {
@@ -735,6 +806,12 @@ void detail::write_catalog_browser(const PackCatalog& catalog, const fs::path& d
                 body << ",\"form\":\"driven\",\"driver\":" << quote(driver->name)
                      << ",\"range\":[" << driver->first << ',' << driver->last << "],\"choices\":";
                 array(body, driver->choices, part_json);
+                if (!driver->clips.empty()) {
+                    body << ",\"clips\":";
+                    array(body, driver->clips, [&](const auto& entry) {
+                        body << '[' << entry.first << ',' << quote(object.looks.at(entry.second).name) << ']';
+                    });
+                }
             } else if (const auto* composed = std::get_if<CatalogComposition>(&look.form)) {
                 body << ",\"form\":\"composed\",\"slots\":";
                 array(body, composed->slots, [&](const auto& slot) {

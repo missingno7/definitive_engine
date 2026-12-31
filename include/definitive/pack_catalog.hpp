@@ -36,6 +36,7 @@ struct CatalogDriver {
     std::string name;
     double first{}, last{};
     std::vector<CatalogPart> choices;
+    std::map<int, std::uint64_t> clips{}; // exact selector values for authored clips
 };
 
 struct CatalogSlot {
@@ -65,6 +66,7 @@ struct CatalogState {
     std::optional<std::uint64_t> look;
     std::string next{};
     std::vector<std::pair<std::string, int>> parameters{};
+    std::optional<std::uint64_t> cue{};
 };
 
 struct CatalogRelation {
@@ -129,8 +131,9 @@ private:
     std::size_t poses_{}, described_{}, stated_{}, began_{}, ended_{};
 };
 
-// An art-free logical framebuffer. The consumer may scale it like any game picture.
-void stand_in(const PackCatalog&, const SceneSnapshot&, int width, int height, std::vector<Color>&);
+// With an appended legend, the returned height is output.size() / width.
+void stand_in(const PackCatalog&, const SceneSnapshot&, int width, int height, std::vector<Color>&,
+              bool append_legend = false);
 
 namespace detail {
 void write_catalog_browser(const PackCatalog&, const std::filesystem::path& directory,

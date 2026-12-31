@@ -144,10 +144,31 @@ int main() try {
     def::stand_in(catalog, pose, 64, 48, stand_in_pixels);
     CHECK(stand_in_pixels.size() == 64 * 48);
     CHECK(std::ranges::find(stand_in_pixels, def::Color{0x72, 0xdf, 0xc4}) != stand_in_pixels.end());
+    def::stand_in(catalog, pose, 64, 48, stand_in_pixels, true);
+    CHECK(stand_in_pixels.size() > 64 * 48);
+    CHECK(stand_in_pixels[48 * 64] == (def::Color{0x13, 0x2c, 0x33}));
     hand.position.x += 1;
     audit.observe({0, {}, {root, hand}});
     audit_text.str({});
     CHECK(audit.report(audit_text, scratch.dir / "wrong-route.json") == 2);
+
+    auto& driven = catalog.objects[2];
+    driven.name = "moving-figure";
+    driven.states = {{"moving", def::ContentSource::rule, 1}};
+    driven.looks.emplace(1, def::CatalogLook{"selection", def::ContentSource::rule,
+        def::CatalogDriver{"native index", 2, 2, {}, {{2, 2}}}});
+    driven.looks.emplace(2, def::CatalogLook{"stride", def::ContentSource::table,
+        def::CatalogClip{def::Playback::Loop, {{1, {{2}}}, {1, {{3}}}}}});
+    def::ContentInstance moving{2, 1, "moving", 2.};
+    def::CatalogAudit timing(catalog);
+    const def::CatalogPart visible{3};
+    CHECK(timing.pose(moving, def::AnimationPhase{2, .5}, {&visible, 1}));
+    CHECK(!timing.pose(moving, def::AnimationPhase{2, 0.}, {&visible, 1}));
+    moving.driver.reset();
+    CHECK(!timing.pose(moving, def::AnimationPhase{2, .5}, {&visible, 1}));
+    moving.look_pending = true;
+    CHECK(timing.pose(moving, def::AnimationPhase{2, .5}, {&visible, 1}));
+    CHECK(!timing.pose(moving, def::AnimationPhase{2, 0.}, {&visible, 1}));
 
     def::PackCatalog large("large");
     for (unsigned id = 1; id <= 5; ++id) {

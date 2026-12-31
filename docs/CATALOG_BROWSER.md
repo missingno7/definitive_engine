@@ -142,6 +142,8 @@ It is judged by what it opens and not only by the mistakes it finds:
 
 **DuckTales** begins its own repository with the description from the first day. Its reconstruction already names sprite records by their pictures and lists its rules, waits and states.
 
+[Instructions for the next port](catalog-port.md) start with Vlak's wall and gate. [Pilot results](catalog-pilot.md) record the route and export measurements.
+
 **After that** the remaining games, reasons for a fallback counted in `PackUsage`, a captured frame opened in the page, and replacement of whole states and objects.
 
 **When somebody draws art.** Original beside replacement, driven by phase from 0 to 1 and not by frame number, so clips of 4 and 12 frames compare. Hot reload of a pack.
