@@ -1,4 +1,6 @@
+#include <definitive/indexed.hpp>
 #include <definitive/ui_canvas.hpp>
+#include <string>
 int main() {
     def::Canvas8::Font font{};
     font[16][0] = 0x80;
@@ -24,6 +26,23 @@ int main() {
     raster.resize(9, 4);
     if (raster.publish().version == blank.version) return 6;
     if (!commands.publish().argb.empty() || commands.layer().drawing.size() != 4) return 7;
+    // The shared font draws the same text on a canvas and on an indexed picture.
+    def::Canvas8 shared(&def::font8);
+    shared.resize(8, 8);
+    for (char code = 0x20; code < 0x7f; ++code) {
+        shared.clear();
+        shared.text(0, 0, std::string(1, code), 0xffffffff);
+        def::Indexed picture(8, 8);
+        picture.glyph(0, 0, unsigned(code), 1);
+        unsigned lit = 0;
+        for (int y = 0; y < 8; ++y)
+            for (int x = 0; x < 8; ++x) {
+                const bool ink = picture.pixels()[std::size_t(y * 8 + x)] != 0;
+                if (ink != (shared.at(x, y) == 0xffffffff)) return 8;
+                lit += ink;
+            }
+        if ((lit > 0) != (code != ' ')) return 9;
+    }
     commands.clear();
     raster.clear();
     return !commands.drawing().empty() || raster.at(0, 0);

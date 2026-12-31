@@ -1,13 +1,11 @@
 #include <algorithm>
 #include <definitive/bitmap.hpp>
 #include <definitive/indexed.hpp>
+#include <definitive/ui_canvas.hpp>
 #include <functional>
 #include <stdexcept>
 
 namespace def {
-namespace {
-#include "font8.inc"
-}
 std::span<const Color, 16> ega_palette() {
     static constexpr Color palette[] = {{0, 0, 0},     {0, 0, 170},    {0, 170, 0},    {0, 170, 170},
                                         {170, 0, 0},   {170, 0, 170},  {170, 85, 0},   {170, 170, 170},
@@ -49,7 +47,7 @@ void Indexed::glyph(int x, int y, unsigned code, std::uint8_t ink, bool xor_ink)
     if (x < 0 || y < 0 || x > w_ - 8 || y > h_ - 8 || (code >= 128 && code != 219))
         throw std::invalid_argument("invalid 8x8 glyph");
     for (int j = 0; j < 8; ++j) {
-        auto bits = code == 219 ? 0xff : glyphs[code][j];
+        auto bits = code == 219 ? 0xff : font8[code][j];
         for (int i = 0; i < 8; ++i) {
             auto& dst = data_[(y + j) * w_ + x + i];
             auto c = (bits & (128 >> i)) ? ink : 0;

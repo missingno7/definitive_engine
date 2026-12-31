@@ -42,4 +42,7 @@ private:
     bool resized_{};
 };
 
+// Public domain 8x8 glyphs 0 to 127 in code page 437 order, for a canvas without a font of its own.
+extern const Canvas8::Font font8;
+
 }  // namespace def

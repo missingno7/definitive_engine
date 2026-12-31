@@ -572,7 +572,7 @@ and exceptional clipped flashes.
 
 ### Client adapters used by Prehistorik 2 and Aladdin
 
-- `Canvas8` consumes a borrowed 128-glyph font for straight-alpha pixels or records only `UiDraw` commands without a font. Cell geometry is identical. The game supplies its font, menus and hit tests.
+- `Canvas8` consumes a borrowed 128-glyph font for straight-alpha pixels or records only `UiDraw` commands without a font. Cell geometry is identical. The game supplies its menus and hit tests, and its own font or the shared `def::font8`.
 - `Canvas8::publish` returns a borrowed `UiLayer`. Bitmap versions change on content or size changes. Command layers carry no bitmap storage. Use `layer()` until the next redraw. Both ports use `sdl::BitmapOverlay` to cache a straight-alpha texture independently of picture scaling. Invalidate it on device loss and before destroying the renderer.
 - `DigitalPad` tracks edges per controller, with independent stick and trigger thresholds. The client can emit ordered releases or silently discard held controls when it clears all input. Prehistorik uses a fixed slot array with button labels. Aladdin keeps live device IDs. Both use the same physical controls, enumeration and handle lifetime. The games decide how actions merge and when to poll them.
 - `Display` handles high density window sizes, fullscreen requests, renderer ownership and vsync fallback. `Lifecycle` gates device output immediately. Ordered app events let each game suspend its own clock and invalidate cached textures.
@@ -992,7 +992,7 @@ The optional [independent Python check](../tests/check_vlak.py) expands bit stri
 
 #### First external game
 
-The sibling `vlak_definitive` project links `def::engine` and owns the 51 scenes, rules, time policies, input queue, sound sequences, menus and comparison tools. It imports the supplied `vlak_c/dos/VLAKDATA.C` at build time. The engine includes no campaign or original art. The first 128 glyphs in [font8.inc](../src/font8.inc) come from `pre2_definitive/src/app/vga_font8x8.hpp` at e1fdcad. The source identifies the fntcol16.zip font as public domain via SeaBIOS `vgasrc/vgafonts.c` at f93d9a49f7f1e6a90d1831fc415424d38681ea4e. The solid block is generated.
+The sibling `vlak_definitive` project links `def::engine` and owns the 51 scenes, rules, time policies, input queue, sound sequences, menus and comparison tools. It imports the supplied `vlak_c/dos/VLAKDATA.C` at build time. The engine includes no campaign or original art. The first 128 glyphs in [font8.cpp](../src/font8.cpp) come from `pre2_definitive/src/app/vga_font8x8.hpp` at e1fdcad. The source identifies the fntcol16.zip font as public domain via SeaBIOS `vgasrc/vgafonts.c` at f93d9a49f7f1e6a90d1831fc415424d38681ea4e. The solid block is generated.
 
 P2 uses the existing 55 ms verification clock and compares ordered binary events and the final state against both the instrumented ASM and DOS C controls. The 47 original cases, six campaign segments and one uninterrupted run all matched. The last case used larger input buffers in temporary copies of the test drivers. The live game uses millisecond deadlines at 1,193,182 / 65,536 ticks per second with scene setup delays. V1 replay compared all published commands and final game state at 60 Hz, 120 Hz and irregular intervals including repeated deadlines. Two independent capture scripts matched all 567 indexed frames at observed step boundaries. Physical display timing and speaker response remain unmeasured.
 

@@ -1,10 +1,12 @@
+#include <definitive/ui_canvas.hpp>
+
 // Public domain font data via pre2_definitive e1fdcad, src/app/vga_font8x8.hpp.
 // The first 128 glyphs (code page 437 order) of the VGA BIOS 8x8 font, rows MSB-first.
 // Mechanically extracted from the `vgafont8` table of SeaBIOS vgasrc/vgafonts.c at commit
 // f93d9a49f7f1e6a90d1831fc415424d38681ea4e; SeaBIOS identifies the fonts of the
 // fntcol16.zip package as public domain (see docs/DEFINITIVE_ENGINE.md). No glyph comes from the game's files.
 
-constexpr std::uint8_t glyphs[128][8] = {
+const def::Canvas8::Font def::font8 = {
     {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},  // 0x00
     {0x7e, 0x81, 0xa5, 0x81, 0xbd, 0x99, 0x81, 0x7e},  // 0x01
     {0x7e, 0xff, 0xdb, 0xff, 0xc3, 0xe7, 0xff, 0x7e},  // 0x02
