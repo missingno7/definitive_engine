@@ -8,6 +8,7 @@
 #include <bit>
 #include <charconv>
 #include <fstream>
+#include <iostream>
 #include <mutex>
 #include <sstream>
 #include <set>
@@ -891,5 +892,43 @@ void export_test_packs(const PackCatalog& base, const fs::path& directory, const
     if (!fs::create_directory(directory)) throw std::runtime_error("test pack export requires a new directory");
     for (const int scale : {1, 2, 4})
         write_pack(base, directory / (std::to_string(scale) + "x"), {}, scale, terrain);
+}
+
+namespace {
+bool invalid_pack_entry(const PackEntryCheck& entry) {
+    return entry.status == PackStatus::unknown || entry.status == PackStatus::invalid;
+}
+}
+
+void append_pack_layers(std::vector<PackLayer>& layers, const PackCatalog& base,
+                        std::span<const fs::path> directories, const PackImageReader& read_image,
+                        const std::function<void(const PackEntryCheck&)>& warn) {
+    for (const auto& directory : directories) {
+        layers.push_back(load_pack(base, directory, read_image));
+        for (const auto& entry : layers.back().checks)
+            if (invalid_pack_entry(entry)) warn(entry);
+    }
+}
+
+std::optional<PackCommand> select_pack_command(const fs::path& export_dir, const fs::path& check_dir,
+                                               const fs::path& test_dir, const char* conflict) {
+    if (unsigned(!export_dir.empty()) + !check_dir.empty() + !test_dir.empty() > 1)
+        throw std::invalid_argument(conflict);
+    if (!export_dir.empty()) return PackCommand{PackCommand::export_art, export_dir};
+    if (!check_dir.empty()) return PackCommand{PackCommand::check, check_dir};
+    if (!test_dir.empty()) return PackCommand{PackCommand::generate, test_dir};
+    return {};
+}
+
+int run_pack_command(const PackCommand& command, const PackCatalog& base, const PackImageReader& read_image,
+                     std::span<const PackPreview> previews, const TestPackTerrain* terrain) {
+    if (command.kind == PackCommand::generate) export_test_packs(base, command.directory, terrain);
+    else if (command.kind == PackCommand::export_art) export_pack(base, command.directory, previews);
+    else {
+        const auto layer = load_pack(base, command.directory, read_image);
+        report_pack(std::cout, layer);
+        return std::ranges::any_of(layer.checks, invalid_pack_entry) ? 2 : 0;
+    }
+    return 0;
 }
 } // namespace def

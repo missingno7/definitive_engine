@@ -2,6 +2,7 @@
 #include "diagnostics.hpp"
 #include "framebuffer.hpp"
 #include "png.hpp"
+#include "sdl_bitmap.hpp"
 #include "sdl_bitmap_overlay.hpp"
 #include "sdl_picture.hpp"
 #include <cstring>
@@ -11,10 +12,7 @@ namespace def::sdl {
 // Read the current render target before swapping. Use the surface pitch,
 // which can differ from the packed stride expected by XrgbFrame and PNG.
 inline XrgbFrame read_frame(SDL_Renderer* renderer, std::vector<std::uint32_t>& pixels) {
-    using Surface = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>;
-    const Surface read(SDL_RenderReadPixels(renderer, nullptr), SDL_DestroySurface);
-    if (!read) return {};
-    const Surface rgb(SDL_ConvertSurface(read.get(), SDL_PIXELFORMAT_XRGB8888), SDL_DestroySurface);
+    const auto rgb = read_pixels(renderer, nullptr, SDL_PIXELFORMAT_XRGB8888);
     if (!rgb) return {};
     const auto width = static_cast<std::size_t>(rgb->w);
     const auto stride = width * sizeof(std::uint32_t);

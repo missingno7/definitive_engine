@@ -140,6 +140,9 @@ struct PackLayer {
 using PackImageReader = std::function<std::vector<Color>(const std::filesystem::path&, int&, int&)>;
 PackLayer load_pack(const PackCatalog& base, const std::filesystem::path& directory,
                     const PackImageReader& read_image);
+void append_pack_layers(std::vector<PackLayer>& layers, const PackCatalog& base,
+                        std::span<const std::filesystem::path> directories, const PackImageReader& read_image,
+                        const std::function<void(const PackEntryCheck&)>& warn);
 const PackItem* pack_replacement(std::span<const PackLayer> layers, std::uint64_t binding);
 inline const PackItem* request_pack(std::span<const PackLayer> layers, std::uint64_t binding) {
     PackUsage::record(binding, PackUse::requested);
@@ -223,5 +226,16 @@ struct TestPackTerrain {
 };
 void export_test_packs(const PackCatalog& base, const std::filesystem::path& directory,
                        const TestPackTerrain* terrain = nullptr);
+
+struct PackCommand {
+    enum Kind { export_art, check, generate } kind;
+    std::filesystem::path directory;
+};
+
+std::optional<PackCommand> select_pack_command(const std::filesystem::path& export_dir,
+    const std::filesystem::path& check_dir, const std::filesystem::path& test_dir,
+    const char* conflict = "Choose one pack command");
+int run_pack_command(const PackCommand& command, const PackCatalog& base, const PackImageReader& read_image = {},
+                     std::span<const PackPreview> previews = {}, const TestPackTerrain* terrain = nullptr);
 
 } // namespace def

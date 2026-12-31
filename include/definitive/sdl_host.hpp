@@ -212,7 +212,7 @@ template <class Dispatch> void poll(Diagnostics& stats, Dispatch dispatch) {
 }
 
 template <class Event, class Frame, class Done>
-void run(Display& display, Lifecycle& life, Diagnostics& stats, Event event, Frame frame, Done done) {
+void run(Display& display, Lifecycle& life, Diagnostics& stats, Event event, Frame frame, Done done, int cap = 0) {
     run_host(
         stats, SDL_GetTicksNS, SDL_DelayNS,
         [&] {
@@ -227,7 +227,7 @@ void run(Display& display, Lifecycle& life, Diagnostics& stats, Event event, Fra
                 frame();
         },
         done,
-        [&] { return Pace{display.vsync()}; });
+        [&] { return Pace{display.vsync(), cap}; });
     if (!stats.save())
         SDL_Log("Could not write DEF_REPORT");
 }

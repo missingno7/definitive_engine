@@ -48,4 +48,10 @@ inline std::vector<Color> read_pack_png(const std::filesystem::path& path, int& 
 #endif
 }
 
+inline void append_pack_layers(std::vector<PackLayer>& layers, const PackCatalog& base,
+                               std::span<const std::filesystem::path> directories, const char* empty_detail = "") {
+    def::append_pack_layers(layers, base, directories, read_pack_png, [=](const PackEntryCheck& entry) {
+        SDL_Log("Pack item %s: %s", entry.name.c_str(), entry.detail.empty() ? empty_detail : entry.detail.c_str());
+    });
+}
 } // namespace def::sdl

@@ -44,10 +44,24 @@ int main() try {
             "tile/99":{}
         }
     })";
-    const auto layer = def::load_pack(catalog, scratch.dir, [&](const fs::path& file, int& w, int& h) {
+    const auto read = [&](const fs::path& file, int& w, int& h) {
         w = h = 1;
         return std::vector{file.filename() == "one.png" ? original : changed};
-    });
+    };
+    const auto command = def::select_pack_command({}, scratch.dir, {});
+    CHECK(command && command->kind == def::PackCommand::check);
+    CHECK(!def::select_pack_command({}, {}, {}));
+    try {
+        def::select_pack_command(scratch.dir, scratch.dir, {});
+        CHECK(false);
+    } catch (const std::invalid_argument&) {}
+    CHECK(def::run_pack_command(*command, catalog, read) == 2);
+    std::vector<def::PackLayer> installed;
+    std::vector<std::string> warnings;
+    def::append_pack_layers(installed, catalog, {&scratch.dir, 1}, read,
+                            [&](const auto& issue) { warnings.push_back(issue.name); });
+    CHECK(installed.size() == 1 && warnings == (std::vector<std::string>{"tile/2", "tile/99"}));
+    const auto& layer = installed.front();
     const auto status = [&](std::string_view name) {
         const auto entry = std::ranges::find(layer.checks, name, &def::PackEntryCheck::name);
         CHECK(entry != layer.checks.end());
