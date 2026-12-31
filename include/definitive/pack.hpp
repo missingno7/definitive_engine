@@ -3,6 +3,7 @@
 #include "animation.hpp"
 #include "composition.hpp"
 #include "media.hpp"
+#include "music_stream.hpp"
 #include <array>
 #include <filesystem>
 #include <functional>
@@ -14,12 +15,6 @@
 namespace def {
 
 enum class PackKind { image, animation, tile, layer, glyph, sound, music };
-
-struct PackSound {
-    int rate = 0;
-    std::vector<std::int16_t> pcm;
-    bool operator==(const PackSound&) const = default;
-};
 
 struct PackTileVariant {
     std::shared_ptr<const Image> image;

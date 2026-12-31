@@ -114,6 +114,7 @@ The PNG in `file` displays that art in the gallery. Use the same dimensions
 for both files.
 
 Sound entries carry mono signed 16-bit PCM WAV at 8–192 kHz, up to 60 seconds.
+Music entries use [streamed WAV or Ogg Vorbis](pack-music.md), with an optional loop start in source frames.
 Dave plays a replacement at the original cue's position and for the time the
 original driver holds the cue. Longer files are cut off and shorter files end
 in silence. The speaker's existing priorities and waits still apply. The
@@ -206,8 +207,7 @@ folder through the same path as any pack. Its wall joins, water and
 landscape assignments are in the manifest.
 
 The pilot covers a radial glow. Particle emitters and additional attached
-layer effects can enter when a client needs them. The file format carries
-mono music media, but Dave has no separate streaming music adapter.
+layer effects can enter when a client needs them. Dave publishes speaker cues.
 # Recorded use
 
 The desktop replay tests can write a TSV with one row per declaration. Set

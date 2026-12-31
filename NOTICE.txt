@@ -30,3 +30,6 @@ separately built definitive_nuked_opl3 shared library contains Nuked OPL3
 That library is licensed under GNU LGPL version 2.1 or later. See
 third_party/nuked-opl3/LICENSE and third_party/nuked-opl3/README.md for
 the license, source provenance and instructions for rebuilding the library.
+
+The music stream includes stb_vorbis by Sean Barrett, pinned to stb commit
+1ee679ca. The engine uses its MIT license. See third_party/stb/LICENSE.

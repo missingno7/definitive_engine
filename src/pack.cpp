@@ -58,7 +58,7 @@ void write_image(const fs::path& path, int width, int height, std::span<const Co
     write(path, reinterpret_cast<const char*>(png.data()), png.size());
 }
 
-fs::path local_file(const fs::path& directory, const std::string& name, std::string_view extension) {
+fs::path local_file(const fs::path& directory, const std::string& name, std::string_view extension, std::uintmax_t limit = media_limit) {
     if (name.empty() || name.find_first_of("\\:\0", 0, 3) != name.npos)
         throw std::runtime_error("expected a relative media path");
     const auto relative = fs::path(std::u8string(name.begin(), name.end()));
@@ -70,7 +70,7 @@ fs::path local_file(const fs::path& directory, const std::string& name, std::str
     const auto full = fs::canonical(directory / relative);
     if (std::mismatch(directory.begin(), directory.end(), full.begin(), full.end()).first != directory.end())
         throw std::runtime_error("media path escapes pack");
-    if (!fs::is_regular_file(full) || fs::file_size(full) > media_limit)
+    if (!fs::is_regular_file(full) || fs::file_size(full) > limit)
         throw std::runtime_error("unsupported media file size or type");
     return full;
 }
@@ -115,76 +115,49 @@ private:
     SettingsJson fields_;
 };
 
-std::uint32_t little(std::string_view bytes, std::size_t offset, std::size_t count) {
-    if (offset > bytes.size() || count > bytes.size() - offset)
-        throw std::runtime_error("truncated WAV");
-    std::uint32_t word = 0;
-    for (std::size_t i = 0; i < count; ++i)
-        word |= std::uint32_t(std::uint8_t(bytes[offset + i])) << (8 * i);
-    return word;
-}
-
-PackSound read_wave(std::string_view wav) {
-    if (!wav.starts_with("RIFF") || wav.size() < 12 || wav.substr(8, 4) != "WAVE" ||
-        little(wav, 4, 4) != wav.size() - 8)
-        throw std::runtime_error("expected RIFF WAV");
-    PackSound wave;
-    std::string_view samples;
-    for (std::size_t at = 12; at < wav.size();) {
-        const auto id = wav.substr(at, 4);
-        const auto size = little(wav, at + 4, 4);
-        at += 8;
-        if (size > wav.size() - at || (size % 2 && size == wav.size() - at))
-            throw std::runtime_error("truncated WAV chunk");
-        if (id == "fmt ") {
-            if (size < 16 || wave.rate || little(wav, at, 2) != 1 || little(wav, at + 2, 2) != 1 ||
-                little(wav, at + 12, 2) != 2 || little(wav, at + 14, 2) != 16)
-                throw std::runtime_error("expected mono PCM16 WAV");
-            const auto rate = little(wav, at + 4, 4);
-            if (rate < 8000 || rate > 192000 || little(wav, at + 8, 4) != rate * 2)
-                throw std::runtime_error("invalid WAV rate");
-            wave.rate = static_cast<int>(rate);
-        } else if (id == "data") {
-            if (!samples.empty() || size % 2)
-                throw std::runtime_error("invalid WAV samples");
-            samples = wav.substr(at, size);
-        }
-        at += size + (size % 2);
-    }
-    if (!wave.rate || samples.empty() || samples.size() / 2 > std::size_t(wave.rate) * 60)
-        throw std::runtime_error("WAV needs between one frame and one minute of PCM");
-    wave.pcm.reserve(samples.size() / 2);
-    for (std::size_t i = 0; i < samples.size(); i += 2)
-        wave.pcm.push_back(std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(little(samples, i, 2))));
-    return wave;
-}
-
-std::string encode_wave(const PackSound& sound) {
-    std::string out = "RIFF";
+void write_wave(const fs::path& path, const PackSound& sound) {
+    fs::create_directories(path.parent_path());
+    std::ofstream out(path, std::ios::binary);
     const auto word = [&](std::uint32_t n, unsigned count) {
         for (unsigned i = 0; i < count; ++i)
-            out.push_back(static_cast<char>(n >> (8 * i)));
+            out.put(static_cast<char>(n >> (8 * i)));
     };
-    const auto size = static_cast<std::uint32_t>(2 * sound.pcm.size());
+    const auto size = static_cast<std::uint32_t>(2 * sound.frames() * sound.channels);
+    out << "RIFF";
     word(size + 36, 4);
-    out += "WAVEfmt ";
+    out << "WAVEfmt ";
     word(16, 4);
     word(1, 2);
-    word(1, 2);
+    word(sound.channels, 2);
     word(sound.rate, 4);
-    word(sound.rate * 2, 4);
-    word(2, 2);
+    word(sound.rate * sound.channels * 2, 4);
+    word(sound.channels * 2, 2);
     word(16, 2);
-    out += "data";
+    out << "data";
     word(size, 4);
-    for (const auto sample : sound.pcm)
-        word(static_cast<std::uint16_t>(sample), 2);
-    return out;
+    MusicStream stream(sound);
+    for (std::uint64_t frame = 0; frame < sound.frames(); ++frame) {
+        const auto pcm = stream.pcm_at(frame);
+        for (unsigned channel = 0; channel < sound.channels; ++channel)
+            word(static_cast<std::uint16_t>(pcm[channel]), 2);
+    }
+    out.close();
+    if (!out) throw std::runtime_error("cannot write WAV: " + path.filename().string());
+}
+
+bool same_audio(const PackSound& a, const PackSound& b) {
+    if (a.rate != b.rate || a.channels != b.channels || a.frames() != b.frames())
+        return false;
+    if (a.file.empty() && b.file.empty()) return a.pcm == b.pcm;
+    MusicStream left(a), right(b);
+    for (std::uint64_t i = 0; i < a.frames(); ++i)
+        if (left.pcm_at(i) != right.pcm_at(i)) return false;
+    return true;
 }
 
 bool same_pixels(const PackItem& a, const PackItem& b, bool compare_indices) {
     if (audible(a.kind))
-        return a.sound == b.sound;
+        return same_audio(a.sound, b.sound);
     if (a.frames.size() != b.frames.size() || a.frames.empty())
         return false;
     for (std::size_t i = 0; i < a.frames.size(); ++i) {
@@ -214,7 +187,28 @@ PackItem load_item(const PackItem& base, const Fields& fields, const fs::path& d
     PackItem item = base;
     const auto file = std::string(fields.require("file", JsonKind::string));
     if (audible(base.kind)) {
-        item.sound = read_wave(read(local_file(dir, file, ".wav"), media_limit));
+        if (base.kind == PackKind::music) {
+            std::optional<std::uint64_t> loop;
+            if (fields.find("loopStart")) {
+                const auto digits = fields.require("loopStart", JsonKind::number);
+                std::uint64_t frame{};
+                const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), frame);
+                if (parsed.ec != std::errc{} || parsed.ptr != digits.data() + digits.size())
+                    throw std::runtime_error("invalid loopStart frame");
+                loop = frame;
+            }
+            const auto extension = file.ends_with(".ogg") ? ".ogg" : ".wav";
+            item.sound = open_music_file(local_file(dir, file, extension, UINT32_MAX), loop);
+        } else {
+            auto wave = open_music_file(local_file(dir, file, ".wav"));
+            if (wave.channels != 1 || wave.frames() > std::uint64_t(wave.rate) * 60 || fields.find("loopStart"))
+                throw std::runtime_error("expected a mono effect no longer than one minute without a loop point");
+            MusicStream stream(wave);
+            item.sound = {wave.rate, {}};
+            item.sound.pcm.reserve(static_cast<std::size_t>(wave.frames()));
+            for (std::uint64_t i = 0; i < wave.frames(); ++i)
+                item.sound.pcm.push_back(stream.pcm_at(i)[0]);
+        }
         return item;
     }
     item.frames.clear();
@@ -530,7 +524,12 @@ void PackCatalog::add(PackItem item) {
         throw std::invalid_argument("invalid or duplicate item: " + item.name);
     if (audible(item.kind)) {
         if (item.width || item.height || !item.frames.empty() || item.sound.rate < 8000 || item.sound.rate > 192000 ||
-            item.sound.pcm.empty() || item.sound.pcm.size() > std::size_t(item.sound.rate) * 60)
+            item.sound.channels < 1 || item.sound.channels > 2 || !item.sound.frames() ||
+            item.sound.pcm.size() % item.sound.channels ||
+            item.sound.frames() > (UINT32_MAX - 36) / (2 * item.sound.channels) ||
+            (item.sound.loop_start && *item.sound.loop_start >= item.sound.frames()) ||
+            (item.kind == PackKind::sound && (item.sound.channels != 1 || item.sound.loop_start ||
+             !item.sound.file.empty() || item.sound.frames() > std::uint64_t(item.sound.rate) * 60)))
             throw std::invalid_argument("invalid pack sound: " + item.name);
     } else if (item.width <= 0 || item.height <= 0 || item.frames.size() > 1024 ||
                (item.frames.empty() && !art_slot(item.kind)) ||
@@ -591,7 +590,8 @@ PackLayer load_pack(const PackCatalog& base, const fs::path& directory, const Pa
                         : load_item(*original, fields, dir, read_image, pixels);
             const bool original_pixels = same_pixels(*original, item, false);
             const bool identical = (slot && !file) ||
-                (original_pixels && same_pixels(*original, item, true) &&
+                (original_pixels && (audible(item.kind) || same_pixels(*original, item, true)) &&
+                 item.sound.loop_start == original->sound.loop_start &&
                  item.period_ms == original->period_ms && item.place_phase == original->place_phase);
             if (variants)
                 load_variants(item, fields, groups, dir, read_image, pixels, variants_by_file);
@@ -751,6 +751,16 @@ PackItem test_item(const PackItem& base, int scale) {
             const int taper = std::min({i, unsigned(item.sound.pcm.size() - i - 1), 128u});
             item.sound.pcm[i] = std::int16_t(std::sin(i * (2 * std::acos(-1.) * frequency / rate)) * 80 * taper);
         }
+        if (item.kind == PackKind::music) {
+            auto mono = std::move(item.sound.pcm);
+            item.sound.channels = 2;
+            item.sound.loop_start = rate / 20;
+            item.sound.pcm.reserve(mono.size() * 2);
+            for (std::size_t i = 0; i < mono.size(); ++i) {
+                item.sound.pcm.push_back(mono[i]);
+                item.sound.pcm.push_back(mono[mono.size() - i - 1]);
+            }
+        }
     } else {
         const unsigned frames = item.kind == PackKind::animation ? (base.frames.size() == 3 ? 5 : 3) : 1;
         item.frames.clear();
@@ -816,8 +826,12 @@ vertical-align:top;background:#263142;border-radius:.4rem;padding:1rem;margin:.5
             const auto file = stem + ".wav";
             fields.add("file", file, true);
             add_number("rate", item.sound.rate);
-            add_number("frames", item.sound.pcm.size());
-            write(directory / file, encode_wave(item.sound));
+            add_number("frames", item.sound.frames());
+            if (item.kind == PackKind::music) {
+                add_number("channels", item.sound.channels);
+                if (item.sound.loop_start) add_number("loopStart", *item.sound.loop_start);
+            }
+            write_wave(directory / file, item.sound);
             page += "<audio controls preload=\"none\" src=\"" + file + "\"></audio>";
         } else if (!item.frames.empty()) {
             const auto file = stem + ".png";

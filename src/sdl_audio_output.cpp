@@ -285,7 +285,7 @@ bool SoundOutput::push(std::span<const float> pcm) {
     if (queue_.write(*depth, pcm, lanes, lanes, quiet_, queued_, stats_) && !output_.clear())
         return false;
     // Positive trim increases consumption without changing any source samples.
-    if (trim_ && !output_.set_frequency_ratio(1.f + stats_.trim / 1'000'000.f))
+    if (trim_ && !output_.set_frequency_ratio(1.f + static_cast<float>(stats_.trim) / 1'000'000.f))
         return false;
     return output_.queue(queued_);
 }
