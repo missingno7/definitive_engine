@@ -37,6 +37,11 @@ struct PackLight {
     Color color;
 };
 
+struct PackMusicCapture {
+    PackSound sound;
+    std::string where;
+};
+
 struct PackItem {
     std::string name;
     PackKind kind = PackKind::image;
@@ -53,6 +58,9 @@ struct PackItem {
     std::optional<PackLight> light;
     int shadow_height{};
     PackSound sound;
+    // Generate the original audition only when exporting it or comparing a
+    // pack with the original. The descriptor carries the format.
+    std::function<PackMusicCapture()> capture_music;
 };
 
 class PackCatalog {

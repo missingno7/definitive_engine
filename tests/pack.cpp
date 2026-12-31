@@ -117,6 +117,38 @@ int main() try {
     terrain_resolver.update(layers, cells, 5, 2, 2, 2);
     CHECK(terrain_resolver.at(0, 0).surface == &terrain.replacements.at(6));
     CHECK(terrain_resolver.at(0, 0).repeat && terrain_resolver.at(0, 1).mirror);
+
+    def::PackCatalog large("large");
+    for (unsigned id = 1; id <= 5; ++id) {
+        def::PackItem item;
+        item.binding = id;
+        item.kind = def::PackKind::layer;
+        item.name = "layer/" + std::to_string(id);
+        item.width = item.height = 1;
+        item.where.resize(2 * 1024 * 1024, 'x');
+        large.add(std::move(item));
+    }
+    const auto faithful = scratch.dir / "export";
+    const auto generated = scratch.dir / "generated";
+    using Command = def::PackCommand;
+    CHECK(def::run_pack_command({Command::export_art, faithful}, large, {}) == 0);
+    CHECK(def::run_pack_command({Command::generate, generated}, large, {}) == 0);
+    const std::array directories{faithful, generated / "1x", generated / "2x", generated / "4x"};
+    for (unsigned i = 0; i < directories.size(); ++i) {
+        const auto& directory = directories[i];
+        CHECK(fs::is_regular_file(directory / "index.html"));
+        CHECK(fs::is_regular_file(directory / "pack-layers.txt"));
+        const auto decode = [i](const fs::path&, int& w, int& h) {
+            w = h = 1 << (i ? i - 1 : 0);
+            return std::vector<def::Color>(w * h);
+        };
+        CHECK(def::run_pack_command({Command::check, directory}, large, decode) == 0);
+        std::vector<def::PackLayer> loaded;
+        def::append_pack_layers(loaded, large, {&directory, 1}, decode, [](const auto&) { CHECK(false); });
+        CHECK(loaded.size() == 2);
+        CHECK(loaded[0].faithful.size() + loaded[0].replacements.size() == 3);
+        CHECK(loaded[1].faithful.size() + loaded[1].replacements.size() == 2);
+    }
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

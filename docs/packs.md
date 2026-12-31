@@ -23,6 +23,13 @@ the names and logical geometry from the export. Dave prefixes visual names
 with the display mode. For example, the VGA blue crystal uses
 `vga/pickup/crystal-blue`.
 
+Large exports have a `pack-layers.txt` list of `layer-N` directories and
+an `index.html` that links to their galleries. Each layer has its own
+`pack.json` and media paths. Give the listed pack's root to `--pack` or
+`--check-pack` so they can load or check all the layers in order. With
+`--test-pack`, choose the `1x`, `2x` or `4x` directory as that root.
+The exporter writes the layers directly in the new output directory.
+
 ```json
 {
   "version": 1,
