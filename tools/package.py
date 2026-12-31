@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tarfile
 import xml.etree.ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
@@ -30,7 +31,10 @@ def run(*args, capture=False, **kwargs):
 
 def digest(path):
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        checksum = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            checksum.update(chunk)
+    return checksum.hexdigest()
 
 
 def binary(folder, name):
@@ -247,10 +251,75 @@ def verify_zip(archive, expected, signed=False):
             raise ValueError("Archive content differs from the package manifest")
 
 
+def staged_archive(cfg, args, build):
+    root = args.stage
+    layouts = cfg.get("release_layouts", {})
+    if not root or args.layout not in layouts:
+        raise ValueError("Pass --stage and a release --layout from the game description")
+    layout = layouts[args.layout]
+    wanted = set(layout["files"])
+    links = layout.get("links", {})
+    if args.sdl_license:
+        license_name = layout.get("sdl_license")
+        if license_name not in wanted:
+            raise ValueError("This layout has no SDL licence destination")
+        destination = source(root, license_name)
+        if destination.resolve() != destination:
+            raise ValueError("Linked SDL licence destination")
+        inspect_entry(license_name, args.sdl_license, cfg)
+        store_bytes(destination, args.sdl_license.read_bytes())
+    actual = {item.relative_to(root).as_posix() for item in root.rglob("*")
+              if item.is_file() or item.is_symlink()}
+    if actual != wanted | links.keys():
+        raise ValueError(f"Staged files differ from {args.layout}: {', '.join(sorted(actual ^ (wanted | links.keys())))}")
+    for name in wanted:
+        path = source(root, name)
+        if path.resolve() != path:
+            raise ValueError(f"Linked staged file: {name}")
+        inspect_entry(name, path, cfg)
+    for name, target in links.items():
+        path = source(root, name)
+        if not path.is_symlink() or path.readlink().as_posix() != target:
+            raise ValueError(f"Unexpected staged link: {name}")
+    if not args.out:
+        return
+    if links:
+        raise ValueError("Linked layouts must use their platform's archive format")
+    prefix = root.name + "/" if layout.get("include_stage", True) else ""
+    output = args.out
+    dirs = sorted({parent.as_posix() for name in wanted for parent in PurePosixPath(name).parents
+                   if parent != PurePosixPath(".")})
+    with tempfile.TemporaryDirectory(dir=output.parent) as temp:
+        archive = Path(temp) / output.name
+        if output.suffix == ".zip":
+            directory_entries = {prefix + name + "/" for name in dirs} if layout.get("include_dirs") else set()
+            with ZipFile(archive, "w", compresslevel=9) as z:
+                for name in sorted(directory_entries):
+                    z.write(source(root, name.removeprefix(prefix)), name)
+                write_entries(z, entries(root, wanted), cfg, prefix)
+            verify_zip(archive, {prefix + name for name in wanted} | directory_entries)
+        elif output.name.endswith(".tar.gz"):
+            with tarfile.open(archive, "w:gz") as tar:
+                if prefix:
+                    tar.add(root, arcname=root.name, recursive=False)
+                for name in dirs:
+                    tar.add(source(root, name), arcname=prefix + name, recursive=False)
+                for name in sorted(wanted):
+                    tar.add(source(root, name), arcname=prefix + name)
+            with tarfile.open(archive, "r:gz") as tar:
+                if {member.name for member in tar if member.isfile()} != {prefix + name for name in wanted}:
+                    raise ValueError("Archive content differs from the package manifest")
+        else:
+            raise ValueError("Expected a .zip or .tar.gz output")
+        archive.replace(output)
+
+
 def native_build(cfg, args, work, cmake, sdl, ttf, abi=None):
     options = cfg["android" if abi else "desktop"]
+    lto = options.get("lto", True)
     generator = "MinGW Makefiles" if os.name == "nt" else "Ninja"
     configure = [cmake, "-S", cfg["root"], "-B", work, "-G", generator, "-DCMAKE_BUILD_TYPE=Release",
+                 f"-DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE={'ON' if lto else 'OFF'}",
                  "-DBUILD_TESTING=OFF", f"-DDEF_ENGINE={ENGINE.as_posix()}",
                  f"-DPython3_EXECUTABLE={Path(sys.executable).as_posix()}", f"-DSDL3_DIR={sdl.as_posix()}"]
     if abi:
@@ -258,6 +327,7 @@ def native_build(cfg, args, work, cmake, sdl, ttf, abi=None):
         configure.extend([f"-DANDROID_ABI={abi}", f"-DANDROID_PLATFORM=android-{options.get('min_sdk', 21)}",
                           f"-DCMAKE_TOOLCHAIN_FILE={(ndk / 'build/cmake/android.toolchain.cmake').as_posix()}",
                           "-DANDROID_STL=c++_static", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"])
+        configure.append(f"-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=-Wl,--thinlto-jobs={args.jobs}")
         if generator == "Ninja":
             configure.append(f"-DCMAKE_MAKE_PROGRAM={binary(cmake.parent, 'ninja').as_posix()}")
     if abi:
@@ -279,8 +349,20 @@ def native_build(cfg, args, work, cmake, sdl, ttf, abi=None):
             store_bytes(destination / name, interface)
         configure.append(f"-D{cfg['build_headers']['option']}={destination.as_posix()}")
     configure.extend("-D" + option for option in options.get("cmake_options", []))
+    if not abi and os.name == "nt":
+        # MinGW's parallel LTO wrapper can start an MSYS shell. Use a single link worker.
+        flag = "-flto=1" if lto else ""
+        configure.extend([f"-DCMAKE_EXE_LINKER_FLAGS_RELEASE={flag}", f"-DCMAKE_SHARED_LINKER_FLAGS_RELEASE={flag}"])
     run(*configure)
-    run(cmake, "--build", work, "--parallel", args.jobs, "--target", options["target"])
+    clean = ["--clean-first"] if args.clean else []
+    run(cmake, "--build", work, "--parallel", args.jobs, *clean, "--target", options["target"])
+
+
+def stripped_binary(path, strip, output):
+    output.parent.mkdir(parents=True, exist_ok=True)
+    mode = "--strip-all" if path.suffix.lower() in (".dll", ".exe") else "--strip-unneeded"
+    run(strip, mode, "-o", output, path)
+    return output
 
 
 def require_elf(path, abi):
@@ -343,6 +425,8 @@ def signing(args, java, build):
 def apk(cfg, args, build):
     android = cfg["android"]
     debug = args.update_from is None
+    if not debug and android.get("debug_only"):
+        raise ValueError("This application is available only as a debug APK")
     apk_id = cfg["id"] + (".debug" if debug else "")
     abis = args.abi or android["abis"]
     if len(set(abis)) != len(abis):
@@ -363,6 +447,10 @@ def apk(cfg, args, build):
     align = binary(tools, "zipalign")
     signer = (java, "-jar", tools / "lib/apksigner.jar")
     cmake = binary(args.sdk / "cmake" / android.get("cmake", "3.30.4") / "bin", "cmake")
+    ndk_bin = args.sdk / "ndk" / android["ndk"] / "toolchains/llvm/prebuilt"
+    llvm = next(ndk_bin.glob("*/bin/" + binary(Path(), "llvm-strip").name), None)
+    if llvm is None:
+        raise ValueError(f"NDK {android['ndk']} is missing llvm-strip")
     previous = None
     if not debug:
         identity, version = badging(aapt, args.update_from)
@@ -387,7 +475,7 @@ def apk(cfg, args, build):
                 libraries[f"lib{library}.so"] = source(native, paths[library])
             for name, path in libraries.items():
                 require_elf(path, abi)
-                files[f"lib/{abi}/{name}"] = path
+                files[f"lib/{abi}/{name}"] = stripped_binary(path, llvm, work / "player" / abi / name)
         generated = work / "GameConfig.java"
         java_config(cfg, debug, generated)
         classes, dex = work / "classes", work / "dex"
@@ -427,8 +515,47 @@ def apk(cfg, args, build):
     print(output)
 
 
+def authored_pack(options, directory):
+    manifest = source(directory, "pack.json")
+    if manifest.is_symlink() or not manifest.is_file():
+        raise ValueError("The authored pack needs a regular pack.json")
+    pack = json.loads(manifest.read_text(encoding="utf-8-sig"))
+    if pack.get("containsOriginalArt") is not False:
+        raise ValueError("Only authored packs with containsOriginalArt set to false can ship")
+    if pack.get("version") != 1 or pack.get("game") != options["game"] or not pack.get("items"):
+        raise ValueError("Wrong authored pack game or format, or empty pack")
+
+    media = set()
+    for item in pack["items"].values():
+        for layer in (item, *item.get("variants", {}).values()):
+            name = layer["file"]
+            path = source(directory, name)
+            if not name.startswith("media/") or path.suffix.lower() != ".png":
+                raise ValueError(f"Expected authored PNG media: {name}")
+            resolved = path.resolve(strict=True)
+            if resolved != path or not resolved.is_relative_to(directory):
+                raise ValueError(f"Linked authored pack media: {name}")
+            with path.open("rb") as stream:
+                if stream.read(8) != b"\x89PNG\r\n\x1a\n":
+                    raise ValueError(f"Invalid PNG media: {name}")
+            media.add(name)
+    actual = {path.relative_to(directory).as_posix() for path in directory.rglob("*")
+              if path.is_file() or path.is_symlink()}
+    if actual != media | {"pack.json"}:
+        raise ValueError("The authored pack has unlisted files")
+    return {options["prefix"] + "/" + name: source(directory, name) for name in sorted(actual)}
+
+
 def desktop(cfg, args, build):
     options = cfg["desktop"]
+    hd = {}
+    if args.hd_pack:
+        if "authored_pack" not in options:
+            raise ValueError("This game has no authored pack description")
+        pack_options = options["authored_pack"]
+        hd = authored_pack(pack_options, args.hd_pack)
+        launcher = pack_options["launcher"]
+        hd[Path(launcher).name] = source(cfg["root"], launcher)
     if not args.sdl_dir or not args.sdl_license:
         raise ValueError("Pass --sdl-dir and --sdl-license for the Windows SDL SDK")
     ttf = args.ttf_source if options.get("ttf") else None
@@ -440,6 +567,7 @@ def desktop(cfg, args, build):
     native = build / "windows"
     native_build(cfg, args, native, cmake, args.sdl_dir, ttf)
     files = licenses(cfg, ttf, args.sdl_license)
+    files.update(hd)
     files.update(entries(cfg["root"], options.get("files", [])))
     for name, path in options.get("staged_files", {}).items():
         files[name] = source(cfg["root"], path)
@@ -448,11 +576,26 @@ def desktop(cfg, args, build):
     if ttf:
         files["SDL3_ttf.dll"] = args.ttf_dir / "SDL3_ttf.dll"
     files["SDL3.dll"] = args.sdl_dir.parents[2] / "bin/SDL3.dll"
+    gcc = shutil.which("gcc")
+    if options.get("runtime_licenses"):
+        if not gcc:
+            raise ValueError("Put the MinGW compiler on PATH for its runtime licences")
+        notice_root = Path(gcc).parent.parent / "share/licenses"
+        for name in options["runtime_licenses"]:
+            files["licenses/" + name] = source(notice_root, name)
     folder = options["folder"]
-    output = build / f"{folder}-{cfg['version']}-windows-x64.zip"
+    stem = options.get("archive", folder)
+    output = build / f"{stem}-{cfg['version']}-windows-x64.zip"
     with tempfile.TemporaryDirectory(dir=build) as temp:
         work = Path(temp)
         archive = work / output.name
+        strip = shutil.which("strip")
+        if strip is None:
+            raise ValueError("Put the MinGW strip tool on PATH")
+        for name in files:
+            if Path(name).suffix.lower() in (".exe", ".dll"):
+                inspect_entry(name, files[name], cfg)
+                files[name] = stripped_binary(files[name], strip, work / "player" / name)
         with ZipFile(archive, "w") as z:
             write_entries(z, files, cfg, folder + "/")
         verify_zip(archive, {folder + "/" + name for name in files})
@@ -467,6 +610,8 @@ def desktop(cfg, args, build):
             run(work / folder / options["exe"], *smoke, cwd=work / folder, env=env, timeout=60)
             print("Extracted client passed with SDL dummy video and audio.")
         archive.replace(output)
+    if options.get("sha256"):
+        output.with_suffix(".zip.sha256").write_text(f"{digest(output)}  {output.name}\n", encoding="ascii")
     print(output)
 
 
@@ -490,9 +635,10 @@ def import_test(cfg, args, build):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("platform", choices=("apk", "desktop", "import-test"))
+    parser.add_argument("platform", choices=("apk", "desktop", "import-test", "stage-archive"))
     parser.add_argument("description", type=Path)
     parser.add_argument("--jobs", type=int, choices=range(1, 5), default=4)
+    parser.add_argument("--clean", action="store_true", help="Clean CMake targets before rebuilding")
     parser.add_argument("--headers", type=lambda p: Path(p).resolve())
     parser.add_argument("--ttf-source", type=lambda p: Path(p).resolve())
     parser.add_argument("--sdk", type=lambda p: Path(p).resolve(),
@@ -511,8 +657,12 @@ def main():
     parser.add_argument("--ttf-dir", type=lambda p: Path(p).resolve())
     parser.add_argument("--smoke-data", type=lambda p: Path(p).resolve())
     parser.add_argument("--smoke", action="store_true", help="Run the extracted desktop program with dummy SDL drivers")
+    parser.add_argument("--hd-pack", type=lambda p: Path(p).resolve())
     parser.add_argument("--test-source", type=lambda p: Path(p).resolve())
     parser.add_argument("--test-decoded", type=lambda p: Path(p).resolve())
+    parser.add_argument("--stage", type=lambda p: Path(p).resolve())
+    parser.add_argument("--layout")
+    parser.add_argument("--out", type=lambda p: Path(p).resolve())
     args = parser.parse_args()
     cfg = read_game(args.description)
     if args.application_id:
@@ -525,7 +675,8 @@ def main():
     build = cfg["root"] / "build-device"
     build.mkdir(exist_ok=True)
     try:
-        {"apk": apk, "desktop": desktop, "import-test": import_test}[args.platform](cfg, args, build)
+        {"apk": apk, "desktop": desktop, "import-test": import_test,
+         "stage-archive": staged_archive}[args.platform](cfg, args, build)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Packaging failed: {error}\n")
 

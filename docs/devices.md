@@ -105,7 +105,7 @@ open from their original locations.
 The coordinator owns installation and upgrade testing on the tablet. The
 packages built in this workspace use only the `.debug` application IDs.
 
-## Verification in this workspace
+## Verification of the first migration
 
 - APKs passed `apksigner verify` and 16 KiB `zipalign` checks. The recorded
   application IDs all have the `.debug` suffix. Versions are 1 for Vlak,
@@ -133,3 +133,103 @@ packages built in this workspace use only the `.debug` application IDs.
 | pre2 | 1948 | 325 | −1623 |
 
 Line counts cover changed text files, excluding this report and binary files.
+
+## Dave packaging
+
+The Windows ZIP and checksum use the existing Dave release name. Pass
+`--hd-pack` to include an authored PNG pack with `pack.json`. The packager
+rejects `containsOriginalArt: true`, linked media and unlisted files. For the
+local proof, an authored landscape from the checkout was accepted by the
+extracted client and used for a dummy-driver start.
+
+The first Android package uses `org.missingno7.dave.debug`, with ARM64 and
+ARMv7 libraries. Its picker verifies the supported `DAVE.EXE` and
+`EGADAVE.DAV` in a folder or ZIP. It stores them in private `gamedata` and
+shows touch controls when the game starts.
+
+## Rayman packaging description
+
+This draft reflects the desktop checkout. The Android application ID is a
+proposal. The import stanza describes the existing game data layout.
+
+```json
+{
+  "id": "org.missingno7.rayman",
+  "name": "Rayman Definitive",
+  "cmake_version": "project\\(\\s*rayman_definitive\\s+VERSION\\s+(\\d+\\.\\d+\\.\\d+)",
+  "notices": ["LICENSE"],
+  "android": {
+    "launcher": "ImportActivity",
+    "target": "rayman",
+    "main": "libmain.so",
+    "target_sdk": 36,
+    "ndk": "28.2.13676358",
+    "abis": ["arm64-v8a", "armeabi-v7a"],
+    "arguments": ["--data", "{files}/gamedata"]
+  },
+  "import": {
+    "destination": "gamedata",
+    "edition": "DOS v1.21 / GOG",
+    "directories": ["PCMAP"],
+    "files": ["RAY.LNG", "VIGNET.DAT", "SNDH8B.DAT", "SNDD8B.DAT"],
+    "player_options": ["DOS movie archives", "player-provided CD or GOG audio"]
+  },
+  "desktop": {
+    "target": "rayman",
+    "folder": "Rayman-Definitive",
+    "exe": "rayman_sdl3.exe",
+    "binaries": {"rayman_sdl3.exe": "rayman_sdl3.exe"},
+    "smoke": ["--data", "{data}", "--frames", "60"]
+  }
+}
+```
+
+- CMake declares an executable `rayman`. Android needs a PIC shared target
+  named `libmain.so`. The C entry already includes `SDL_main.h`. Keep the
+  Windows executable and scope the Unix SONAME copy and `$ORIGIN` handling
+  to desktop Linux.
+- Both builds need the local pinned `RAY_STB_VORBIS` input. The packager needs
+  a way to pass its path while retaining Rayman's existing CMake hash check.
+- The picker needs to preserve the admitted relative path tree for `PCMAP`.
+  The current multi-file picker installs a flat file set. The native version
+  check reads the archive sizes of `RAY.LNG` and `VIGNET.DAT`. Pin an
+  edition manifest before enabling Android imports.
+- Rayman already separates app assets and writable saves. Prove the existing
+  Android external app path and SDL preferences on device. Keep CD tracks,
+  movies and game archives in player storage.
+
+## Pre2 release integration patch
+
+`pre2/build-device/pre2-release-packaging.patch` delegates release archive
+assembly, SDL licence staging and the staged-file checks to the engine.
+The workflow keeps the existing Windows ZIP, Linux tarball, AppImage and
+PortMaster names and layouts. AppImage still uses its existing squashfs step.
+
+Before trying the patch in Actions, publish the engine revision containing
+`stage-archive` and set `DEFINITIVE_PACKAGER_REF` to that revision. Run
+Release and Platforms, compare entry paths, modes and notices, and check
+the AppImage and PortMaster outputs on the two Linux architectures.
+
+The shared tool reproduced the file paths and bytes of the earlier Windows
+ZIP and Linux tarball from their stages. The PortMaster ZIP matched its
+allowlist, including directory entries. The AppImage stage and its icon
+link passed validation. An unexpected staged file was rejected. The patch
+passes `git apply --check`.
+
+## Player build sizes
+
+| Game | Player package | Package KiB (before → after where comparable) | Uncompressed binaries KiB | Client LTO | Shipped symbols |
+| --- | --- | ---: | --- | --- | --- |
+| Vlak | APK | 20,725.1 → 3,149.1 | armeabi-v7a main 769.9, SDL3 1,669.6, SDL_ttf 553.1 | On | Stripped |
+| Vlak | Windows ZIP | 4,214.8 → 3,324.7 | x64 main 1,332.5, SDL3 3,728.5, SDL_ttf 2,388.5 | On | Stripped |
+| UGH! | APK | 35,393.7 → 7,653.7 | arm64-v8a main 1,978.5, SDL3 2,325.7, OPL3 21.8<br>armeabi-v7a main 1,484.1, SDL3 1,669.6, OPL3 20.8 | On | Stripped |
+| UGH! | Windows ZIP | 3,194.2 → 2,428.7 | x64 main 2,045.0, SDL3 3,728.5, OPL3 45.0 | On | Stripped |
+| Overkill | APK | 27,733.8 → 3,513.8 | armeabi-v7a main 1,068.5, SDL3 1,669.6, SDL_ttf 553.1, OPL3 20.6 | On | Stripped |
+| Overkill | Windows ZIP | 4,538.0 → 3,572.3 | x64 main 1,717.5, SDL3 3,728.5, SDL_ttf 2,388.5, OPL3 41.5 | On | Stripped |
+| Aladdin | APK | 6,389.0 | arm64-v8a main 1,375.7, SDL3 2,325.7<br>armeabi-v7a main 923.0, SDL3 1,669.6 | On | Stripped |
+| Aladdin | Windows ZIP | 3,343.8 → 2,405.0 | x64 main 1,993.0, SDL3 3,728.5 | On | Stripped |
+| Pre2 | APK | 32,785.3 → 3,713.3 | arm64-v8a main 1,285.6, SDL3 2,325.7 | On | Stripped |
+| Pre2 | APK (tablet ID) | 31,133.6 → 3,249.6 | armeabi-v7a main 1,431.0, SDL3 1,669.6 | On | Stripped |
+| Pre2 | Windows ZIP | 3,289.3 → 2,427.2 | x64 main 2,100.5, SDL3 3,728.5 | On | Stripped |
+| Dave | APK | 8,025.4 | arm64-v8a main 1,490.4, SDL3 2,325.7, SDL_ttf 795.3<br>armeabi-v7a main 1,005.1, SDL3 1,669.6, SDL_ttf 553.1 | On | Stripped |
+| Dave | Windows ZIP | 5,142.8 | x64 main 1,733.5, SDL3 3,728.5, SDL_ttf 2,388.5 | On | Stripped |
