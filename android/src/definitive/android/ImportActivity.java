@@ -108,7 +108,7 @@ public final class ImportActivity extends Activity {
         String prompt = problem != null && problem.isFile()
             ? "The game could not use its files. Choose them again. " + GameConfig.IMPORT_MESSAGE
             : GameConfig.IMPORT_MESSAGE;
-        status.setText(importing ? progress == null ? "Importing game filesâ€¦" : progress : detail != null ? detail :
+        status.setText(importing ? progress == null ? "Importing game files…" : progress : detail != null ? detail :
                        lastResult != null ? lastResult : available ? "Game files are ready." : prompt);
     }
 
