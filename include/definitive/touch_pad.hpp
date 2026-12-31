@@ -1,6 +1,6 @@
 #pragma once
 
-#include "touch_geometry.hpp"
+#include "touch_stick.hpp"
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -12,21 +12,9 @@ namespace def::touch {
 // Layout, button meaning, presentation, and when controls are consumed remain with the client.
 template <std::size_t N> class Pad {
 public:
-    struct Axes {
-        bool left = false;
-        bool right = false;
-        bool up = false;
-        bool down = false;
-    };
+    using Axes = touch::Axes;
 
-    void set_stick(Circle home) {
-        home_ = home;
-        if (!stick_active()) {
-            base_x_ = knob_x_ = home.x;
-            base_y_ = knob_y_ = home.y;
-        } else
-            update_knob();
-    }
+    void set_stick(Circle home) { stick_.set_home(home); }
 
     bool down(std::uint64_t id, float x, float y, const std::array<Circle, N>& buttons,
               const std::array<bool, N>& enabled, bool accepts_stick, bool fixed = false) {
@@ -52,12 +40,7 @@ public:
         finger = {id, x, y, hit == N ? -1 : static_cast<int>(hit), true};
         if (hit != N) {
             states_[hit] = {slot, false, false};
-        } else if (accepts_stick && !stick_active()) {
-            stick_ = slot;
-            base_x_ = fixed ? home_.x : x;
-            base_y_ = fixed ? home_.y : y;
-            update_knob();
-        } else {
+        } else if (!accepts_stick || !stick_.begin({id}, x, y, fixed)) {
             finger = {};
             return false;
         }
@@ -72,10 +55,7 @@ public:
         auto& finger = fingers_[static_cast<std::size_t>(slot)];
         finger.x = x;
         finger.y = y;
-        if (slot == stick_) {
-            update_knob();
-            return;
-        }
+        if (stick_.move({id}, x, y)) return;
         if (finger.button < 0 || static_cast<std::size_t>(finger.button) >= sliding_count)
             return;
 
@@ -96,9 +76,7 @@ public:
     void reset() {
         fingers_ = {};
         states_ = {};
-        stick_ = -1;
-        base_x_ = knob_x_ = home_.x;
-        base_y_ = knob_y_ = home_.y;
+        stick_.reset();
     }
 
     bool held(std::size_t index) const {
@@ -118,26 +96,15 @@ public:
             consume(i);
     }
 
-    bool stick_active() const { return stick_ >= 0; }
-    float base_x() const { return base_x_; }
-    float base_y() const { return base_y_; }
-    float knob_x() const { return knob_x_; }
-    float knob_y() const { return knob_y_; }
+    bool stick_active() const { return stick_.active(); }
+    StickView stick_view() const { return stick_.view(); }
+    float base_x() const { return stick_view().x; }
+    float base_y() const { return stick_view().y; }
+    float knob_x() const { return stick_view().knob_x; }
+    float knob_y() const { return stick_view().knob_y; }
 
-    Axes directions(float dead_zone, float threshold) const {
-        Axes result;
-        if (!stick_active() || home_.radius <= 0)
-            return result;
-        const float dx = knob_x_ - base_x_;
-        const float dy = knob_y_ - base_y_;
-        if (std::hypot(dx, dy) < dead_zone * home_.radius)
-            return result;
-        const float t = threshold * home_.radius;
-        result.left = dx <= -t;
-        result.right = dx >= t;
-        result.up = dy <= -t;
-        result.down = dy >= t;
-        return result;
+    Axes directions(float dead_zone = Stick::default_dead_zone, float threshold = Stick::default_threshold) const {
+        return stick_.directions(dead_zone, threshold);
     }
 
 private:
@@ -181,42 +148,13 @@ private:
             else
                 states_[static_cast<std::size_t>(finger.button)] = {};
         }
-        if (slot == stick_)
-            stick_ = -1;
+        stick_.release({id});
         finger = {};
-        if (!stick_active()) {
-            base_x_ = knob_x_ = home_.x;
-            base_y_ = knob_y_ = home_.y;
-        } else {
-            update_knob();
-        }
-    }
-    void update_knob() {
-        if (!stick_active()) {
-            base_x_ = knob_x_ = home_.x;
-            base_y_ = knob_y_ = home_.y;
-            return;
-        }
-        const auto& finger = fingers_[static_cast<std::size_t>(stick_)];
-        float dx = finger.x - base_x_;
-        float dy = finger.y - base_y_;
-        const float distance = std::hypot(dx, dy);
-        if (distance > home_.radius && distance > 0) {
-            dx *= home_.radius / distance;
-            dy *= home_.radius / distance;
-        }
-        knob_x_ = base_x_ + dx;
-        knob_y_ = base_y_ + dy;
     }
 
-    Circle home_{};
+    Stick stick_;
     std::array<Finger, kFingerCount> fingers_{};
     std::array<State, N> states_{};
-    int stick_ = -1;
-    float base_x_ = 0;
-    float base_y_ = 0;
-    float knob_x_ = 0;
-    float knob_y_ = 0;
 };
 
 } // namespace def::touch

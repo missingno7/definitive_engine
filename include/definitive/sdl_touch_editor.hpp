@@ -1,7 +1,7 @@
 #pragma once
 
 #include <definitive/overlay.hpp>
-#include <definitive/sdl_actions.hpp>
+#include <definitive/touch_stick_draw.hpp>
 #include <definitive/sdl_overlay.hpp>
 #include <definitive/sdl_pointer.hpp>
 #include <definitive/touch_panel.hpp>
@@ -24,29 +24,34 @@ class TouchEditor {
 public:
     enum class Action { smaller, larger, opacity_down, opacity_up, mirror, toggle, reset, apply, cancel };
 
-    explicit TouchEditor(std::optional<std::size_t> dpad = {},
+    explicit TouchEditor(std::optional<std::size_t> stick_control = {},
                          std::optional<std::pair<std::size_t, std::size_t>> mirror_pair = {})
-        : dpad_(dpad), mirror_pair_(mirror_pair) {}
+        : stick_control_(stick_control), mirror_pair_(mirror_pair) {}
 
     void draw(Overlay& ui, TouchLayout& layout, std::span<const std::string_view> labels,
-              std::span<const bool> pressed = {}, std::optional<FloatingStickState> floating = {},
-              bool floating_enabled = false) {
+              std::span<const bool> pressed = {}, std::optional<touch::StickView> stick = {},
+              bool floating_enabled = false, std::span<const bool> visible = {}) {
         if (layout.editing())
             ui.fill(ui.output(), {2, 6, 14, 140});
         const auto controls = layout.boxes();
         const auto count = std::min(controls.size(), labels.size());
         const auto safe = ui.safe();
         for (std::size_t i = 0; i < count; ++i) {
-            if (!layout.editing() && layout.hidden(i))
+            if (!layout.editing() && (layout.hidden(i) || (i < visible.size() && !visible[i])))
                 continue;
-            if (dpad_ && *dpad_ == i && floating_enabled && !layout.editing()) {
-                if (floating && floating->active)
-                    draw_floating(ui, *floating, Uint8(layout.opacity() * 255 / 100));
-                else if (floating && floating->show_home)
-                    draw_home(ui, layout.screen(i), Uint8(layout.opacity()));
+            const auto b = layout.screen(i);
+            if (stick_control_ && *stick_control_ == i && !layout.editing()) {
+                auto view = stick.value_or(touch::StickView{});
+                if (!view.active) {
+                    view.x = b.x + b.w * .5f;
+                    view.y = b.y + b.h * .5f;
+                    if (view.radius <= 0) view.radius = std::min(b.w, b.h) * .5f;
+                }
+                if (!floating_enabled) view.show_home = true;
+                ui.paint(ui.output().w, ui.output().h,
+                         touch::stick_drawing(touch::fit_stick_hint(view, safe), 1, layout.opacity()));
                 continue;
             }
-            const auto b = layout.screen(i);
             const bool active = i < pressed.size() && pressed[i];
             const bool focus = layout.editing() && selected_ == i;
             const int opacity = layout.opacity();
@@ -57,9 +62,7 @@ public:
             ui.fill(b, focus ? Color{252, 204, 82, 255} : Color{188, 219, 238, Uint8(ink / 2)}, radius);
             ui.fill({b.x + rim, b.y + rim, b.w - 2 * rim, b.h - 2 * rim},
                     active ? Color{36, 134, 206, bg} : Color{10, 22, 44, bg}, radius - rim);
-            if (dpad_ && *dpad_ == i)
-                draw_dpad(ui, b, ink);
-            else {
+            {
                 const int pad = b.w / 12;
                 ui.text({b.x + pad, b.y + 2, b.w - 2 * pad, b.h}, labels[i], std::max(10, b.h / 3),
                         {0, 0, 0, ink});
@@ -137,7 +140,7 @@ public:
     Box tool_bounds(Action action) const { return panel_.bounds(static_cast<int>(action)); }
 
 private:
-    std::optional<std::size_t> dpad_;
+    std::optional<std::size_t> stick_control_;
     std::optional<std::pair<std::size_t, std::size_t>> mirror_pair_;
     PointerCapture pointer_;
     TouchPanel panel_;
@@ -197,50 +200,6 @@ public:
             layout.toggle(i);
 
         return false;
-    }
-private:
-    static void draw_home(Overlay& ui, Box box, Uint8 ink) {
-        const int radius = std::min(box.w, box.h) / 2;
-        const int x = box.x + box.w / 2, y = box.y + box.h / 2;
-        const std::uint32_t color = (std::uint32_t(ink) << 24) | 0x9FB5C5;
-        const UiDraw ring{UiDraw::Kind::ring, {x - radius, y - radius, 2 * radius, 2 * radius},
-                          color, {}, std::max(1.f, radius * .04f)};
-        ui.paint(ui.output().w, ui.output().h, std::span(&ring, 1));
-        const int arrow = std::max(2, radius / 8), offset = radius / 2;
-        for (int i = 0; i < arrow; ++i) {
-            const Color tint{159, 181, 197, ink};
-            ui.fill({x - i, y - offset + i, 2 * i + 1, 1}, tint);
-            ui.fill({x - i, y + offset - i, 2 * i + 1, 1}, tint);
-            ui.fill({x - offset + i, y - i, 1, 2 * i + 1}, tint);
-            ui.fill({x + offset - i, y - i, 1, 2 * i + 1}, tint);
-        }
-    }
-
-    static void draw_dpad(Overlay& ui, Box b, Uint8 ink) {
-        const int unit = std::max(1, std::min(b.w, b.h) / 4);
-        const int cx = b.x + b.w / 2, cy = b.y + b.h / 2, t = std::max(1, unit / 3);
-        Color color{230, 243, 255, ink};
-        ui.fill({cx - t / 2, cy - unit, t, 2 * unit}, color, t / 3);
-        ui.fill({cx - unit, cy - t / 2, 2 * unit, t}, color, t / 3);
-    }
-    static void draw_floating(Overlay& ui, FloatingStickState stick, Uint8 ink) {
-        const int radius = std::max(1, stick.radius);
-        const int knob = std::max(1, radius * 2 / 5);
-        ui.fill({stick.x - radius, stick.y - radius, 2 * radius, 2 * radius},
-                {15, 27, 42, Uint8(ink * 3 / 4)}, radius);
-        std::vector<UiDraw> ring{{UiDraw::Kind::ring,
-                                  {stick.x - radius, stick.y - radius, 2 * radius, 2 * radius},
-                                  0xBBD8EEFFu,
-                                  {},
-                                  std::max(2.f, radius * .035f)}};
-        ui.paint(ui.output().w, ui.output().h, ring);
-        ui.fill({stick.knob_x - knob, stick.knob_y - knob, 2 * knob, 2 * knob}, {107, 190, 242, ink}, knob);
-        std::vector<UiDraw> knob_ring{{UiDraw::Kind::ring,
-                                       {stick.knob_x - knob, stick.knob_y - knob, 2 * knob, 2 * knob},
-                                       0xF5FAFFFFu,
-                                       {},
-                                       std::max(2.f, knob * .06f)}};
-        ui.paint(ui.output().w, ui.output().h, knob_ring);
     }
 };
 

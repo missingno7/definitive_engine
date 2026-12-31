@@ -199,12 +199,12 @@ void test_floating_stick() {
     std::array<Controls::Control, 2> controls{
         Directions<Action>{Action::left, Action::right, Action::up, Action::down}, Action::fire};
     Controls actions(defaults());
-    const FloatingStick stick{0, {0, 0, 75, 100}, 40};
+    const StickArea stick{0, {0, 0, 75, 100}, 40};
     actions.pointer({Phase::down, 5, 90, 90, true}, layout, controls, stick);
     require(!actions.held(Action::right) && !actions.held(Action::down),
             "old pad outside activation area stays inactive");
     actions.pointer({Phase::down, 1, 20, 50, true}, layout, controls, stick);
-    auto state = actions.floating_stick();
+    auto state = actions.stick_view();
     require(state.active && state.x == 20 && state.y == 50 && state.knob_x == 20 && state.knob_y == 50,
             "first contact plants a hidden joystick at the thumb");
     actions.pointer({Phase::move, 1, 30, 50, true}, layout, controls, stick);
@@ -213,30 +213,30 @@ void test_floating_stick() {
     require(actions.held(Action::right) && actions.pressed(Action::right),
             "floating joystick crosses the per-axis threshold");
     actions.pointer({Phase::move, 1, 100, 50, true}, layout, controls, stick);
-    state = actions.floating_stick();
+    state = actions.stick_view();
     require(state.knob_x == state.x + state.radius, "floating knob stops at its circular edge");
     actions.pointer({Phase::down, 2, 70, 20, true}, layout, controls, stick);
     require(actions.held(Action::fire), "button inside the activation region keeps priority over the stick");
     actions.pointer({Phase::up, 1, 100, 50, true}, layout, controls, stick);
-    require(!actions.floating_stick().active && actions.held(Action::fire) && actions.released(Action::right),
+    require(!actions.stick_view().active && actions.held(Action::fire) && actions.released(Action::right),
             "releasing one finger drops only its joystick");
     actions.pointer({Phase::cancel, 2, 70, 20, true}, layout, controls, stick);
     require(actions.released(Action::fire), "cancel releases the second contact");
     actions.pointer({Phase::down, 3, 20, 50, false}, layout, controls, stick);
-    require(actions.floating_stick().active, "mouse and finger share floating-stick handling");
+    require(actions.stick_view().active, "mouse and finger share floating-stick handling");
     actions.cancel_pointers();
-    require(actions.floating_stick().show_home, "a tap without movement does not dismiss the home hint");
+    require(actions.stick_view().show_home, "a tap without movement does not dismiss the home hint");
     for (Uint64 id : {5u, 6u}) {
         actions.pointer({Phase::down, id, 20, 50, true}, layout, controls, stick);
         actions.pointer({Phase::move, id, 45, 50, true}, layout, controls, stick);
         actions.pointer({Phase::up, id, 45, 50, true}, layout, controls, stick);
     }
-    require(!actions.floating_stick().show_home, "three movement gestures dismiss the home hint");
+    require(!actions.stick_view().show_home, "three movement gestures dismiss the home hint");
     layout.begin();
     layout.toggle(0);
     layout.finish(true);
     actions.pointer({Phase::down, 4, 20, 50, true}, layout, controls, stick);
-    require(!actions.floating_stick().active, "hiding the pad disables the floating stick");
+    require(!actions.stick_view().active, "hiding the pad disables the floating stick");
 }
 
 void test_pointer_controls() {

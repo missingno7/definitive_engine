@@ -1,6 +1,7 @@
 #pragma once
 #include "bindings.hpp"
 #include "overlay.hpp"
+#include "touch_stick.hpp"
 #include "sdl_gamepads.hpp"
 #include "sdl_pointer.hpp"
 #include <algorithm>
@@ -25,20 +26,10 @@ template <class Action> struct Directions {
     Action left, right, up, down;
 };
 
-// Output-pixel activation area and travel for a virtual left stick. Its
-// center is planted at the first contact and remains there until release.
-struct FloatingStick {
-    std::size_t control{};
-    Box area{};
-    int radius = 72;
-    float dead_zone = 0.28f;
-    float threshold = 0.34f;
-};
-
-struct FloatingStickState {
-    bool active{};
-    int x{}, y{}, knob_x{}, knob_y{}, radius{};
-    bool show_home{};
+struct StickArea {
+    std::size_t control;
+    Box area;
+    float radius;
 };
 
 template <class Action, std::size_t N> class Actions {
@@ -58,12 +49,10 @@ template <class Action, std::size_t N> class Actions {
         Uint64 id{};
         bool finger{};
         Mask active;
-        bool floating{};
-        int x{}, y{}, knob_x{}, knob_y{}, radius{};
-        bool used{};
     };
     std::array<Pad, Gamepads<>::capacity()> pads_{};
-    int floating_uses_{};
+    touch::Stick touch_stick_;
+    std::optional<Directions<Action>> touch_directions_;
     std::array<Contact, 16> contacts_{};
     Mask first_, second_, held_, pressed_, released_;
 
@@ -73,6 +62,14 @@ template <class Action, std::size_t N> class Actions {
             next |= pad.buttons[0] | pad.buttons[1] | pad.x | pad.y;
         for (const auto& p : contacts_)
             next |= p.active;
+        if (touch_directions_) {
+            const auto directions = touch_stick_.directions();
+            const auto& map = *touch_directions_;
+            if (directions.left) next.set(id(map.left));
+            if (directions.right) next.set(id(map.right));
+            if (directions.up) next.set(id(map.up));
+            if (directions.down) next.set(id(map.down));
+        }
         pressed_ |= next & ~held_;
         released_ |= held_ & ~next;
         held_ = next;
@@ -101,6 +98,8 @@ public:
     }
     void clear() {
         contacts_ = {};
+        touch_stick_.reset();
+        touch_directions_.reset();
         pads_ = {};
         first_.reset();
         second_.reset();
@@ -113,6 +112,8 @@ public:
     }
     void cancel_pointers() {
         contacts_ = {};
+        touch_stick_.reset();
+        touch_directions_.reset();
         merge();
     }
     bool held(Action a) const { return held_.test(id(a)); }
@@ -199,102 +200,61 @@ public:
     // One gesture owns one button or two-axis pad until release. A dragged
     // pad may extend beyond its bounds without turning into a button press.
     using Control = std::variant<Action, Directions<Action>>;
-    FloatingStickState floating_stick() const {
-        for (const auto& contact : contacts_)
-            if (contact.control && contact.floating)
-                return {true, contact.x, contact.y, contact.knob_x, contact.knob_y, contact.radius};
-        return {.show_home = floating_uses_ < 3};
-    }
+    touch::StickView stick_view() const { return touch_stick_.view(); }
 
     void pointer(const Pointer& p, const TouchLayout& layout, std::span<const Control> controls,
-                 std::optional<FloatingStick> floating = {}) {
-        if (layout.editing() || controls.size() != layout.boxes().size())
-            return;
+                 std::optional<StickArea> floating = {}) {
+        if (layout.editing() || controls.size() != layout.boxes().size()) return;
         if (floating &&
             (floating->control >= controls.size() || floating->area.w <= 0 || floating->area.h <= 0 ||
-             floating->radius <= 0 || !std::isfinite(floating->dead_zone) ||
-             !std::isfinite(floating->threshold) || floating->dead_zone < 0 ||
-             floating->dead_zone >= floating->threshold || floating->threshold > 1 ||
+             !std::isfinite(floating->radius) || floating->radius <= 0 ||
              !std::holds_alternative<Directions<Action>>(controls[floating->control])))
-            throw std::invalid_argument("invalid floating touch stick");
-        auto found = std::ranges::find_if(
+            throw std::invalid_argument("invalid touch stick");
+        const touch::Stick::Contact finger{p.id, p.finger};
+        if (touch_stick_.owns(finger)) {
+            if (p.phase == Phase::move) touch_stick_.move(finger, float(p.x), float(p.y));
+            else if (p.phase == Phase::up || p.phase == Phase::cancel) {
+                touch_stick_.release(finger);
+                touch_directions_.reset();
+            }
+            merge();
+            return;
+        }
+
+        auto contact = std::ranges::find_if(
             contacts_, [&](const auto& c) { return c.control && c.id == p.id && c.finger == p.finger; });
         if (p.phase == Phase::down) {
+            if (contact != contacts_.end()) return;
             auto hit = layout.screen_hit(p.x, p.y);
-            if (found != contacts_.end())
-                return;
-            bool use_floating = false;
-            if (floating && (!hit || *hit == floating->control)) {
-                // The editable pad sets the stick radius. Its old hit box
-                // must not remain a second invisible source of directions.
-                if (layout.hidden(floating->control) || !floating->area.contains(p.x, p.y) ||
-                    floating_stick().active)
-                    return;
+            const bool plant = floating && (!hit || *hit == floating->control);
+            if (plant) {
+                if (layout.hidden(floating->control) || !floating->area.contains(p.x, p.y)) return;
                 hit = floating->control;
-                use_floating = true;
             }
-            if (!hit)
+            if (!hit) return;
+            if (auto directions = std::get_if<Directions<Action>>(&controls[*hit])) {
+                if (touch_stick_.active()) return;
+                const auto box = layout.screen(*hit);
+                touch_stick_.set_home({box.x + box.w * .5f, box.y + box.h * .5f,
+                                       plant ? floating->radius : std::max(box.w, box.h) * .5f});
+                if (touch_stick_.begin(finger, float(p.x), float(p.y), !plant))
+                    touch_directions_ = *directions;
+                merge();
                 return;
-            found = std::ranges::find_if(contacts_, [](const auto& c) { return !c.control; });
-            if (found == contacts_.end())
-                return;
-            *found = {*hit,
-                      p.id,
-                      p.finger,
-                      {},
-                      use_floating,
-                      use_floating ? p.x : 0,
-                      use_floating ? p.y : 0,
-                      use_floating ? p.x : 0,
-                      use_floating ? p.y : 0,
-                      use_floating ? std::max(1, floating->radius) : 0};
+            }
+            contact = std::ranges::find_if(contacts_, [](const auto& c) { return !c.control; });
+            if (contact == contacts_.end()) return;
+            *contact = {*hit, p.id, p.finger, {}};
         }
-        if (found == contacts_.end())
-            return;
-        if (p.phase == Phase::up || p.phase == Phase::cancel)
-            *found = {};
+        if (contact == contacts_.end()) return;
+        if (p.phase == Phase::up || p.phase == Phase::cancel) *contact = {};
         else {
-            const auto i = *found->control;
-            auto box = layout.screen(i);
-            if (auto move = std::get_if<Directions<Action>>(&controls[i])) {
-                int dx = p.x - box.x - box.w / 2;
-                int dy = p.y - box.y - box.h / 2;
-                int radius = std::max(box.w, box.h) / 2;
-                float dead = 0.28f, threshold = 0.34f;
-                if (found->floating) {
-                    dx = p.x - found->x;
-                    dy = p.y - found->y;
-                    radius = found->radius;
-                    const double distance = std::hypot(double(dx), double(dy));
-                    if (distance > radius) {
-                        const double ratio = radius / distance;
-                        dx = int(std::lround(dx * ratio));
-                        dy = int(std::lround(dy * ratio));
-                    }
-                    found->knob_x = found->x + dx;
-                    found->knob_y = found->y + dy;
-                    if (floating && floating->control == i) {
-                        dead = std::clamp(floating->dead_zone, 0.0f, 0.95f);
-                        threshold = std::clamp(floating->threshold, dead, 1.0f);
-                    }
-                }
-                const double distance = std::hypot(double(dx), double(dy));
-                const int cutoff = int(std::ceil(radius * threshold));
-                found->active.reset();
-                if (distance >= radius * dead) {
-                    found->active |= axis(dx, cutoff, move->left, move->right);
-                    found->active |= axis(dy, cutoff, move->up, move->down);
-                }
-                if (found->floating && !found->used && found->active.any()) {
-                    found->used = true;
-                    if (floating_uses_ < 3) ++floating_uses_;
-                }
-            } else {
-                found->active.set(id(std::get<Action>(controls[i])), box.contains(p.x, p.y));
-            }
+            const auto i = *contact->control;
+            contact->active.set(id(std::get<Action>(controls[i])), layout.screen(i).contains(p.x, p.y));
         }
         merge();
     }
+
     std::string save() const {
         std::ostringstream out;
         out << "bindings-v2";

@@ -14,6 +14,14 @@ int main() {
     CHECK(pad.down(1, 200, 200, buttons, enabled, true));
     CHECK(pad.stick_active());
     CHECK(pad.base_x() == 200 && pad.base_y() == 200);
+    CHECK(!pad.down(10, 250, 200, buttons, enabled, true));
+    CHECK(pad.down(11, 400, 200, buttons, enabled, true));
+    pad.move(1, 320, 80, buttons, enabled, 0);
+    CHECK(pad.directions().right && pad.directions().up && pad.held(0));
+    pad.up(11);
+    CHECK(pad.held(0) && pad.directions().right);
+    pad.consume(0);
+    CHECK(!pad.held(0));
     CHECK(pad.directions(0.28f, 0.34f).left == false);
     pad.move(1, 100, 200, buttons, enabled, 2);
     CHECK(pad.directions(0.28f, 0.34f).left);
