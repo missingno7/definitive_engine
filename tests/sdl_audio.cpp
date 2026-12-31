@@ -78,9 +78,12 @@ int main() {
         def::sdl::SoundOutput sound({{48000, 4, true, 0}, 1200, 480});
         std::array<float, 480 * 4> quad{};
         quad[3] = .25f;
-        if (!sound.available() || !sound.push(quad) || sound.stats().pushes != 0 ||
+        if (!sound.available() || sound.try_queued_frames() != 0 || !sound.push(quad) || sound.stats().pushes != 0 ||
             !sound.pause(false) || !sound.push(quad) || sound.stats().pushed_frames != 1680)
             return 18;
+        if (!sound.try_queued_frames() || !sound.set_gain(.5f) ||
+            sound.set_gain(std::numeric_limits<float>::quiet_NaN()) || sound.stats().pushed_frames != 1680)
+            return 22;
         sound.suspend(true);
         if (!sound.push(quad) || sound.stats().pushes != 1 || sound.queued_frames() != 0)
             return 19;
@@ -89,6 +92,11 @@ int main() {
         sound.suspend(false);
         if (!sound.push(quad) || sound.stats().pushes != 1 || !sound.reset())
             return 21;
+    }
+    {
+        def::sdl::SoundOutput missing({{48000, 9}, 0, 0});
+        if (missing.available() || missing.try_queued_frames() || missing.set_gain(.5f))
+            return 23;
     }
     SDL_Quit();
     std::cout << "SDL PCM queue ok\n";

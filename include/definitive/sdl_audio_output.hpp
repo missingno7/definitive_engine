@@ -88,6 +88,9 @@ public:
     int channels() const { return output_.channels(); }
     int sample_rate() const { return output_.sample_rate(); }
     std::size_t queued_frames() const { return output_.queued_frames(); }
+    std::optional<std::size_t> try_queued_frames() const { return output_.try_queued_frames(); }
+    // Apply gain to the SDL stream, including already queued samples.
+    bool set_gain(float gain) { return output_.set_gain(gain); }
     AudioOutputStats stats() const { return output_.stats(); }
     const QueueStats& queue_stats() const { return stats_; }
     void report(Diagnostics& diagnostics) const { output_.report(diagnostics); }

@@ -7,6 +7,19 @@ namespace {
 constexpr std::size_t kernel_history = 256;
 }
 
+std::optional<std::uint64_t> seek_sample(SamplePhase phase, std::uint64_t length,
+                                         const std::optional<SampleLoop>& loop) {
+    if (!phase.denominator || phase.numerator >= phase.denominator)
+        throw std::invalid_argument("invalid sample phase");
+    auto frame = phase.frame;
+    if (loop && loop->begin < loop->end && loop->end <= length && frame >= loop->end) {
+        const auto size = loop->end - loop->begin;
+        const auto crossings = (frame - loop->begin) / size;
+        frame -= size * (loop->repeats ? std::min<std::uint64_t>(crossings, *loop->repeats) : crossings);
+    }
+    return frame < length ? std::optional(frame) : std::nullopt;
+}
+
 SampleVoices::SampleVoices(std::uint32_t output_rate, std::size_t slots, SampleInterpolation quality,
                            std::uint32_t declick_frames, std::uint32_t rate_units_per_hz)
     : voices_(slots), rate_units_(rate_units_per_hz), denominator_(output_rate * rate_units_),
@@ -25,11 +38,17 @@ void SampleVoices::start(std::size_t slot, SampleClip clip, VoiceControls contro
     Voice voice;
     voice.clip = clip;
     voice.loop = loop;
+    voice.original_loop = loop;
     update(voice, controls);
     voices_.at(slot) = std::move(voice);
 }
 
 void SampleVoices::update(Voice& voice, VoiceControls controls) {
+    if (controls.channel_gains) {
+        const auto [left, right] = *controls.channel_gains;
+        if (!std::isfinite(left) || !std::isfinite(right) || left < 0 || right < 0)
+            throw std::invalid_argument("invalid sample channel gains");
+    }
     if (!std::isfinite(controls.gain) || controls.gain < 0 ||
         !(controls.pan >= -1 && controls.pan <= 1) ||
         (controls.position && (!std::isfinite(controls.position->x) || !std::isfinite(controls.position->y))))
@@ -62,6 +81,21 @@ void SampleVoices::reset() {
 
 bool SampleVoices::finished(std::size_t slot) const {
     return !voices_.at(slot).active();
+}
+
+void SampleVoices::add_at(std::size_t slot, SamplePhase phase, std::span<float, 2> output) const {
+    const auto& voice = voices_.at(slot);
+    if (!voice.active()) return;
+    if (quality_ != SampleInterpolation::nearest || voice.controls.position || declick_)
+        throw std::logic_error("absolute samples require nearest front stereo without a de-click envelope");
+    const auto channels = voice.clip.channels;
+    const auto frame = seek_sample(phase, voice.clip.pcm.size() / channels, voice.original_loop);
+    if (!frame) return;
+    const auto balance = linear_balance(voice.controls.pan);
+    const auto gains = voice.controls.channel_gains.value_or(Stereo{balance.left, balance.right});
+    const auto index = std::size_t(*frame) * channels;
+    output[0] += voice.clip.pcm[index] * voice.controls.gain * gains.left;
+    output[1] += voice.clip.pcm[index + channels - 1] * voice.controls.gain * gains.right;
 }
 
 float SampleVoices::read(const Voice& voice, unsigned channel) const {
@@ -122,7 +156,8 @@ void SampleVoices::render(std::size_t frames, std::span<float> output, std::span
     for (auto& voice : voices_) {
         if (!voice.active())
             continue;
-        const auto balance = linear_balance(voice.controls.pan);
+        const auto pan_balance = linear_balance(voice.controls.pan);
+        const auto balance = voice.controls.channel_gains.value_or(Stereo{pan_balance.left, pan_balance.right});
         const auto gains = voice.controls.position
             ? detail::speaker_gains(layout, *voice.controls.position, listener, 1)
             : std::array<float, 8>{};

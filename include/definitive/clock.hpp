@@ -17,6 +17,8 @@ public:
     }
 
     Tick target() const { return target_; }
+    std::uint64_t phase_numerator() const { return remainder_; }
+    std::uint64_t phase_denominator() const { return divisor_; }
     // Interpolate published poses with the same remainder that drives simulation.
     double fraction() const { return double(remainder_) / double(divisor_); }
     Tick advance_ns(std::uint64_t elapsed) { return advance_units(elapsed); }

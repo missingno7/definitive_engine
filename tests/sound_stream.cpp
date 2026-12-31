@@ -220,12 +220,44 @@ void settings_checks() {
     check(!def::read_sound_settings(def::parse_settings_json(R"({"mute":false,"music_volume":2})"), out) &&
           out.levels.mute, "sound settings invalid-configuration rollback");
 }
+
+void exact_voice_checks() {
+    constexpr float samples[]{-.5f, .25f, .75f, 1.f};
+    constexpr auto rate = 67109u;
+    constexpr auto denominator = 65536ULL * 100000;
+    const def::SampleLoop loop{1, 3, 2};
+    const auto stereo = def::standard_speaker_layout(2);
+    def::SampleVoices source(44100, 1, def::SampleInterpolation::nearest);
+    const float left = 17357.f / 32767.f, right = 27831.f / 32768.f, gain = 18918.f / 32767.f;
+    source.start(0, {{}, 10000, samples}, {.gain = gain, .channel_gains = def::Stereo{left, right}}, loop);
+    // Out-of-order sampling models a producer starting a new device block
+    // after a seek or a queue clear. Include a finite loop and its tail.
+    for (const auto ns : {212335ULL, 1ULL, 658413ULL, 421441ULL, 312644ULL, 880030ULL}) {
+        def::Clock clock(rate, 65536, 100000);
+        clock.advance_units(ns);
+        const def::SamplePhase phase{clock.target(), clock.phase_numerator(), clock.phase_denominator()};
+        const auto numerator = ns * rate;
+        check(phase.frame == numerator / denominator && phase.numerator == numerator % denominator &&
+              phase.denominator == denominator, "exact sample phase changed");
+        auto index = numerator / denominator;
+        if (index >= 3) index -= 2 * std::min<std::uint64_t>(2, (index - 1) / 2);
+        const float expected = index < 4 ? samples[index] * gain : 0;
+        float output[2]{};
+        source.add_at(0, phase, output);
+        check(output[0] == expected * left && output[1] == expected * right, "seek or exact channel gain changed");
+    }
+    float first[2]{};
+    source.render(1, first, stereo);
+    check(first[0] == samples[0] * gain * left && first[1] == samples[0] * gain * right,
+          "absolute reads moved the streaming cursor");
+}
 } // namespace
 
 int main() try {
     stream_checks();
     check(run_blocks(16781) == run_blocks(194025), "committed block output depends on host partitions");
     voice_checks();
+    exact_voice_checks();
     settings_checks();
     return 0;
 } catch (const std::exception& e) {
