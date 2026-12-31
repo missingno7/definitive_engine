@@ -18,4 +18,23 @@ inline std::filesystem::path preferences(const char* organization, const char* a
     std::unique_ptr<char, decltype(&SDL_free)> path(SDL_GetPrefPath(organization, application), SDL_free);
     return directory(path.get());
 }
+
+// Read-only application folder, when there is an accessible folder beside the executable.
+inline std::filesystem::path base_path() {
+#if defined(__ANDROID__) || defined(__vita__) || defined(__SWITCH__)
+    return {};
+#else
+    return directory(SDL_GetBasePath());
+#endif
+}
+
+// Android app-specific external storage for imported files. Empty elsewhere.
+inline std::filesystem::path external_storage_path() {
+#if defined(__ANDROID__)
+    return directory(SDL_GetAndroidExternalStoragePath());
+#else
+    return {};
+#endif
+}
+
 } // namespace def::sdl

@@ -1,4 +1,5 @@
 #include <definitive/sdl_host.hpp>
+#include <definitive/sdl_paths.hpp>
 
 struct Device {
     bool asleep{};
@@ -7,6 +8,12 @@ struct Device {
 
 int main() {
     using namespace def::sdl;
+    const auto base = base_path();
+    if (!base.has_filename() || !std::filesystem::is_directory(base) || !external_storage_path().empty())
+        return 10;
+    SDL_SetError("test unavailable path");
+    if (!directory(nullptr).empty() || *SDL_GetError() != '\0') return 11;
+
     detail::PresentWaits waits;
     if (waits.stalled(254'000'000) || waits.stalled(16'000'000) || waits.stalled(254'000'000) ||
         waits.stalled(254'000'000) || !waits.stalled(254'000'000))
