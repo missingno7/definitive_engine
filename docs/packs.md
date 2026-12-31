@@ -244,3 +244,6 @@ or an unused resource.
 Dave publishes world and page objects through the shared scene. Vlak publishes
 the board, train and cue sources using shared identities. Its live indexed
 raster still decides which tile, title strip or text cell last wrote a pixel.
+
+The shared pose planning and text publication contracts are documented in
+[Scene publication migration](scene-publication-migration.md).

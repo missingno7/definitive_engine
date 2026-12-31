@@ -146,15 +146,23 @@ inline const ArtVariant* select_art(std::span<const ArtVariant> variants, std::u
 struct VisualExtent {
     std::uint64_t key;
     LogicalSize size;
+    Point2 pivot{}; // Offset from the unreflected image's top left to the root.
     bool operator==(const VisualExtent&) const = default;
 };
+
+inline Point2 extent_origin(VisualExtent extent, Point2 root, bool mirror_x, bool mirror_y) {
+    return {root.x - (mirror_x ? extent.size.width - extent.pivot.x : extent.pivot.x),
+            root.y - (mirror_y ? extent.size.height - extent.pivot.y : extent.pivot.y)};
+}
 
 inline VisualExtent sample_extent(VisualExtent from, VisualExtent to, double alpha) {
     if (from.key != to.key)
         return to;
     alpha = sample_alpha(alpha);
-    return {to.key, {std::lerp(from.size.width, to.size.width, alpha),
-                     std::lerp(from.size.height, to.size.height, alpha)}};
+    to.size = {std::lerp(from.size.width, to.size.width, alpha),
+               std::lerp(from.size.height, to.size.height, alpha)};
+    to.pivot = sample_position(from.pivot, to.pivot, alpha);
+    return to;
 }
 
 struct VisualObject {
@@ -191,7 +199,8 @@ public:
             const auto& object = objects_[i];
             if (object.extent) {
                 const auto [w, h] = object.extent->size;
-                if (object.owner || !(w > 0 && h > 0) || !std::isfinite(w) || !std::isfinite(h))
+                if (object.owner || !(w > 0 && h > 0) || !std::isfinite(w) || !std::isfinite(h) ||
+                    !finite(object.extent->pivot))
                     throw std::invalid_argument("invalid visual extent");
             }
             if ((object.effect_phase &&

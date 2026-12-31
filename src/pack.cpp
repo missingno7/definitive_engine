@@ -60,7 +60,7 @@ void write_image(const fs::path& path, int width, int height, std::span<const Co
 fs::path local_file(const fs::path& directory, const std::string& name, std::string_view extension) {
     if (name.empty() || name.find_first_of("\\:\0", 0, 3) != name.npos)
         throw std::runtime_error("expected a relative media path");
-    const auto relative = fs::u8path(name);
+    const auto relative = fs::path(std::u8string(name.begin(), name.end()));
     if (relative.has_root_path() || relative.extension() != extension)
         throw std::runtime_error("unexpected media path or extension");
     for (const auto& part : relative)

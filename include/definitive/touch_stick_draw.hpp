@@ -50,13 +50,13 @@ inline std::vector<UiDraw> stick_drawing(StickView view, float scale = 1.f, int 
         if (!view.active) {
             const int x = int(std::lround(view.x * scale)), y = int(std::lround(view.y * scale));
             const int size = std::max(2, int(view.radius * scale / 8));
-            const int far = int(view.radius * scale / 2);
+            const int offset = int(view.radius * scale / 2);
             const auto color = tint(115, 0x9fb5c5);
             for (int i = 0; i < size; ++i) {
-                result.push_back({UiDraw::Kind::fill, {x - i, y - far + i, 2 * i + 1, 1}, color});
-                result.push_back({UiDraw::Kind::fill, {x - i, y + far - i, 2 * i + 1, 1}, color});
-                result.push_back({UiDraw::Kind::fill, {x - far + i, y - i, 1, 2 * i + 1}, color});
-                result.push_back({UiDraw::Kind::fill, {x + far - i, y - i, 1, 2 * i + 1}, color});
+                result.push_back({UiDraw::Kind::fill, {x - i, y - offset + i, 2 * i + 1, 1}, color});
+                result.push_back({UiDraw::Kind::fill, {x - i, y + offset - i, 2 * i + 1, 1}, color});
+                result.push_back({UiDraw::Kind::fill, {x - offset + i, y - i, 1, 2 * i + 1}, color});
+                result.push_back({UiDraw::Kind::fill, {x + offset - i, y - i, 1, 2 * i + 1}, color});
             }
         }
     }

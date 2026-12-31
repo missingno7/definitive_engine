@@ -1,6 +1,7 @@
 #pragma once
 
 #include "animation.hpp"
+#include "composition.hpp"
 #include "media.hpp"
 #include <array>
 #include <filesystem>
@@ -150,12 +151,36 @@ const Image* pack_frame(const PackItem* item, std::optional<AnimationPhase> phas
 // Binding lookup for both scene renderers and native compositors.
 class ScenePack {
 public:
+    struct PoseRun {
+        CompositeRun run;
+        const Image* image;
+        Point2 origin;
+        bool mirror_x, mirror_y;
+    };
     void use(const PackCatalog* faithful, std::span<const PackLayer> layers) {
         faithful_ = faithful;
         layers_ = layers;
     }
     const PackItem* replacement(std::uint64_t key) const { return pack_replacement(layers_, key); }
     bool empty() const { return layers_.empty(); }
+
+    // Resolve every run atomically before a native compositor visits its draw
+    // list. Submit each run at draws.first with its original pass contract.
+    std::vector<PoseRun> pose(const CompositePosePlan& plan, Point2 root, bool mirror_x, bool mirror_y) const {
+        if (plan.status != CompositeStatus::ready) return {};
+        std::vector<PoseRun> runs;
+        runs.reserve(plan.runs.size());
+        for (auto run : plan.runs) {
+            const auto* item = request_pack(layers_, run.extent.key);
+            const auto* image = pack_frame(item);
+            if (!image || item->width != run.extent.size.width || item->height != run.extent.size.height)
+                return {};
+            run.extent.pivot = {double(item->pivot_x), double(item->pivot_y)};
+            runs.push_back({run, image, extent_origin(run.extent, root, mirror_x, mirror_y),
+                            mirror_x, mirror_y});
+        }
+        return runs;
+    }
 
     const Image* frame(std::uint64_t asset, double width, double height, std::optional<AnimationPhase> phase,
                        double seconds, std::uint64_t place, std::uint64_t* selected = nullptr) const {

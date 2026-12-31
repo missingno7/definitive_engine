@@ -4,6 +4,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(definitive_hash STATIC src/sha256.cpp)
 add_library(def::hash ALIAS definitive_hash)
+set_target_properties(definitive_hash PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_features(definitive_hash PRIVATE cxx_std_20)
 target_include_directories(definitive_hash PUBLIC include)
 
