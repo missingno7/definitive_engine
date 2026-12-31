@@ -162,6 +162,9 @@ def licenses(cfg, ttf, sdl_license):
     files["NOTICE.txt"] = ENGINE / "NOTICE.txt"
     for name in cfg.get("notices", []):
         files["licenses/" + Path(name).name] = source(cfg["root"], name)
+    if "licence" in cfg:
+        name = cfg["licence"]["notice"]
+        files["licenses/" + Path(name).name] = source(cfg["root"], name)
     if ttf:
         files.update(entries(ENGINE / "assets/fonts", ("BarlowCondensed-SemiBold.ttf", "OFL.txt")))
         files["licenses/SDL_ttf.txt"] = ttf / "LICENSE.txt"
@@ -171,6 +174,83 @@ def licenses(cfg, ttf, sdl_license):
         for name in ("CMakeLists.txt", "README.md", "LICENSE", "chip.c", "chip.h", "opl3.c", "opl3.h"):
             files["licenses/nuked-opl3/" + name] = folder / name
     return files
+
+
+def licence_report(cfg, files, components, extra=()):
+    payload = set(files) | set(extra)
+    covered = set()
+    report = [f"{cfg['name']} {cfg['version']} - package licences", ""]
+    for title, terms, texts, items in components:
+        for name in texts:
+            path = files.get(name)
+            if not path or not path.is_file() or path.is_symlink() or not path.stat().st_size:
+                raise ValueError(f"{title} needs the licence text {name}")
+        items = sorted(set(items) & payload)
+        report.extend([title, f"  Terms: {terms}", f"  Texts: {', '.join(texts)}",
+                       *(f"  {item}" for item in items), ""])
+        covered.update(items)
+        covered.update(texts)
+
+    libraries = {name for name in payload if re.search(r"\.(?:so(?:\.\d+)*|dll|dylib|exe|a|lib)$", name, re.I)}
+    if libraries - covered:
+        raise ValueError("Missing licence mapping for: " + ", ".join(sorted(libraries - covered)))
+    report.extend(["Other payload and package records:", *(f"  {item}" for item in sorted(payload - covered)), ""])
+    return "\n".join(report)
+
+
+def licence_manifest(cfg, files, work, ttf, android=False, extra=()):
+    """List component terms and the exact payload covered by each notice."""
+    assets = "assets/" if android else ""
+    payload = set(files) | set(extra)
+    components = []
+
+    def component(title, terms, notices, items):
+        components.append((title, terms, [assets + name for name in notices], items))
+
+    def named(*names):
+        return {name for name in payload if PurePosixPath(name).name in names}
+
+    if "licence" not in cfg:
+        raise ValueError("The package description needs licence terms and a client notice")
+    client = named("libmain.so") if android else named(cfg["desktop"]["exe"])
+    project = cfg["licence"]
+    project_notice = "licenses/" + PurePosixPath(project["notice"]).name
+    component(cfg["name"], project["terms"], [project_notice], client)
+    glue = named("classes.dex") if android else set()
+    component("Definitive Engine", "MIT", ["licenses/Definitive-Engine.txt", "NOTICE.txt"], client | glue)
+    component("SDL3", "zlib", ["licenses/SDL3.txt"], named("libSDL3.so", "SDL3.dll") | glue)
+    if ttf:
+        ttf_binary = named("libSDL3_ttf.so", "SDL3_ttf.dll") or client
+        component("SDL_ttf", "zlib", ["licenses/SDL_ttf.txt"], ttf_binary)
+        component("FreeType", "FreeType Project License", ["licenses/FTL.txt"], ttf_binary)
+        component("Barlow Condensed", "SIL Open Font License 1.1", ["OFL.txt"],
+                  named("BarlowCondensed-SemiBold.ttf"))
+        if not android:
+            component("HarfBuzz", "Old MIT", ["licenses/harfbuzz/COPYING"], ttf_binary)
+    chip = named("lib" + CHIP + ".so", CHIP + ".dll", "lib" + CHIP + ".dll")
+    if chip:
+        component("Definitive Nuked OPL3", "LGPL 2.1 or later", ["licenses/nuked-opl3/LICENSE"],
+                  chip | {name for name in payload if name.startswith(assets + "licenses/nuked-opl3/")})
+    for item in project.get("components", []):
+        component(item["name"], item["terms"], ["licenses/" + PurePosixPath(item["notice"]).name], client)
+    if android:
+        component("Android NDK toolchain runtimes", "See the bundled LLVM and runtime notices",
+                  ["licenses/Android-NDK.txt"], client)
+    else:
+        component("GCC runtime", "GPLv3 with the GCC Runtime Library Exception",
+                  ["licenses/gcc-libs/COPYING3", "licenses/gcc-libs/COPYING.RUNTIME"], client)
+        component("MinGW-w64 runtime", "See the bundled runtime licensing terms",
+                  ["licenses/crt/COPYING.MinGW-w64-runtime.txt"], client)
+        pack = cfg["desktop"].get("authored_pack")
+        if pack:
+            art = {name for name in payload if name.startswith(pack["prefix"] + "/")}
+            if art:
+                component("Authored artwork", pack["terms"], [project_notice], art)
+
+    name = assets + "licenses/PACKAGE-LICENSES.txt"
+    path = work / "PACKAGE-LICENSES.txt"
+    path.write_text(licence_report(cfg, files, components, {*extra, name}), encoding="utf-8")
+    files[name] = path
 
 
 def store_bytes(path, data):
@@ -251,6 +331,31 @@ def verify_zip(archive, expected, signed=False):
             raise ValueError("Archive content differs from the package manifest")
 
 
+def staged_licence_report(cfg, files, extra):
+    naming = cfg["release_licence"]
+    exe = PurePosixPath(cfg["desktop"]["exe"])
+
+    def named(*names):
+        return {name for name in files if PurePosixPath(name).name in names}
+
+    def notice(name):
+        matching = {item for item in files if item.endswith("/" + naming["directory"] + "/" + name)
+                    or item == naming["directory"] + "/" + name}
+        if len(matching) != 1:
+            raise ValueError(f"Expected one staged licence text {name}")
+        return matching.pop()
+
+    client = named(exe.name, exe.stem)
+    software = [notice(naming["client"]), notice(naming["third_party"])]
+    components = [
+        (cfg["name"], cfg["licence"]["terms"], software, client),
+        ("Definitive Engine and linked runtimes", "See the engine and runtime terms in the release notices",
+         software, client),
+        ("SDL3", "zlib", [notice(naming["sdl"])], named("SDL3.dll", "libSDL3.so.0")),
+    ]
+    return licence_report(cfg, files, components, extra)
+
+
 def staged_archive(cfg, args, build):
     root = args.stage
     layouts = cfg.get("release_layouts", {})
@@ -281,11 +386,23 @@ def staged_archive(cfg, args, build):
         path = source(root, name)
         if not path.is_symlink() or path.readlink().as_posix() != target:
             raise ValueError(f"Unexpected staged link: {name}")
+    prefix = root.name + "/" if args.out and layout.get("include_stage", True) else ""
+    listing = args.licence_list
+    report = None
+    if "release_licence" in cfg:
+        report = staged_licence_report(cfg, {prefix + name: source(root, name) for name in wanted}, links)
+        if args.out and listing is None:
+            listing = args.out.with_name(args.out.name + ".licences.txt")
+    elif listing:
+        raise ValueError("The release description has no staged licence mapping")
+    if listing and (listing == args.out or listing.is_relative_to(root)):
+        raise ValueError("The licence list must be separate from the archive and stage")
     if not args.out:
+        if listing and report:
+            store_bytes(listing, report.encode("utf-8"))
         return
     if links:
         raise ValueError("Linked layouts must use their platform's archive format")
-    prefix = root.name + "/" if layout.get("include_stage", True) else ""
     output = args.out
     dirs = sorted({parent.as_posix() for name in wanted for parent in PurePosixPath(name).parents
                    if parent != PurePosixPath(".")})
@@ -311,6 +428,8 @@ def staged_archive(cfg, args, build):
                     raise ValueError("Archive content differs from the package manifest")
         else:
             raise ValueError("Expected a .zip or .tar.gz output")
+        if listing and report:
+            store_bytes(listing, report.encode("utf-8"))
         archive.replace(output)
 
 
@@ -479,6 +598,7 @@ def apk(cfg, args, build):
         sdk = build / "sdl3-3.4.16"
         jar, notice = read_aars(args.sdl, sdk)
         files = {"assets/" + name: path for name, path in licenses(cfg, ttf, notice).items()}
+        files["assets/licenses/Android-NDK.txt"] = ndk_bin.parents[2] / "NOTICE.toolchain"
         for abi in abis:
             native = build / abi
             native_build(cfg, args, native, cmake, sdk / "lib/cmake/SDL3", ttf, abi)
@@ -512,6 +632,7 @@ def apk(cfg, args, build):
             compiled = sorted(work.glob("*.flat"))
         run(aapt, "link", "-I", platform, "--manifest", work / "AndroidManifest.xml", "-o", unsigned, *compiled)
         with ZipFile(unsigned, "a") as z:
+            licence_manifest(cfg, files, work, ttf, android=True, extra=z.namelist())
             expected = set(z.namelist()) | files.keys()
             write_entries(z, files, cfg)
         aligned = work / "aligned.apk"
@@ -592,18 +713,21 @@ def desktop(cfg, args, build):
         files["SDL3_ttf.dll"] = args.ttf_dir / "SDL3_ttf.dll"
     files["SDL3.dll"] = args.sdl_dir.parents[2] / "bin/SDL3.dll"
     gcc = shutil.which("gcc")
-    if options.get("runtime_licenses"):
-        if not gcc:
-            raise ValueError("Put the MinGW compiler on PATH for its runtime licences")
-        notice_root = Path(gcc).parent.parent / "share/licenses"
-        for name in options["runtime_licenses"]:
-            files["licenses/" + name] = source(notice_root, name)
+    if not gcc:
+        raise ValueError("Put the MinGW compiler on PATH for its runtime licences")
+    notice_root = Path(gcc).parent.parent / "share/licenses"
+    runtime_notices = ["gcc-libs/COPYING.RUNTIME", "gcc-libs/COPYING3", "crt/COPYING.MinGW-w64-runtime.txt"]
+    if ttf:
+        runtime_notices.append("harfbuzz/COPYING")
+    for name in runtime_notices:
+        files["licenses/" + name] = source(notice_root, name)
     folder = options["folder"]
     stem = options.get("archive", folder)
     output = build / f"{stem}-{cfg['version']}-windows-x64.zip"
     with tempfile.TemporaryDirectory(dir=build) as temp:
         work = Path(temp)
         archive = work / output.name
+        licence_manifest(cfg, files, work, ttf)
         strip = shutil.which("strip")
         if strip is None:
             raise ValueError("Put the MinGW strip tool on PATH")
@@ -678,6 +802,7 @@ def main():
     parser.add_argument("--stage", type=lambda p: Path(p).resolve())
     parser.add_argument("--layout")
     parser.add_argument("--out", type=lambda p: Path(p).resolve())
+    parser.add_argument("--licence-list", type=lambda p: Path(p).resolve(), help="Write the staged licence inventory separately")
     args = parser.parse_args()
     cfg = read_game(args.description)
     if args.application_id:

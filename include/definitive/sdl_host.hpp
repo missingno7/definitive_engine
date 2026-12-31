@@ -46,6 +46,11 @@ inline AppEvent app_event(Uint32 type) {
     }
 }
 namespace detail {
+inline bool android_fullscreen() {
+    const auto* driver = SDL_GetCurrentVideoDriver();
+    return driver && std::string_view(driver) == "android";
+}
+
 // Measure only the blocking present call. A slow simulation, compilation of a
 // new texture or a single window resize must not change the pacing policy.
 struct PresentWaits {
@@ -66,6 +71,9 @@ class Display {
 
 public:
     Display(const char* title, int w, int h, int min_w, int min_h, bool vsync, SDL_WindowFlags flags = 0) {
+        // SDL owns the Android system bar style and follows the window's fullscreen flag.
+        if (detail::android_fullscreen())
+            flags |= SDL_WINDOW_FULLSCREEN;
         window_.reset(
             SDL_CreateWindow(title, w, h, flags | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY));
         if (!window_)
@@ -126,6 +134,8 @@ public:
         return true;
     }
     static bool fullscreen(SDL_Window* window, bool on) {
+        if (detail::android_fullscreen())
+            on = true;
         if (on)
             configure_display(window);
         return SDL_SetWindowFullscreen(window, on);

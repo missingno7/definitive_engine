@@ -67,6 +67,17 @@ and check the finished archive. Neither package accepts a data directory.
 Pre2's Windows and Linux release scripts still supply their GitHub workflows.
 The portable, macOS, web, Vita and Switch jobs retain their existing entry points.
 
+Run each APK or desktop package command a second time in the same build
+directory. Reserve `--clean` for the first pass. The second pass exercises
+the native cache and the APK dependency check for each ABI.
+
+The APK includes `assets/licenses/PACKAGE-LICENSES.txt`. The Windows ZIP
+includes `licenses/PACKAGE-LICENSES.txt` under its game directory. The lists
+come from the game description and the actual staged files. Each shipped
+native library must have a listed component and its licence text. The
+stage packager can write the inventory alongside the legacy Pre2 releases.
+The published pin keeps the original package entries and notices.
+
 ## Package comparison
 
 | Android build | Verified library names | Notice changes from the previous APK |
@@ -198,38 +209,33 @@ proposal. The import stanza describes the existing game data layout.
   Android external app path and SDL preferences on device. Keep CD tracks,
   movies and game archives in player storage.
 
-## Pre2 release integration patch
+## Pre2 release integration
 
-`pre2/build-device/pre2-release-packaging.patch` delegates release archive
-assembly, SDL licence staging and the staged-file checks to the engine.
-The workflow keeps the existing Windows ZIP, Linux tarball, AppImage and
-PortMaster names and layouts. AppImage still uses its existing squashfs step.
+The Release workflow and the Linux jobs in Platforms pin the published
+packager at `c1887bbbfe91556079f48193eb48a12ec442a664`. The archive names
+and staged layouts carry forward. The native engine pin stays independent.
 
-Before trying the patch in Actions, publish the engine revision containing
-`stage-archive` and set `DEFINITIVE_PACKAGER_REF` to that revision. Run
-Release and Platforms, compare entry paths, modes and notices, and check
-the AppImage and PortMaster outputs on the two Linux architectures.
-
-The shared tool reproduced the file paths and bytes of the earlier Windows
-ZIP and Linux tarball from their stages. The PortMaster ZIP matched its
-allowlist, including directory entries. The AppImage stage and its icon
-link passed validation. An unexpected staged file was rejected. The patch
-passes `git apply --check`.
+The Windows equivalent ran locally with MinGW CMake and the published
+packager. The icon, DLL closure, repeated ZIP payload, and dummy-driver
+startup passed. Windows Bash and WSL were blocked by the sandbox. The same
+published packager verified an existing Linux tarball's file bytes, the
+AppImage stage and icon link, and the PortMaster ZIP. The Linux native build,
+SquashFS assembly and Linux execution still need the Actions matrix.
 
 ## Player build sizes
 
-| Game | Player package | Package KiB (before → after where comparable) | Uncompressed binaries KiB | Client LTO | Shipped symbols |
+| Game | Player package | Package KiB | Uncompressed binaries KiB | Client LTO | Shipped symbols |
 | --- | --- | ---: | --- | --- | --- |
-| Vlak | APK | 20,725.1 → 3,149.1 | armeabi-v7a main 769.9, SDL3 1,669.6, SDL_ttf 553.1 | On | Stripped |
-| Vlak | Windows ZIP | 4,214.8 → 3,324.7 | x64 main 1,332.5, SDL3 3,728.5, SDL_ttf 2,388.5 | On | Stripped |
-| UGH! | APK | 35,393.7 → 7,653.7 | arm64-v8a main 1,978.5, SDL3 2,325.7, OPL3 21.8<br>armeabi-v7a main 1,484.1, SDL3 1,669.6, OPL3 20.8 | On | Stripped |
-| UGH! | Windows ZIP | 3,194.2 → 2,428.7 | x64 main 2,045.0, SDL3 3,728.5, OPL3 45.0 | On | Stripped |
-| Overkill | APK | 27,733.8 → 3,513.8 | armeabi-v7a main 1,068.5, SDL3 1,669.6, SDL_ttf 553.1, OPL3 20.6 | On | Stripped |
-| Overkill | Windows ZIP | 4,538.0 → 3,572.3 | x64 main 1,717.5, SDL3 3,728.5, SDL_ttf 2,388.5, OPL3 41.5 | On | Stripped |
-| Aladdin | APK | 6,389.0 | arm64-v8a main 1,375.7, SDL3 2,325.7<br>armeabi-v7a main 923.0, SDL3 1,669.6 | On | Stripped |
-| Aladdin | Windows ZIP | 3,343.8 → 2,405.0 | x64 main 1,993.0, SDL3 3,728.5 | On | Stripped |
-| Pre2 | APK | 32,785.3 → 3,713.3 | arm64-v8a main 1,285.6, SDL3 2,325.7 | On | Stripped |
-| Pre2 | APK (tablet ID) | 31,133.6 → 3,249.6 | armeabi-v7a main 1,431.0, SDL3 1,669.6 | On | Stripped |
-| Pre2 | Windows ZIP | 3,289.3 → 2,427.2 | x64 main 2,100.5, SDL3 3,728.5 | On | Stripped |
-| Dave | APK | 8,025.4 | arm64-v8a main 1,490.4, SDL3 2,325.7, SDL_ttf 795.3<br>armeabi-v7a main 1,005.1, SDL3 1,669.6, SDL_ttf 553.1 | On | Stripped |
-| Dave | Windows ZIP | 5,142.8 | x64 main 1,733.5, SDL3 3,728.5, SDL_ttf 2,388.5 | On | Stripped |
+| Dave | Windows ZIP | 5,150.2 | x64 main 1,748.5, SDL3 3,728.5, SDL_ttf 2,388.5 | On | Stripped |
+| Dave | APK | 8,109.5 | arm64-v8a main 1,499.3, SDL3 2,325.7, SDL_ttf 795.3<br>armeabi-v7a main 1,012.5, SDL3 1,669.6, SDL_ttf 553.1 | On | Stripped |
+| Vlak | Windows ZIP | 3,350.3 | x64 main 1,334.0, SDL3 3,728.5, SDL_ttf 2,388.5 | On | Stripped |
+| Vlak | APK | 3,245.3 | armeabi-v7a main 771.6, SDL3 1,669.6, SDL_ttf 553.1 | On | Stripped |
+| UGH! | Windows ZIP | 2,446.4 | x64 main 2,046.0, SDL3 3,728.5, OPL3 45.0 | On | Stripped |
+| UGH! | APK | 7,737.8 | arm64-v8a main 1,978.6, SDL3 2,325.7, OPL3 21.8<br>armeabi-v7a main 1,484.4, SDL3 1,669.6, OPL3 20.8 | On | Stripped |
+| Overkill | Windows ZIP | 3,609.3 | x64 main 1,754.0, SDL3 3,728.5, SDL_ttf 2,388.5, OPL3 45.0 | On | Stripped |
+| Overkill | APK | 3,666.0 | armeabi-v7a main 1,141.9, SDL3 1,669.6, SDL_ttf 553.1, OPL3 20.6 | On | Stripped |
+| Aladdin | Windows ZIP | 2,422.6 | x64 main 1,993.0, SDL3 3,728.5 | On | Stripped |
+| Aladdin | APK | 6,485.1 | arm64-v8a main 1,375.9, SDL3 2,325.7<br>armeabi-v7a main 923.1, SDL3 1,669.6 | On | Stripped |
+| Pre2 | Windows ZIP | 2,418.1 | x64 main 2,044.0, SDL3 3,728.5 | On | Stripped |
+| Pre2 | APK | 3,757.4 | arm64-v8a main 1,232.8, SDL3 2,325.7 | On | Stripped |
+| Pre2 | APK (tablet ID) | 3,305.7 | armeabi-v7a main 1,389.6, SDL3 1,669.6 | On | Stripped |
