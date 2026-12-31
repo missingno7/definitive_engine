@@ -4,6 +4,7 @@
 #include "menu_input.hpp"
 #include "settings_rows.hpp"
 #include "ui_canvas.hpp"
+#include <initializer_list>
 
 namespace def {
 namespace dialog_colour {
@@ -94,5 +95,47 @@ private:
     std::vector<Box> tabs_;
     std::vector<MenuPage> pages_;
     std::vector<UiDraw> drawing_;
+};
+
+// A single sheet of actions, with the same layout for drawing and hit testing.
+template<class Action>
+class ActionMenu : public Menu {
+public:
+    struct Row { std::string_view label; Action action; bool available = true; };
+
+    void open(std::initializer_list<Row> rows, Action back) {
+        back_ = back;
+        actions_.clear();
+        MenuPage page{"", {}};
+        for (const auto& row : rows) {
+            if (!row.available) continue;
+            actions_.push_back(row.action);
+            page.rows.push_back({MenuRowKind::action, std::string(row.label)});
+        }
+        pages({std::move(page)});
+        Menu::open(0);
+    }
+    int item() const { return row(); }
+    int item_count() const { return static_cast<int>(actions_.size()); }
+    Action item_at(int index) const { return actions_[index]; }
+    Action command(MenuCommand input) {
+        const auto result = Menu::command(input);
+        return result.kind == Kind::close ? back_ : action(result);
+    }
+    Action tap(int x, int y) { return action(Menu::tap(x, y)); }
+    void draw(Canvas8& canvas, int width, bool touch, double pixels_per_mm = 0) {
+        const Box output{0, 0, canvas.width(), canvas.height()};
+        layout(output, {.row_height = touch ? 26 : 16, .max_width = width, .footer_rows = 0,
+                        .list = true, .outside_closes = false, .row_gap = touch ? 8 : 4,
+                        .list_margin = 16, .pixels_per_mm = pixels_per_mm, .touch = touch});
+        canvas.paint(Menu::draw(output, "PAUSED"));
+    }
+
+private:
+    Action action(Result result) const {
+        return result.kind == Kind::activate ? item_at(item()) : Action{};
+    }
+    std::vector<Action> actions_;
+    Action back_{};
 };
 } // namespace def

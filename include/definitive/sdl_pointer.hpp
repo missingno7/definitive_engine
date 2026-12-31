@@ -1,5 +1,6 @@
 #pragma once
 // Optional SDL3 host adapter. No SDL dependency for the engine library.
+#include "touch.hpp"
 #include <SDL3/SDL.h>
 #include <cmath>
 #include <optional>
@@ -28,18 +29,12 @@ inline bool screen_contact(SDL_TouchID id) {
     return type == SDL_TOUCH_DEVICE_DIRECT || type == SDL_TOUCH_DEVICE_INVALID;
 }
 
-enum class Phase { down, move, up, cancel };
+using Phase = PointerPhase;
+using def::PointerSample;
 struct Pointer {
     Phase phase;
     Uint64 id;
     int x, y;
-    bool finger;
-};
-
-struct PointerSample {
-    Phase phase;
-    Uint64 id;
-    float x, y;
     bool finger;
 };
 

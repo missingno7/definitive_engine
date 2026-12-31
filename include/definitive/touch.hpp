@@ -5,6 +5,16 @@
 
 namespace def {
 
+enum class PointerPhase { down, move, up, cancel };
+
+struct PointerSample {
+    using Phase = PointerPhase;
+    Phase phase = Phase::down;
+    std::uint64_t id{};
+    float x{}, y{};
+    bool finger{};
+};
+
 // Own one active pointer gesture. Hosts keep the gesture owner across move and
 // release events so another finger cannot complete or cancel the first one.
 class PointerCapture {

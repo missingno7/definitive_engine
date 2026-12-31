@@ -3,6 +3,10 @@
 #include <definitive/settings_rows.hpp>
 
 namespace def {
+constexpr std::uint32_t argb(std::uint32_t rgb, std::uint32_t alpha = 255) {
+    return (alpha << 24) | (rgb & 0xFFFFFFu);
+}
+
 // Fixed 8x8 cell layout with one output per instance. A bitmap font must
 // outlive the canvas. With no font, record commands for a scalable backend.
 class Canvas8 {

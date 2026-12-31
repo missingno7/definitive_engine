@@ -1,8 +1,76 @@
 #pragma once
 #include "settings_file.hpp"
+#include "setting_fields.hpp"
 #include <span>
 
 namespace def {
+// Document hooks are limited to the caller's saved schema and legacy fields.
+template<class Document, class Id, class Field, std::size_t N, class Legacy, class Finish>
+bool parse_settings_document(std::string_view text, const decltype(Document::values)& defaults,
+                             Document& out, std::vector<std::string>& warnings, int current_version,
+                             const Field (&fields)[N], Legacy legacy, Finish finish) {
+    out = Document{};
+    out.values = defaults;
+    auto parsed = parse_settings_json(text);
+    if (!parsed.warning.empty()) {
+        warnings.push_back(std::move(parsed.warning));
+        out.keep_file = true;
+        return false;
+    }
+    double version = 1;
+    for (const auto& member : parsed.members) {
+        Id id{};
+        if (member.key == "version") {
+            double value{};
+            if (member.kind != JsonKind::number || !parse_setting_number(member.scalar(), value) ||
+                value != std::floor(value) || value < 1) {
+                warnings.push_back("settings: invalid version; ignored");
+            } else if (value > current_version) {
+                warnings.push_back("settings: the file was written by a newer version; changes apply to this run only");
+                out.keep_file = true;
+            }
+            if (member.kind == JsonKind::number && value >= 1) version = value;
+        } else if (legacy(out, member)) {
+            continue;
+        } else if (find_setting_field(fields, member.key, id) && member.key == setting_key(id)) {
+            const auto index = static_cast<std::size_t>(id);
+            if (member.kind != fields[index].number.json_kind() || !set_setting(out.values, id, member.scalar())) {
+                copy_setting(out.values, defaults, id);
+                warnings.push_back("settings: invalid value for " + member.key + "; using the default");
+            } else if constexpr (requires { out.stored; }) {
+                out.stored[index] = true;
+            }
+        } else {
+            preserve_json_member(out.unknown, member);
+        }
+    }
+    finish(out, defaults, version);
+    return true;
+}
+
+template<class Id, class Document, class Field, std::size_t N>
+std::string serialize_settings_document(const Document& doc, int version, const Field (&fields)[N]) {
+    SettingsJsonWriter writer(version);
+    for (std::size_t i = 0; i < N; ++i) {
+        if constexpr (requires { doc.stored; })
+            if (!doc.stored[i]) continue;
+        writer.add(fields[i].key, setting_text(doc.values, static_cast<Id>(i)), fields[i].number.quoted());
+    }
+    for (const auto& member : doc.unknown) writer.add_raw(member.raw_key, member.raw_value);
+    return std::move(writer).finish();
+}
+
+template<class Document>
+SettingsLoad load_settings_document(const std::filesystem::path& path, const decltype(Document::values)& defaults,
+                                   Document& document, std::vector<std::string>& warnings) {
+    document = Document{};
+    document.values = defaults;
+    const auto status = SettingsFile(path, kSettingsMaxBytes).load(
+        [&](std::string_view text) { return parse_settings(text, defaults, document, warnings); }, warnings);
+    if (status == SettingsLoad::invalid || status == SettingsLoad::io_error) document.keep_file = true;
+    return status;
+}
+
 // A settings document supplies values, its preservation flag, and optionally
 // a field mask for formats that store only the player's explicit choices.
 // The game's existing codec is found in the document and field types' namespace.
