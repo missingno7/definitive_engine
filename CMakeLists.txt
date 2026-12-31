@@ -14,6 +14,11 @@ function(def_audio target)
     target_link_libraries(${target} PRIVATE def::engine SDL3::SDL3)
 endfunction()
 
+function(def_run_log target)
+    target_sources(${target} PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/src/sdl_run_log.cpp")
+    target_link_libraries(${target} PRIVATE def::engine SDL3::SDL3)
+endfunction()
+
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     include(CTest)
     option(DEF_BUILD_SDL "Build the SDL3 asset demo" OFF)
