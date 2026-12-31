@@ -12,6 +12,7 @@ import android.os.Process;
 import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.window.OnBackInvokedCallback;
@@ -103,6 +104,16 @@ public final class GameActivity extends SDLActivity {
         else super.dispatchKeyEvent(event);
     }
 
+    // Before Android 11 the window's frame keeps the space it gave the status bar
+    // in its first layout, and the game's surface starts below it.
+    private void fillWindow() {
+        getWindow().setBackgroundDrawableResource(android.R.color.black);
+        View frame = ((ViewGroup) getWindow().getDecorView()).getChildAt(0);
+        if (frame == null) return;
+        frame.setFitsSystemWindows(false);
+        frame.setPadding(0, 0, 0, 0);
+    }
+
     @SuppressWarnings("deprecation")
     private void hideBars() {
         if (Build.VERSION.SDK_INT >= 30) {
@@ -113,6 +124,7 @@ public final class GameActivity extends SDLActivity {
                 controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
             }
         } else {
+            fillWindow();
             getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
