@@ -68,6 +68,39 @@ place in a repeating pattern. Coordinates are zero-based; put the most
 specific variants first. The first matching rule supplies the painted PNG
 and unmatched cells use the entry's main image or their faithful art.
 
+### Terrain maps
+
+Start with the tile entries and groups above. A map can also use a root
+`terrain` object with `cellSize`, `fromRow` and `toRow`. Rows count from the
+top. The range is inclusive. Resolution follows this order.
+
+1. `structures` maps an art slot name to a `pattern`. Write space-separated
+   cells from top to bottom and use `\n` between rows. A cell can be a tile
+   name, `@group`, `*` for any occupied cell, `.` for an empty cell or `_`
+   to ignore it. `mirror: true` also tries the horizontal mirror. The slot
+   covers the pattern's logical rectangle. The resolver draws only cells
+   claimed by the pattern.
+2. `regions` maps a tile group to a `surface` art slot and optional `border`
+   slot. The surface repeats in map coordinates and uses one animation clock
+   across the region. The border is a strip of 16 one-cell frames. Each index
+   is a bit mask of exposed edges in north, east, south, west order. The
+   optional `fringe` names a subgroup drawn faintly along with the same
+   surface.
+3. A matching connection in the tile's `variants` supplies the cell art.
+4. The tile's main image supplies the cell art. The original fills missing
+   art.
+
+Order overlapping rules from most specific to least specific. Later pack
+layers take priority within each rule type. A changed cell in a placed
+structure resolves again immediately. Unchanged cells of that placement
+keep their part of the picture until the map is reloaded.
+
+An item can specify `light` with logical offsets `x`, `y`, `reach` from 1 to
+64, six-digit `rgb`, `opacity` and optional `flicker` from 0 to 100. The
+client can submit it as a 2D light at the item's position. `shadowHeight`
+gives the client a logical height for a soft ground shadow. These fields can
+accompany the faithful image. The client decides when and where to draw them.
+
 An item can contain a `glow` object with logical `x` and `y` offsets from
 its top left, `radius` from 1 to 32, a six-digit `rgb` value and `opacity`
 from 1 to 255. Dave draws the glow over the playfield, clipped to the
@@ -117,6 +150,13 @@ sprites, clips and whole extents and to apply pack clocks, tile variants and
 glows. Supply the game's published scene and an optional tile-neighbour lookup.
 Dave and Overkill both use this binder.
 
+For terrain, supply `def::TerrainResolver` with the published, top-down
+map of tile bindings. Publish zero for empty, a new epoch on reload, and a
+new revision for cell edits. The resolver revisits affected placements,
+changed cells and adjoining connection rules. `def::sdl::TerrainPicture`
+draws the selected art against a client-supplied strip of world scanlines.
+The client owns its collision data and its definition of a solid cell.
+
 Keep the loaded data on the presentation side. The rules continue to emit
 their normal asset keys and sound events. Classic indexed effects and native
 timing remain in the faithful renderer and driver. In particular, rendering
@@ -134,7 +174,7 @@ Dave runs these checks in `sdl_pack_round_trip`.
 
 | Game | Declarations and binding work |
 | --- | --- |
-| Overkill | Flight objects, hull and exhaust clips, the beam extent and PC speaker cues use the named pack. Declare the terrain, cockpit, front-end art and AdLib music next. Keep the evaluated compositions and the exact chip timeline as test references. |
+| Overkill | Flight objects, hull and exhaust clips, the beam extent, terrain and PC speaker cues use the named pack. Declare the cockpit, front-end art and AdLib music next. Keep the evaluated compositions and the exact chip timeline as test references. |
 | Prehistorik 2 | Declare decoded art, the object and level tiles, character and enemy poses, room layers, text, instruments, effects and music cues. Carry the original palette and its updates into the live bindings. Export the sounds from the faithful mixer at its own clock and compare the block timeline. |
 | Aladdin | Declare level and parallax graphics, animation poses and parts, fixed screens and fonts. Declare the FM, PSG and DAC sound bindings after sequencer decisions. Use digital and analog captures to check the faithful export path. |
 | UGH! | Declare the helicopter and occupants, level tiles, hazards, panels and text. Publish original sound effects and music at their presentation events and verify with the existing SDL playback path. |

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pack.hpp"
+#include "pack_terrain.hpp"
 #include "sdl_scene.hpp"
 
 namespace def::sdl {
@@ -61,7 +62,7 @@ public:
             const auto cell = cell_for(obj.id.slot);
             if (!cell)
                 continue;
-            const auto selected = pack_tile_variant(*item, cell->column, cell->row, cell->neighbors);
+            const auto selected = TerrainResolver::connection(*item, cell->column, cell->row, cell->neighbors);
             if (!selected)
                 continue;
             const auto identity = std::pair{obj.asset, *selected};

@@ -36,6 +36,11 @@ struct PackGlow {
     std::shared_ptr<const Image> image;
 };
 
+struct PackLight {
+    int x{}, y{}, reach{}, flicker{};
+    Color color;
+};
+
 struct PackItem {
     std::string name;
     PackKind kind = PackKind::image;
@@ -49,6 +54,8 @@ struct PackItem {
     std::vector<std::shared_ptr<const Image>> frames;
     std::vector<PackTileVariant> tile_variants;
     std::optional<PackGlow> glow;
+    std::optional<PackLight> light;
+    int shadow_height{};
     PackSound sound;
 };
 
@@ -75,11 +82,36 @@ struct PackEntryCheck {
     bool original_pixels = false;
 };
 
+struct PackTerrainStructure {
+    struct Cell {
+        std::set<std::uint64_t> tiles;
+        enum Match { ignore, empty, occupied, named } match = ignore;
+    };
+    std::uint64_t image{};
+    int width{}, height{};
+    bool mirror{};
+    std::vector<Cell> cells;
+};
+
+struct PackTerrainRegion {
+    std::set<std::uint64_t> tiles;
+    std::uint64_t surface{};
+    std::optional<std::uint64_t> border;
+    std::set<std::uint64_t> fringe;
+};
+
+struct PackTerrain {
+    int cell_size = 16, from_row = 0, to_row = 65535;
+    std::vector<PackTerrainStructure> structures;
+    std::vector<PackTerrainRegion> regions;
+};
+
 struct PackLayer {
     std::map<std::uint64_t, PackItem> replacements;
     std::set<std::uint64_t> faithful;
     std::vector<PackEntryCheck> checks;
     bool contains_original_art = false;
+    std::optional<PackTerrain> terrain;
 };
 
 // An indexed file stores one palette index in each grayscale pixel and
@@ -89,8 +121,6 @@ PackLayer load_pack(const PackCatalog& base, const std::filesystem::path& direct
                     const PackImageReader& read_image);
 const PackItem* pack_replacement(std::span<const PackLayer> layers, std::uint64_t binding);
 std::optional<AnimationPhase> pack_animation(const PackItem& item, double seconds, std::uint64_t place);
-std::optional<std::size_t> pack_tile_variant(const PackItem& item, int column, int row,
-    const std::array<std::optional<std::uint64_t>, 4>& neighbors);
 void report_pack(std::ostream& out, const PackLayer& layer);
 
 struct PackPreview {

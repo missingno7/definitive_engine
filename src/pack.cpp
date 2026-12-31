@@ -6,6 +6,7 @@
 #include <bit>
 #include <charconv>
 #include <fstream>
+#include <sstream>
 #include <set>
 #include <stdexcept>
 
@@ -296,8 +297,10 @@ TileGroups tile_groups(const PackCatalog& catalog, const Fields& manifest) {
     return groups;
 }
 
+using VariantImages = std::map<fs::path, std::shared_ptr<const Image>>;
+
 void load_variants(PackItem& item, const Fields& fields, const TileGroups& groups, const fs::path& dir,
-                   const PackImageReader& read_image, std::size_t& total_pixels) {
+                   const PackImageReader& read_image, std::size_t& total_pixels, VariantImages& images) {
     if (item.kind != PackKind::tile)
         throw std::runtime_error("variant rules require a tile");
     const Fields variants(fields.require("variants", JsonKind::compound));
@@ -326,16 +329,119 @@ void load_variants(PackItem& item, const Fields& fields, const TileGroups& group
         if (variant.repeat_x < 1 || variant.repeat_x > 1024 || variant.repeat_y < 1 || variant.repeat_y > 1024 ||
             variant.column < 0 || variant.column >= variant.repeat_x || variant.row < 0 || variant.row >= variant.repeat_y)
             throw std::runtime_error("invalid tile variant position");
-        int width = 0, height = 0;
-        auto pixels = read_image(local_file(dir, std::string(rule.require("file", JsonKind::string)), ".png"), width, height);
-        const int scale = width / item.width;
-        if (scale < 1 || scale > 8 || width != item.width * scale || height != item.height * scale ||
-            pixels.size() != std::size_t(width) * height || pixels.size() > pixel_budget - total_pixels)
+        const auto file = local_file(dir, std::string(rule.require("file", JsonKind::string)), ".png");
+        const auto valid_size = [&](int width, int height) {
+            const int scale = width / item.width;
+            return scale >= 1 && scale <= 8 && width == item.width * scale && height == item.height * scale;
+        };
+        const auto cached = images.find(file);
+        if (cached != images.end()) {
+            variant.image = cached->second;
+        } else {
+            int width = 0, height = 0;
+            auto pixels = read_image(file, width, height);
+            if (!valid_size(width, height) || pixels.size() != std::size_t(width) * height ||
+                pixels.size() > pixel_budget - total_pixels)
+                throw std::runtime_error("invalid tile variant image size");
+            total_pixels += pixels.size();
+            variant.image = std::make_shared<Image>(width, height, std::move(pixels));
+            images.emplace(file, variant.image);
+        }
+        if (!valid_size(variant.image->width(), variant.image->height()))
             throw std::runtime_error("invalid tile variant image size");
-        total_pixels += pixels.size();
-        variant.image = std::make_shared<Image>(width, height, std::move(pixels));
         item.tile_variants.push_back(std::move(variant));
     }
+}
+
+PackTerrain load_terrain(const Fields& manifest, const PackCatalog& catalog, const TileGroups& groups) {
+    const Fields spec(manifest.require("terrain", JsonKind::compound));
+    PackTerrain terrain;
+    terrain.cell_size = spec.number("cellSize", 16);
+    terrain.from_row = spec.number("fromRow");
+    terrain.to_row = spec.number("toRow", 65535);
+    if (terrain.cell_size < 1 || terrain.cell_size > 128 || terrain.from_row < 0 ||
+        terrain.to_row < terrain.from_row || terrain.to_row > 65535)
+        throw std::runtime_error("invalid terrain cell size or row range");
+    const auto find = [&](std::string_view name) -> const PackItem& {
+        const auto* item = catalog.find(name);
+        if (!item) throw std::runtime_error("unknown terrain item " + std::string(name));
+        return *item;
+    };
+    const auto group = [&](std::string_view name) -> const auto& {
+        const auto it = groups.find(name);
+        if (it == groups.end()) throw std::runtime_error("unknown tile group " + std::string(name));
+        return it->second;
+    };
+    if (spec.find("structures")) {
+        const Fields rules(spec.require("structures", JsonKind::compound));
+        if (rules.members().size() > 64) throw std::runtime_error("too many structure rules");
+        for (const auto& member : rules.members()) {
+            const auto& art = find(member.key);
+            const Fields rule(member.raw_value);
+            PackTerrainStructure structure;
+            structure.image = art.binding;
+            structure.mirror = rule.flag("mirror");
+            std::istringstream lines{std::string(rule.require("pattern", JsonKind::string))};
+            for (std::string line; std::getline(lines, line);) {
+                std::istringstream tokens(line);
+                int width = 0;
+                for (std::string token; tokens >> token; ++width) {
+                    using Cell = PackTerrainStructure::Cell;
+                    Cell cell;
+                    if (token == "_") cell.match = Cell::ignore;
+                    else if (token == ".") cell.match = Cell::empty;
+                    else if (token == "*") cell.match = Cell::occupied;
+                    else {
+                        cell.match = Cell::named;
+                        if (token.starts_with('@')) cell.tiles = group(std::string_view(token).substr(1));
+                        else {
+                            const auto& tile = find(token);
+                            if (tile.kind != PackKind::tile) throw std::runtime_error("structure pattern needs a tile");
+                            cell.tiles.insert(tile.binding);
+                        }
+                    }
+                    structure.cells.push_back(std::move(cell));
+                }
+                if (!width || width > 64 || (++structure.height > 64) ||
+                    (structure.width && structure.width != width))
+                    throw std::runtime_error("structure pattern must be a rectangle");
+                structure.width = width;
+            }
+            if (!structure.width || art.width != terrain.cell_size * structure.width ||
+                art.height != terrain.cell_size * structure.height ||
+                std::ranges::none_of(structure.cells, [](const auto& cell) {
+                    return cell.match == PackTerrainStructure::Cell::occupied ||
+                           cell.match == PackTerrainStructure::Cell::named;
+                }))
+                throw std::runtime_error("structure geometry differs from its art slot");
+            terrain.structures.push_back(std::move(structure));
+        }
+    }
+    if (spec.find("regions")) {
+        const Fields regions(spec.require("regions", JsonKind::compound));
+        if (regions.members().size() > 64) throw std::runtime_error("too many terrain regions");
+        for (const auto& member : regions.members()) {
+            const Fields fields(member.raw_value);
+            const auto& surface = find(fields.require("surface", JsonKind::string));
+            if (surface.width % terrain.cell_size || surface.height % terrain.cell_size ||
+                surface.width < terrain.cell_size || surface.height < terrain.cell_size)
+                throw std::runtime_error("region surface must cover whole cells");
+            PackTerrainRegion region{group(member.key), surface.binding, {}, {}};
+            if (fields.find("fringe")) {
+                region.fringe = group(fields.require("fringe", JsonKind::string));
+                if (!std::ranges::includes(region.tiles, region.fringe))
+                    throw std::runtime_error("region fringe must belong to the region");
+            }
+            if (fields.find("border")) {
+                const auto& edge = find(fields.require("border", JsonKind::string));
+                if (edge.width != terrain.cell_size || edge.height != terrain.cell_size)
+                    throw std::runtime_error("region border must be one cell");
+                region.border = edge.binding;
+            }
+            terrain.regions.push_back(std::move(region));
+        }
+    }
+    return terrain;
 }
 
 PackGlow load_glow(const PackItem& item, const Fields& fields) {
@@ -361,6 +467,21 @@ PackGlow load_glow(const PackItem& item, const Fields& fields) {
                  std::uint8_t(std::lround(opacity * strength * strength))};
         }
     return {x, y, std::make_shared<Image>(side, side, std::move(pixels))};
+}
+
+PackLight load_light(const PackItem& item, const Fields& fields) {
+    const Fields spec(fields.require("light", JsonKind::compound));
+    const int x = spec.number("x", item.width / 2), y = spec.number("y", item.height / 2);
+    const int reach = spec.number("reach"), opacity = spec.number("opacity", 80), flicker = spec.number("flicker");
+    const auto color = spec.require("rgb", JsonKind::string);
+    unsigned rgb = 0;
+    const auto parsed = std::from_chars(color.data(), color.data() + color.size(), rgb, 16);
+    if (audible(item.kind) || x < 0 || x > item.width || y < 0 || y > item.height || reach < 1 || reach > 64 ||
+        opacity < 1 || opacity > 255 || flicker < 0 || flicker > 100 || color.size() != 6 ||
+        parsed.ec != std::errc{} || parsed.ptr != color.data() + color.size())
+        throw std::runtime_error("invalid terrain light");
+    return {x, y, reach, flicker, {std::uint8_t(rgb >> 16), std::uint8_t(rgb >> 8), std::uint8_t(rgb),
+                                 std::uint8_t(opacity)}};
 }
 
 std::string html(std::string_view text) {
@@ -437,7 +558,9 @@ PackLayer load_pack(const PackCatalog& base, const fs::path& directory, const Pa
     PackLayer layer;
     layer.contains_original_art = manifest.flag("containsOriginalArt");
     const auto groups = tile_groups(base, manifest);
+    if (manifest.find("terrain")) layer.terrain = load_terrain(manifest, base, groups);
     std::size_t pixels = 0;
+    VariantImages variants_by_file;
     const Fields items(manifest.require("items", JsonKind::compound));
     std::set<std::string_view> seen;
     for (const auto& field : items.members()) {
@@ -452,18 +575,25 @@ PackLayer load_pack(const PackCatalog& base, const fs::path& directory, const Pa
             check_geometry(*original, fields);
             const bool variants = fields.find("variants") != nullptr;
             const bool glow = fields.find("glow") != nullptr;
+            const bool light = fields.find("light") != nullptr;
+            const int height = fields.number("shadowHeight");
+            if (height < 0 || height > 64 || (height && audible(original->kind)))
+                throw std::runtime_error("invalid shadow height");
             const bool slot = original->kind == PackKind::layer && original->frames.empty();
             const auto* file = fields.find("file");
-            auto item = !file && (slot || variants || glow) ? *original : load_item(*original, fields, dir, read_image, pixels);
+            auto item = !file && (slot || variants || glow || light || height) ? *original
+                        : load_item(*original, fields, dir, read_image, pixels);
             const bool original_pixels = same_pixels(*original, item, false);
             const bool identical = (slot && !file) ||
                 (original_pixels && same_pixels(*original, item, true) &&
                  item.period_ms == original->period_ms && item.place_phase == original->place_phase);
             if (variants)
-                load_variants(item, fields, groups, dir, read_image, pixels);
+                load_variants(item, fields, groups, dir, read_image, pixels, variants_by_file);
             if (glow)
                 item.glow = load_glow(item, fields);
-            const bool faithful = identical && !variants && !glow;
+            if (light) item.light = load_light(item, fields);
+            item.shadow_height = height;
+            const bool faithful = identical && !variants && !glow && !light && !height;
             if (faithful)
                 layer.faithful.insert(item.binding);
             else {
@@ -500,26 +630,6 @@ std::optional<AnimationPhase> pack_animation(const PackItem& item, double second
     return AnimationPhase{item.binding, seconds * 1000. / item.period_ms + offset, place};
 }
 
-std::optional<std::size_t> pack_tile_variant(const PackItem& item, int column, int row,
-    const std::array<std::optional<std::uint64_t>, 4>& neighbors) {
-    const auto mod = [](int coordinate, int repeat) { return (coordinate % repeat + repeat) % repeat; };
-    for (std::size_t n = 0; n < item.tile_variants.size(); ++n) {
-        const auto& variant = item.tile_variants[n];
-        if (mod(column, variant.repeat_x) != variant.column || mod(row, variant.repeat_y) != variant.row)
-            continue;
-        bool matches = true;
-        for (std::size_t i = 0; i < neighbors.size(); ++i) {
-            const auto& rule = variant.neighbors[i];
-            if (!rule.group.empty()) {
-                const bool inside = neighbors[i] && rule.group.contains(*neighbors[i]);
-                matches &= inside != rule.outside;
-            }
-        }
-        if (matches)
-            return n;
-    }
-    return std::nullopt;
-}
 void report_pack(std::ostream& out, const PackLayer& layer) {
     constexpr std::string_view labels[]{"replaced", "identical", "missing", "invalid", "unknown"};
     if (layer.contains_original_art)

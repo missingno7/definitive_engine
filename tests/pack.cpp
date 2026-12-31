@@ -1,4 +1,5 @@
 #include <definitive/pack.hpp>
+#include <definitive/pack_terrain.hpp>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -57,10 +58,35 @@ int main() try {
     const auto& tile = layer.replacements.at(3);
     CHECK(tile.frames.empty() && tile.glow && tile.glow->image->pixel(2, 2) == (def::Color{255, 128, 0, 60}));
     CHECK(tile.glow->image->pixel(0, 0).a == 0);
-    CHECK(def::pack_tile_variant(tile, 1, 0, {}) == 0);
-    CHECK(!def::pack_tile_variant(tile, 2, 0, {}));
-    CHECK(!def::pack_tile_variant(tile, 1, 0, {std::uint64_t{1}, {}, {}, {}}));
+    CHECK(def::TerrainResolver::connection(tile, 1, 0, {}) == 0);
+    CHECK(!def::TerrainResolver::connection(tile, 2, 0, {}));
+    CHECK(!def::TerrainResolver::connection(tile, 1, 0, {std::uint64_t{1}, {}, {}, {}}));
     CHECK(tile.tile_variants[0].image->pixel(0, 0) == changed);
+
+    auto terrain = layer;
+    for (const auto key : {5u, 6u, 7u, 8u}) {
+        auto& art = terrain.replacements[key];
+        art.frames = {tile.tile_variants[0].image};
+    }
+    using Cell = def::PackTerrainStructure::Cell;
+    terrain.terrain = def::PackTerrain{.cell_size = 1,
+        .structures = {{5, 2, 1, true, {{.tiles = {1}, .match = Cell::named}, {.tiles = {7}, .match = Cell::named}}}},
+        .regions = {{.tiles = {1}, .surface = 6}}};
+    std::array<std::uint64_t, 10> cells{1, 7, 3, 8, 0, 7, 1, 0, 0, 0};
+    def::TerrainResolver terrain_resolver;
+    const auto layers = std::span(&terrain, 1);
+    terrain_resolver.update(layers, cells, 5, 2, 1, 1);
+    CHECK(terrain_resolver.at(0, 0).surface == &terrain.replacements.at(5));
+    CHECK(terrain_resolver.at(0, 1).mirror && terrain_resolver.at(0, 1).column == 1);
+    CHECK(!terrain_resolver.at(2, 0).surface && !terrain_resolver.at(2, 0).connection);
+    CHECK(terrain_resolver.at(3, 0).surface == &terrain.replacements.at(8));
+    cells[1] = 8;
+    terrain_resolver.update(layers, cells, 5, 2, 1, 2);
+    CHECK(terrain_resolver.at(0, 0).surface == &terrain.replacements.at(5));
+    CHECK(terrain_resolver.at(1, 0).surface == &terrain.replacements.at(8));
+    terrain_resolver.update(layers, cells, 5, 2, 2, 2);
+    CHECK(terrain_resolver.at(0, 0).surface == &terrain.replacements.at(6));
+    CHECK(terrain_resolver.at(0, 0).repeat && terrain_resolver.at(0, 1).mirror);
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
