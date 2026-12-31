@@ -2,7 +2,6 @@ package definitive.android;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
-import android.content.ClipData;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
@@ -57,9 +56,10 @@ public final class ImportActivity extends Activity {
         layout.setPadding(padding, padding, padding, padding);
         status = new TextView(this);
         layout.addView(status);
-        folderButton = button(layout, "Choose a folder", () -> pick(FOLDER));
-        zipButton = button(layout, "Choose a ZIP", () -> pick(ZIP));
-        fileButton = button(layout, "Choose a file", () -> pick(FILE));
+        folderButton = button(layout, "Choose the folder with your game", () -> pick(FOLDER));
+        zipButton = button(layout, "Choose a ZIP with your game", () -> pick(ZIP));
+        // One original file can be chosen by its name. A game of many files comes as a folder or a ZIP.
+        if (!fileset()) fileButton = button(layout, "Choose " + GameConfig.FILES[0].name, () -> pick(FILE));
         play = button(layout, "Play", this::launch);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(layout);
@@ -89,6 +89,7 @@ public final class ImportActivity extends Activity {
     private Button button(LinearLayout layout, String label, Runnable callback) {
         Button button = new Button(this);
         button.setText(label);
+        button.setAllCaps(false);
         button.setOnClickListener(v -> callback.run());
         layout.addView(button);
         return button;
@@ -101,7 +102,7 @@ public final class ImportActivity extends Activity {
     private void refresh(String detail) {
         boolean available = ready();
         play.setEnabled(available && !importing);
-        fileButton.setEnabled(!importing);
+        if (fileButton != null) fileButton.setEnabled(!importing);
         folderButton.setEnabled(!importing);
         zipButton.setEnabled(!importing);
         File problem = problem();
@@ -117,7 +118,6 @@ public final class ImportActivity extends Activity {
         if (kind != FOLDER) {
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("*/*");
-            if (kind == FILE && fileset()) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         }
         try {
             startActivityForResult(intent, kind);
@@ -211,7 +211,7 @@ public final class ImportActivity extends Activity {
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if ((request != FILE && request != FOLDER && request != ZIP) || result != RESULT_OK
-                || data == null || (data.getData() == null && data.getClipData() == null) || importing) return;
+                || data == null || data.getData() == null || importing) return;
         lastProgress = 0;
         progress = null;
         importing = true;
@@ -222,7 +222,7 @@ public final class ImportActivity extends Activity {
             try {
                 if (request == FOLDER) importTree(data.getData());
                 else if (request == ZIP) importZip(data.getData());
-                else importDocuments(data);
+                else importDocument(data.getData());
             } catch (IOException | SecurityException | IllegalArgumentException error) {
                 detail = error.getMessage() == null ? "Cannot import the selected files." : error.getMessage();
             }
@@ -253,17 +253,9 @@ public final class ImportActivity extends Activity {
         return new DataFiles.Entry(name, size, () -> getContentResolver().openInputStream(uri));
     }
 
-    private void importDocuments(Intent data) throws IOException {
+    private void importDocument(Uri uri) throws IOException {
         Map<String, DataFiles.Entry> entries = new LinkedHashMap<>();
-        ClipData selection = data.getClipData();
-        if (selection == null) entries.put("0", document(data.getData()));
-        else {
-            if (selection.getItemCount() > TreeImport.FILE_LIMIT) throw new IOException("Choose fewer files.");
-            for (int i = 0; i < selection.getItemCount(); ++i) {
-                Uri uri = selection.getItemAt(i).getUri();
-                if (uri != null) entries.put(Integer.toString(i), document(uri));
-            }
-        }
+        entries.put("0", document(uri));
         install(entries);
     }
 

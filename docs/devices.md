@@ -103,7 +103,7 @@ The prior UGH!, Aladdin ARMv7 and Pre2 SDL3 libraries have identical
 executable sections to the corresponding AAR libraries and differ in
 non-code bytes.
 
-The Android launcher offers folder, ZIP and file selection for every game.
+The Android launcher offers a folder and a ZIP for every game, and the original file by its name for a game of one file.
 It matches declared sizes and checksums, using case-insensitive names to prefer
 files in the expected layout. It reports the expected files and the files found
 if it cannot complete the import. The Java checks exercise renamed files,
