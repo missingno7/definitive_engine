@@ -209,7 +209,7 @@ void voice_checks() {
 }
 
 void settings_checks() {
-    def::SoundSettings in{{.music = .25f, .effects = .5f, .mute = true}, false};
+    def::SoundSettings in{{.master = .37f, .music = .25f, .effects = .5f, .mute = true}, false};
     def::SettingsJsonWriter writer(1);
     def::write_sound_settings(writer, in);
     const auto text = std::move(writer).finish();
@@ -217,6 +217,11 @@ void settings_checks() {
     check(def::read_sound_settings(def::parse_settings_json(text), out) && out.levels.music == .25f &&
           out.levels.effects == .5f && out.levels.mute && !out.spatial, "sound settings round trip");
     check(def::sound_setting_row(def::SoundSetting::music, out).value == "25%", "sound setting row");
+    const auto master = def::sound_setting_row(def::SoundSetting::master, in);
+    check(master.label == "Volume" && master.value == "37%" && out.levels.master == 1.f,
+          "master row leaves the legacy settings schema alone");
+    in.levels.master = 2.f;
+    check(def::sound_setting_row(def::SoundSetting::master, in).value == "200%", "master amplification");
     check(!def::read_sound_settings(def::parse_settings_json(R"({"mute":false,"music_volume":2})"), out) &&
           out.levels.mute, "sound settings invalid-configuration rollback");
 }

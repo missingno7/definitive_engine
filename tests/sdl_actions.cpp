@@ -100,6 +100,10 @@ void test_sources_and_edges() {
     require(actions.held(Action::fire), "repeated key-up is ignored");
     actions.event(key(SDL_EVENT_KEY_UP, SDL_SCANCODE_LCTRL));
     require(actions.released(Action::fire), "alternate key releases its action");
+    const auto tap = actions.poll();
+    const auto fire = std::size_t(Action::fire);
+    require(!tap.held[fire] && tap.pressed[fire] && !actions.released(Action::fire) &&
+            actions.poll().pressed.none(), "a tap between reads is delivered once");
 
     actions.consume();
     actions.event(axis(SDL_GAMEPAD_AXIS_LEFTX, 12000), 0);

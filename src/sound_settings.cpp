@@ -1,4 +1,5 @@
 #include <definitive/sound_settings.hpp>
+#include <limits>
 
 namespace def {
 namespace {
@@ -13,7 +14,8 @@ constexpr Descriptor descriptors[] = {
     {SoundSetting::music, "music_volume", "Music", &SoundLevels::music},
     {SoundSetting::effects, "effects_volume", "Sound effects", &SoundLevels::effects},
     {SoundSetting::mute, "mute", "Mute"},
-    {SoundSetting::spatial, "spatial_audio", "Directional sound"}
+    {SoundSetting::spatial, "spatial_audio", "Directional sound"},
+    {SoundSetting::master, "", "Volume", &SoundLevels::master}
 };
 
 bool flag(SoundSetting setting, const SoundSettings& settings) {
@@ -28,7 +30,9 @@ SettingRow sound_setting_row(SoundSetting setting, const SoundSettings& settings
     if (available) {
         if (descriptor.gain && !bus_switch) {
             const auto gain = settings.levels.*descriptor.gain;
-            row.value = std::to_string(std::isfinite(gain) ? std::lround(100 * std::clamp(gain, 0.f, 1.f)) : 0) + "%";
+            const double limit = setting == SoundSetting::master ? std::numeric_limits<int>::max() : 100;
+            const auto percent = std::isfinite(gain) ? std::lround(std::clamp(double(100 * gain), 0., limit)) : 0;
+            row.value = std::to_string(percent) + "%";
         } else {
             const bool enabled = descriptor.gain ? settings.levels.*descriptor.gain > 0 : flag(setting, settings);
             row.value = enabled ? "On" : "Off";
@@ -39,6 +43,8 @@ SettingRow sound_setting_row(SoundSetting setting, const SoundSettings& settings
 
 void write_sound_settings(SettingsJsonWriter& json, const SoundSettings& settings) {
     for (const auto& descriptor : descriptors) {
+        if (descriptor.key.empty())
+            continue;
         if (descriptor.gain)
             json.add(descriptor.key, std::to_string(settings.levels.*descriptor.gain), false);
         else
@@ -52,7 +58,7 @@ bool read_sound_settings(const SettingsJson& json, SoundSettings& settings) {
     auto next = settings;
     for (const auto& field : json.members) {
         for (const auto& descriptor : descriptors) {
-            if (field.key != descriptor.key)
+            if (descriptor.key.empty() || field.key != descriptor.key)
                 continue;
             if (descriptor.gain) {
                 double gain = 0;

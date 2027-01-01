@@ -1,4 +1,5 @@
 #include <definitive/settings_json.hpp>
+#include <definitive/setting_fields.hpp>
 
 #include <stdexcept>
 #include <utility>
@@ -17,6 +18,15 @@ int main() {
     check(parsed.members[0].kind == JsonKind::number && parsed.members[0].scalar() == "0", "number token");
     check(parsed.members[1].scalar() == "North", "binding string");
     check(parsed.members[3].scalar() == "\xF0\x9F\x98\x80\t", "surrogate pair and escape");
+    struct Values { std::string binding; };
+    constexpr auto binding = SettingField<Values>::text_member<&Values::binding>("binding", "Binding");
+    Values first, second;
+    check(binding.number.json_kind() == JsonKind::string &&
+          binding.set(first, parsed.members[3].scalar()) && binding.text(first) == parsed.members[3].scalar(),
+          "text member keeps UTF-8 and escapes decoded by the JSON reader");
+    binding.copy(second, first);
+    binding.adjust(second, -1);
+    check(binding.same(first, second), "text settings copy and do not cycle");
     std::vector<RawJsonMember> unknown;
     preserve_json_member(unknown, parsed.members[0]);
     preserve_json_member(unknown, parsed.members[3]);

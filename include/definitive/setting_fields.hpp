@@ -72,6 +72,10 @@ template<class Values> struct SettingField {
     int (*get)(const Values&){};
     void (*put)(Values&, int){};
     const char* help = "";
+    std::string (*encode)(const Values&){};
+    bool (*decode)(Values&, std::string_view){};
+    void (*copy_text)(Values&, const Values&){};
+    bool (*same_text)(const Values&, const Values&){};
 
     template<auto Member>
     static constexpr SettingField member(const char* key, const char* label, SettingNumber number,
@@ -83,12 +87,48 @@ template<class Values> struct SettingField {
                 field = static_cast<std::remove_cvref_t<decltype(field)>>(n);
             }, help};
     }
+    // Text members can be strings or a typed value with its own spelling on disk.
+    // The parser receives a temporary, so an invalid value cannot alter the settings.
+    template<auto Member, auto Format = nullptr, auto Parse = nullptr>
+    static constexpr SettingField text_member(const char* key, const char* label) {
+        return {key, label, {}, nullptr, nullptr, "",
+            [](const Values& values) -> std::string {
+                if constexpr (std::is_null_pointer_v<decltype(Format)>) return std::invoke(Member, values);
+                else return Format(std::invoke(Member, values));
+            },
+            [](Values& values, std::string_view input) {
+                auto& field = std::invoke(Member, values);
+                if constexpr (std::is_null_pointer_v<decltype(Parse)>) field = input;
+                else {
+                    std::remove_cvref_t<decltype(field)> parsed{};
+                    if (!Parse(input, parsed)) return false;
+                    field = parsed;
+                }
+                return true;
+            },
+            [](Values& into, const Values& from) { std::invoke(Member, into) = std::invoke(Member, from); },
+            [](const Values& a, const Values& b) { return std::invoke(Member, a) == std::invoke(Member, b); }};
+    }
     bool set(Values& values, std::string_view input) const {
+        if (decode) return decode(values, input);
         if (const auto value = number.parse(input)) {
             put(values, *value);
             return true;
         }
         return false;
+    }
+    std::string text(const Values& values) const {
+        return encode ? encode(values) : number.text(get(values));
+    }
+    void adjust(Values& values, int direction) const {
+        if (put) put(values, number.next(get(values), direction));
+    }
+    void copy(Values& into, const Values& from) const {
+        if (copy_text) copy_text(into, from);
+        else put(into, get(from));
+    }
+    bool same(const Values& a, const Values& b) const {
+        return same_text ? same_text(a, b) : get(a) == get(b);
     }
 };
 

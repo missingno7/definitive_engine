@@ -1,6 +1,7 @@
 #pragma once
 #include "bindings.hpp"
 #include "overlay.hpp"
+#include "press_latch.hpp"
 #include "touch_stick.hpp"
 #include "sdl_gamepads.hpp"
 #include "sdl_pointer.hpp"
@@ -54,7 +55,8 @@ template <class Action, std::size_t N> class Actions {
     touch::Stick touch_stick_;
     std::optional<Directions<Action>> touch_directions_;
     std::array<Contact, 16> contacts_{};
-    Mask first_, second_, held_, pressed_, released_;
+    Mask first_, second_, held_, released_;
+    PressLatch<Mask> pressed_;
 
     void merge() {
         Mask next = first_ | second_;
@@ -70,7 +72,7 @@ template <class Action, std::size_t N> class Actions {
             if (directions.up) next.set(id(map.up));
             if (directions.down) next.set(id(map.down));
         }
-        pressed_ |= next & ~held_;
+        pressed_.remember(next & ~held_);
         released_ |= held_ & ~next;
         held_ = next;
     }
@@ -107,8 +109,13 @@ public:
         consume();
     }
     void consume() {
-        pressed_.reset();
+        pressed_.clear();
         released_.reset();
+    }
+    struct Sample { Mask held, pressed; };
+    Sample poll() {
+        released_.reset();
+        return {held_, pressed_.take()};
     }
     void cancel_pointers() {
         contacts_ = {};
@@ -117,7 +124,7 @@ public:
         merge();
     }
     bool held(Action a) const { return held_.test(id(a)); }
-    bool pressed(Action a) const { return pressed_.test(id(a)); }
+    bool pressed(Action a) const { return pressed_.pending().test(id(a)); }
     bool released(Action a) const { return released_.test(id(a)); }
     ActionBinding binding(std::size_t i) const {
         return {defaults_.at(i).label, keys_[i][0], keys_[i][1], buttons_[i][0], buttons_[i][1]};
