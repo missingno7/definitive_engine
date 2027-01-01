@@ -1,6 +1,6 @@
 #pragma once
 #include "bindings.hpp"
-#include "overlay.hpp"
+#include "touch_layout.hpp"
 #include "press_latch.hpp"
 #include "touch_stick.hpp"
 #include "sdl_gamepads.hpp"
@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <bitset>
 #include <cmath>
-#include <sstream>
 #include <stdexcept>
 #include <variant>
 
@@ -66,7 +65,22 @@ struct StickArea {
     float radius;
 };
 
-template <class Action, std::size_t N> class Actions {
+template<class Bindings> constexpr unsigned binding_slots(bool pad) {
+    if (pad) {
+        if constexpr (requires { Bindings::pad_slots; }) return Bindings::pad_slots;
+    } else {
+        if constexpr (requires { Bindings::key_slots; }) return Bindings::key_slots;
+    }
+    return 2;
+}
+
+template<class Host, class Code> bool reserved_input(const Host& host, Code code) {
+    if constexpr (requires { host.reserved(code); }) return host.reserved(code);
+    return false;
+}
+
+template <class Action, std::size_t N, unsigned KeySlots = 2, unsigned PadSlots = 2> class Actions {
+    static_assert(KeySlots >= 1 && KeySlots <= 2 && PadSlots >= 1 && PadSlots <= 2);
     using Mask = std::bitset<N>;
     using Keys = std::array<std::array<SDL_Scancode, 2>, N>;
     using Buttons = std::array<std::array<SDL_GamepadButton, 2>, N>;
@@ -128,8 +142,13 @@ template <class Action, std::size_t N> class Actions {
 
 public:
     static constexpr std::size_t count = N;
+    static constexpr unsigned key_slots = KeySlots, pad_slots = PadSlots;
     explicit Actions(std::array<ActionBinding, N> bindings, std::optional<Directions<Action>> stick = {})
         : defaults_(bindings), stick_(stick) {
+        for (auto& row : defaults_) {
+            if constexpr (KeySlots == 1) row.alternate = SDL_SCANCODE_UNKNOWN;
+            if constexpr (PadSlots == 1) row.alternate_button = SDL_GAMEPAD_BUTTON_INVALID;
+        }
         reset();
     }
     void reset() {
@@ -186,14 +205,14 @@ public:
         return row ? std::optional(static_cast<Action>(*row)) : std::nullopt;
     }
     bool bind(std::size_t i, std::size_t slot, SDL_Scancode key) {
-        if (key <= SDL_SCANCODE_UNKNOWN || key >= SDL_SCANCODE_COUNT ||
+        if (slot >= KeySlots || key <= SDL_SCANCODE_UNKNOWN || key >= SDL_SCANCODE_COUNT ||
             !rebind(keys_, i, slot, key, SDL_SCANCODE_UNKNOWN))
             return false;
         clear();
         return true;
     }
     bool bind(std::size_t i, std::size_t slot, SDL_GamepadButton button) {
-        if (button < 0 || button >= SDL_GAMEPAD_BUTTON_COUNT ||
+        if (slot >= PadSlots || button < 0 || button >= SDL_GAMEPAD_BUTTON_COUNT ||
             !rebind(buttons_, i, slot, button, SDL_GAMEPAD_BUTTON_INVALID, required_menu_button()))
             return false;
         clear();
@@ -201,13 +220,13 @@ public:
     }
     bool bind(std::size_t i, SDL_GamepadButton button) { return bind(i, 0, button); }
     bool unbind_key(std::size_t i, std::size_t slot) {
-        if (!rebind(keys_, i, slot, SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UNKNOWN))
+        if (slot >= KeySlots || !rebind(keys_, i, slot, SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UNKNOWN))
             return false;
         clear();
         return true;
     }
     bool unbind_button(std::size_t i, std::size_t slot) {
-        if (!rebind(buttons_, i, slot, SDL_GAMEPAD_BUTTON_INVALID, SDL_GAMEPAD_BUTTON_INVALID, required_menu_button()))
+        if (slot >= PadSlots || !rebind(buttons_, i, slot, SDL_GAMEPAD_BUTTON_INVALID, SDL_GAMEPAD_BUTTON_INVALID, required_menu_button()))
             return false;
         clear();
         return true;
@@ -310,36 +329,6 @@ public:
     }
 
     bool load_bindings(std::span<const ActionBinding> rows) {
-        return load_binding_rows(rows, [](auto) { return true; });
-    }
-
-    // Legacy positional files. Remove when the remaining games use Configuration.
-    std::string save() const {
-        std::ostringstream out;
-        out << "bindings-v2";
-        for (std::size_t i = 0; i < N; ++i)
-            out << ' ' << keys_[i][0] << ' ' << keys_[i][1] << ' ' << buttons_[i][0] << ' ' << buttons_[i][1];
-        return out.str();
-    }
-    template <class Allow> bool restore(std::string_view text, Allow allow) {
-        std::istringstream in{std::string(text)};
-        std::string tag;
-        if (!(in >> tag) || (tag != "bindings-v1" && tag != "bindings-v2")) return false;
-        const bool legacy = tag == "bindings-v1";
-        std::array<ActionBinding, N> rows = defaults_;
-        for (auto& row : rows) {
-            int a, b, c, d = -1;
-            if (!(in >> a >> b >> c) || (!legacy && !(in >> d)) ||
-                a < 0 || a >= SDL_SCANCODE_COUNT || b < 0 || b >= SDL_SCANCODE_COUNT ||
-                c < -1 || c >= SDL_GAMEPAD_BUTTON_COUNT || d < -1 || d >= SDL_GAMEPAD_BUTTON_COUNT) return false;
-            row.key = SDL_Scancode(a); row.alternate = SDL_Scancode(b);
-            row.button = SDL_GamepadButton(c); row.alternate_button = SDL_GamepadButton(d);
-        }
-        return !(in >> tag) && load_binding_rows(rows, allow);
-    }
-
-private:
-    template<class Allow> bool load_binding_rows(std::span<const ActionBinding> rows, Allow allow) {
         if (rows.size() != N) return false;
         Keys keys{};
         Buttons buttons{};
@@ -348,19 +337,20 @@ private:
         for (std::size_t i = 0; i < N; ++i) {
             const auto& row = rows[i];
             if (row.id != defaults_[i].id) return false;
-            const int a = row.key, b = row.alternate, c = row.button, d = row.alternate_button;
+            const int a = row.key, b = KeySlots == 2 ? row.alternate : SDL_SCANCODE_UNKNOWN;
+            const int c = row.button, d = PadSlots == 2 ? row.alternate_button : SDL_GAMEPAD_BUTTON_INVALID;
             if (a < 0 || a >= SDL_SCANCODE_COUNT || b < 0 || b >= SDL_SCANCODE_COUNT ||
                 c < -1 || c >= SDL_GAMEPAD_BUTTON_COUNT || d < -1 || d >= SDL_GAMEPAD_BUTTON_COUNT) return false;
             for (int k : {a, b}) {
                 if (!k)
                     continue;
-                if (seen.test(k) || !allow(SDL_Scancode(k)))
+                if (seen.test(k))
                     return false;
                 seen.set(k);
             }
             for (int button : {c, d})
                 if (button >= 0) {
-                    if (used.test(button) || !allow(SDL_GamepadButton(button)))
+                    if (used.test(button))
                         return false;
                     used.set(button);
                 }

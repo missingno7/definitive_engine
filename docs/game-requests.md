@@ -6,8 +6,8 @@
 | --- | --- |
 | Short presses | Now done for Prehistorik 2 and Overkill. In `src/client/live_feed.hpp:11-40`, use one `def::PressLatch<bool>` per button and clear it after ten logical frames. Remember on the down edge. Keep `held || latch.take()` so a held read leaves the latch available for the next released poll. Keep the ordered `tap(Key)` queue. |
 | Two answers | Open. DuckTales `src/client/host.cpp:115` and Empires `src/client/targets.cpp:31` have mobile answer fields. Overkill is the writable game with two such fields today. Dave has a native DOS-key question, and Vlak's menu quits directly. A shared prompt should land with Overkill and DuckTales or Empires and keep the original prompt pixels and gamepad bindings. |
-| One volume | Now done. In `src/client/host.cpp:264`, use `sound_setting_row(SoundSetting::master, ...)` for Volume. Pass the current gain divided by 100. The row supports 200%. Keep the integer field, its step, its default and the playback gain at line 194. |
-| Settings text | Now done. In `src/client/settings.cpp:7-40`, replace the three string adapters with `SettingField<Settings>::text_member<&Settings::member>`. Use `text`, `set` and `copy` for both scalar and text fields. `Actions::save/restore` and `TouchLayout::save/restore` already own the payload formats. Keep the keys, JSON version and damage messages. |
+| One volume | Declared through [System menu and configuration](menu.md). |
+| Settings text | Declared through [System menu and configuration](menu.md). |
 | Phone import by size | Open. `android/package.json:38` admits other editions under expected names. `src/content/content.cpp:271-300` can validate a set of candidate disk images and name missing records. Both disks have the same size, so the importer must deliver the candidate set rather than assign disk numbers by size. The writable Vlak and Overkill programs recognize their own files by contents and do not need a pool of same-size candidates. Leave checksum admission for them. |
 | Amiga formats | Open. `src/content/disk.cpp` has one user. |
 
@@ -19,7 +19,7 @@
 | Byte storage | The existing bounded reader and atomic writer are binary-safe and already in `src/client/storage.cpp`. A pair of independently compatible saves needs a multi-file recovery contract; no second game requires that contract. |
 | Desktop picker | Done. `src/client/startup.cpp:76` already calls `def::sdl::player_data`. |
 | Test-pack image budget | Done. `write_test_packs` partitions to the loader's budgets and rejects an item that cannot fit a layer. `run_pack_command` opens and checks the list of layers. |
-| Settings text | Now done. In `src/client/settings.cpp:10-54`, use `text_member` for `bindings`, `touch_layout` and `asset_directory`. Remove the string-specific branches and keep the existing setting IDs, key names and version. |
+| Settings text | Declared through [System menu and configuration](menu.md). |
 | Pad axes after a modal menu | Open. Keep the neutral gate in `src/client/host.cpp:66-82` and `src/client/host_settings.cpp:76`. Other inspected shells clear input and accept the next axis motion. Adopting the gate there would change their controls. |
 | Overlay blending | Open. The current calls set persistent renderer state. A scoped overlay blend should first prove that primitives and menus use their existing alpha on both backends. `src/client/host.cpp:240` still needs its call. |
 | Catalog coverage, control targets, stand-ins and scripted audio | Done. The published engine records state and pose coverage, control links, stand-ins and queued cues. |

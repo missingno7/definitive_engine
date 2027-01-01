@@ -135,10 +135,10 @@ int main(int argc, char** argv) try {
 
     if (argc == 3) {
         const auto ogg = def::open_music_file(argv[2], 1);
-        def::MusicStream stream(ogg);
-        const auto first = stream.pcm_at(1);
+        def::MusicStream vorbis(ogg);
+        const auto first = vorbis.pcm_at(1);
         require(ogg.channels == 2 && ogg.rate == 48000 && ogg.frames() > 2, "wrong Vorbis format");
-        require(stream.seek(ogg.frames() - 1) && stream.read(block) == block.size() &&
+        require(vorbis.seek(ogg.frames() - 1) && vorbis.read(block) == block.size() &&
                 block[1] == def::Stereo{first[0] / 32768.f, first[1] / 32768.f}, "wrong Vorbis loop cut");
     }
 

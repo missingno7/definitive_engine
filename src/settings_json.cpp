@@ -231,9 +231,7 @@ SettingsJson parse_settings_json(std::string_view text, std::size_t max_bytes) {
             for (;;) {
                 reader.ws();
                 JsonMember member;
-                const auto key_begin = reader.pos;
                 reader.string(&member.key);
-                member.raw_key = text.substr(key_begin, reader.pos - key_begin);
                 reader.take(':');
                 reader.ws();
                 const auto value_begin = reader.pos;
@@ -272,17 +270,6 @@ bool parse_setting_number(std::string_view text, double& value) {
     return end == copy.c_str() + copy.size() && errno == 0 && std::isfinite(value);
 }
 
-void preserve_json_member(std::vector<RawJsonMember>& unknown, const JsonMember& member) {
-    const auto same = std::find_if(unknown.begin(), unknown.end(),
-                                   [&](const RawJsonMember& old) { return old.key == member.key; });
-    RawJsonMember raw{member.key, std::string(member.raw_key), std::string(member.raw_value)};
-    if (same != unknown.end()) {
-        *same = std::move(raw);
-    } else {
-        unknown.push_back(std::move(raw));
-    }
-}
-
 SettingsJsonWriter::SettingsJsonWriter(int version, int depth) : text_("{"), depth_(depth) {
     if (version) add("version", std::to_string(version), false);
 }
@@ -301,13 +288,6 @@ void SettingsJsonWriter::add(std::string_view key, std::string_view value, bool 
     } else {
         text_ += value;
     }
-}
-
-void SettingsJsonWriter::add_raw(std::string_view key_token, std::string_view value_token) {
-    start_member();
-    text_ += key_token;
-    text_ += ": ";
-    text_ += value_token;
 }
 
 std::string SettingsJsonWriter::finish() && {

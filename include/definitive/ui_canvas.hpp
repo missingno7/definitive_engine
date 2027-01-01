@@ -1,6 +1,5 @@
 #pragma once
 #include <definitive/overlay.hpp>
-#include <definitive/settings_rows.hpp>
 
 namespace def {
 constexpr std::uint32_t argb(std::uint32_t rgb, std::uint32_t alpha = 255) {

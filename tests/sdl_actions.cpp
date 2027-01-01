@@ -65,17 +65,6 @@ SDL_Event removed() {
     return e;
 }
 
-std::string duplicate_key_mapping(const Controls& actions) {
-    std::ostringstream out;
-    out << "bindings-v1";
-    for (std::size_t i = 0; i < action_count; ++i) {
-        const auto b = actions.binding(i);
-        out << ' ' << (i == 0 ? int(SDL_SCANCODE_A) : int(b.key)) << ' ' << int(b.alternate) << ' '
-            << int(b.button);
-    }
-    return out.str();
-}
-
 void test_sources_and_edges() {
     using namespace def::sdl;
     Controls actions(defaults(), Directions<Action>{Action::left, Action::right, Action::up, Action::down});
@@ -151,37 +140,13 @@ void test_bindings_round_trip() {
             "rebind moves duplicate assignment transactionally");
     require(actions.bind(5, 0, SDL_GAMEPAD_BUTTON_WEST), "gamepad rebind succeeds");
     require(actions.bind(5, 1, SDL_GAMEPAD_BUTTON_NORTH), "secondary gamepad rebind succeeds");
-    const auto saved = actions.save();
-    require(saved.starts_with("bindings-v2"), "secondary pad bindings use version two");
-
+    std::array<def::sdl::ActionBinding, action_count> saved;
+    for (std::size_t i = 0; i < saved.size(); ++i) saved[i] = actions.binding(i);
     Controls restored(defaults());
-    auto allow = [](auto) { return true; };
-    require(restored.restore(saved, allow), "saved bindings restore");
-    require(restored.save() == saved && restored.binding(4).key == SDL_SCANCODE_A &&
-                restored.binding(5).button == SDL_GAMEPAD_BUTTON_WEST &&
-                restored.binding(5).alternate_button == SDL_GAMEPAD_BUTTON_NORTH,
-            "restored mappings round trip");
-
-    std::ostringstream legacy;
-    legacy << "bindings-v1";
-    for (std::size_t i = 0; i < action_count; ++i) {
-        const auto b = actions.binding(i);
-        legacy << ' ' << int(b.key) << ' ' << int(b.alternate) << ' ' << int(b.button);
-    }
-    Controls old(defaults());
-    require(old.restore(legacy.str(), allow) && old.binding(5).button == SDL_GAMEPAD_BUTTON_WEST &&
-                old.binding(5).alternate_button == SDL_GAMEPAD_BUTTON_INVALID,
-            "version one binding preferences are supported");
-
-    const auto before = restored.save();
-    require(!restored.restore("bindings-v2", allow), "unknown binding version rejected");
-    require(!restored.restore("bindings-v1 4 0 0", allow), "truncated mapping rejected");
-    require(!restored.restore(saved + " trailing", allow), "trailing mapping data rejected");
-    require(!restored.restore(duplicate_key_mapping(restored), allow), "duplicate key rejected");
-    require(!restored.restore(saved, [](auto code) { return int(code) != int(SDL_SCANCODE_A); }),
-            "game-reserved key rejected");
-    require(!restored.restore(saved, [](auto) { return false; }), "allow callback is enforced");
-    require(restored.save() == before, "failed restore leaves every binding unchanged");
+    require(restored.load_bindings(saved), "id-based rows restore");
+    saved[1].key = saved[0].key;
+    require(!restored.load_bindings(saved) && restored.binding(4).key == SDL_SCANCODE_A,
+            "a rejected set leaves all bindings unchanged");
     require(!restored.bind(action_count, 0, SDL_SCANCODE_Q), "out-of-range key action rejected");
     require(!restored.bind(0, 2, SDL_SCANCODE_Q), "out-of-range key slot rejected");
     require(!restored.bind(0, 0, SDL_SCANCODE_UNKNOWN), "unknown key rejected");
@@ -199,7 +164,11 @@ void test_bindings_round_trip() {
 
 void test_floating_stick() {
     using namespace def::sdl;
-    def::TouchLayout layout({0, 0, 100, 100}, {{60, 60, 35, 35}, {55, 5, 40, 40}});
+    constexpr std::array anchors{def::TouchLayout::Anchor{true, true, 225, 225},
+                                 def::TouchLayout::Anchor{true, false, 250, 250}};
+    constexpr std::array radii{.175f, .20f};
+    def::TouchLayout layout(anchors, radii, 70);
+    layout.project({0, 0, 100, 100});
     std::array<Controls::Control, 2> controls{
         Directions<Action>{Action::left, Action::right, Action::up, Action::down}, Action::fire};
     Controls actions(defaults());
@@ -245,7 +214,11 @@ void test_floating_stick() {
 
 void test_pointer_controls() {
     using namespace def::sdl;
-    def::TouchLayout layout({0, 0, 100, 100}, {{0, 0, 40, 40}, {60, 60, 40, 40}});
+    constexpr std::array anchors{def::TouchLayout::Anchor{false, false, 200, 200},
+                                 def::TouchLayout::Anchor{true, true, 200, 200}};
+    constexpr std::array radii{.20f, .20f};
+    def::TouchLayout layout(anchors, radii, 70);
+    layout.project({0, 0, 100, 100});
     std::array<Controls::Control, 2> controls{
         Action::fire, Directions<Action>{Action::left, Action::right, Action::up, Action::down}};
     Controls actions(defaults());
@@ -273,7 +246,7 @@ void test_pointer_controls() {
             "drag pad maps direction beyond center");
     // The host clears action contacts when changing the projected layout or entering its editor.
     actions.event(key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_SPACE));
-    layout.project({0, 0, 200, 200}, 2.0);
+    layout.project({0, 0, 200, 200});
     actions.cancel_pointers();
     require(!actions.held(Action::right) && actions.held(Action::fire), "resize cancels only pointers");
 }

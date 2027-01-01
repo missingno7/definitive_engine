@@ -1,3 +1,4 @@
+#include <definitive/touch_layout.hpp>
 #include "scenario.hpp"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -55,11 +56,14 @@ struct Controls {
         cancel = action(80, 94);
         reset = action(80, 182);
         layout.project(
-            {safe.x + px(8), safe.y + px(40), std::max(1, safe.w - px(16)), std::max(1, safe.h - px(46))},
-            size);
+            {safe.x + px(8), safe.y + px(40), std::max(1, safe.w - px(16)), std::max(1, safe.h - px(46))});
     }
     Profile profile;
-    def::TouchLayout layout{{8, 40, 464, 224}, {{48, 224, 184, 34}, {248, 224, 184, 34}}};
+    static constexpr std::array anchors{def::TouchLayout::Anchor{false, true, 450, 120},
+                                        def::TouchLayout::Anchor{true, true, 450, 120}};
+    static constexpr std::array radii{.11f, .11f};
+    static constexpr std::array shapes{def::TouchShape::box, def::TouchShape::box};
+    def::TouchLayout layout{anchors, radii, 70, {}, false, shapes};
     bool quit = false;
     bool focused = true;
     bool paused() const { return layout.editing() || !focused; }
@@ -237,7 +241,7 @@ int start(bool smoke) {
         controls.key(SDLK_A);
         require(controls.paused() && !controls.profile.art, "overlay leaked a shortcut");
         controls.key(SDLK_ESCAPE);
-        require(!controls.paused() && controls.layout.hit(60, 240) == 0, "cancel failed");
+        require(!controls.paused() && controls.layout.screen(0) == b, "cancel failed");
     }
     def::Mixer mixer;
     std::vector<def::Stereo> audio(frames_per_tick);

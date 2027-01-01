@@ -284,8 +284,8 @@ void stand_in(const PackCatalog& catalog, const SceneSnapshot& scene, int width,
         }
     canvas.fill({0, picture_height, width, total_height - picture_height}, 0xff132c33);
     int line = picture_height + 1;
-    for (const auto& [mark, text] : legend) {
-        canvas.text(4, line, text, mark == '?' ? 0xffff8777u : 0xffa4ded0u, 1, UiDraw::Align::left);
+    for (const auto& [mark, caption] : legend) {
+        canvas.text(4, line, caption, mark == '?' ? 0xffff8777u : 0xffa4ded0u, 1, UiDraw::Align::left);
         line += 9;
     }
     output.clear();

@@ -106,9 +106,9 @@ public:
         const float sy = float(h) / float(layer->height);
         for (std::size_t i = 0; i < stamps_.size(); ++i) {
             const auto& stamp = layer->stamps[i];
-            const auto [x, y, w, h] = stamp.bounds;
-            if (!stamps_[i].draw_at(renderer_, {sx * float(x), sy * float(y), sx * float(w), sy * float(h)},
-                                    {w, h, stamp.argb, stamp.version})) return false;
+            const auto [x, y, stamp_w, stamp_h] = stamp.bounds;
+            if (!stamps_[i].draw_at(renderer_, {sx * float(x), sy * float(y), sx * float(stamp_w), sy * float(stamp_h)},
+                                    {stamp_w, stamp_h, stamp.argb, stamp.version})) return false;
         }
         return true;
     }

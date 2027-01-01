@@ -16,8 +16,8 @@ inline std::vector<Box> thumb_controls(Box safe, Box picture, std::span<const fl
     const float largest = std::max(.01f, *std::ranges::max_element(diameters));
     const int wide = int(unit * largest);
     const int gutter = std::max(0, left ? picture.x - safe.x : safe.x + safe.w - picture.x - picture.w);
-    const bool beside = gutter >= unit / 12 + 2 * pad;
-    const int slot = std::max(1, std::min(wide, beside ? gutter - 2 * pad : safe.w / 4));
+    const bool beside = gutter - 2 * pad >= (7 * wide + 9) / 10;
+    const int slot = std::max(1, beside ? std::min(wide, gutter - 2 * pad) : wide);
     const bool two_columns = (beside ? gutter : safe.w / 2) >= 2 * slot + 3 * pad;
     for (std::size_t i = 0; i < diameters.size(); ++i) {
         const int row = int(two_columns ? i / 2 : i);

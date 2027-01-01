@@ -9,9 +9,9 @@ set_target_properties(definitive_hash PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_features(definitive_hash PRIVATE cxx_std_20)
 target_include_directories(definitive_hash PUBLIC include)
 
-add_library(definitive STATIC src/media.cpp src/overlay.cpp src/planar.cpp src/indexed.cpp src/pulse.cpp src/catalog.cpp
-    src/scaler.cpp src/diagnostics.cpp src/settings_file.cpp src/settings_json.cpp src/ui_canvas.cpp src/settings_menu.cpp src/touch_panel.cpp src/font8.cpp
-    src/audio_queue.cpp src/sound_stream.cpp src/sound_settings.cpp
+add_library(definitive STATIC src/media.cpp src/overlay.cpp src/touch_layout.cpp src/planar.cpp src/indexed.cpp src/pulse.cpp src/catalog.cpp
+    src/scaler.cpp src/diagnostics.cpp src/settings_file.cpp src/settings_json.cpp src/ui_canvas.cpp src/settings_menu.cpp src/touch_editor.cpp src/font8.cpp
+    src/audio_queue.cpp src/sound_stream.cpp
     src/music_stream.cpp third_party/stb/decoder.c
     src/sample_sinc.cpp src/sample_voices.cpp src/png.cpp src/pack.cpp src/pack_catalog.cpp
     src/pack_terrain.cpp src/cpu_time.cpp)
@@ -55,6 +55,11 @@ function(def_run_log target)
 endfunction()
 
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    if(MSVC)
+        target_compile_options(definitive PRIVATE /w14456 /w14457 /w14458)
+        add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/w14456> $<$<COMPILE_LANGUAGE:CXX>:/w14457>
+                            $<$<COMPILE_LANGUAGE:CXX>:/w14458>)
+    endif()
     include(CTest)
     option(DEF_BUILD_SDL "Build the SDL3 asset demo" OFF)
     add_subdirectory(examples/asset_demo)

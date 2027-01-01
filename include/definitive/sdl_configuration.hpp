@@ -1,9 +1,64 @@
 #pragma once
 #include "sdl_actions.hpp"
-#include "sdl_menu_items.hpp"
+#include "touch_layout.hpp"
+#include "setting_fields.hpp"
+#include "scaler.hpp"
 #include <map>
 
 namespace def::sdl {
+enum class Standard {
+    fullscreen, filter, scale, pixel_shape, vsync, frame_cap, interpolation, pack_artwork, widescreen,
+    volume, music, effects, mute, directional_sound, pack_sounds, touch_controls, touch_layout, custom, hidden
+};
+inline constexpr const char* picture_scales[]{"fit", "integer", "stretch"};
+inline constexpr const char* pixel_shapes[]{"original", "square"};
+inline constexpr int frame_caps[]{0, 30, 60, 120, 144, 240};
+enum class SettingsPage { picture, sound, game, keys, gamepad, touch };
+inline constexpr const char* touch_modes[]{"auto", "on", "off"};
+struct StandardRow { SettingsPage page; const char* id; const char* label; const char* help; SettingNumber number{SettingNumber::toggle}; };
+inline constexpr StandardRow standard_rows[]{
+    {SettingsPage::picture, "fullscreen", "Fullscreen", "Fill the screen"},
+    {SettingsPage::picture, "filter", "Image filter", "How pixels are enlarged", SettingNumber::choices_of(filter_keys)},
+    {SettingsPage::picture, "scale", "Scaling", "Fit or stretch the picture", SettingNumber::choices_of(picture_scales)},
+    {SettingsPage::picture, "pixel_shape", "Pixel shape", "Original display proportions or square pixels", SettingNumber::choices_of(pixel_shapes)},
+    {SettingsPage::picture, "vsync", "VSync", "Synchronize with the display"},
+    {SettingsPage::picture, "frame_cap", "Frame cap", "0 follows the host default", {SettingNumber::integer, 0, 240, 1, {}, frame_caps}},
+    {SettingsPage::picture, "interpolation", "Interpolation", "Smooth motion between game updates"},
+    {SettingsPage::picture, "pack_artwork", "Pack artwork", "Use replacement artwork"},
+    {SettingsPage::picture, "widescreen", "Widescreen", "Show the wide view"},
+    {SettingsPage::sound, "volume", "Volume", "Overall listening level", {SettingNumber::integer, 0, 100, 10}},
+    {SettingsPage::sound, "music", "Music", "Music level", {SettingNumber::integer, 0, 100, 10}},
+    {SettingsPage::sound, "effects", "Effects", "Sound effects level", {SettingNumber::integer, 0, 100, 10}},
+    {SettingsPage::sound, "mute", "Mute", "Silence audio"},
+    {SettingsPage::sound, "directional_sound", "Directional sound", "Place sounds around the listener"},
+    {SettingsPage::sound, "pack_sounds", "Pack sounds", "Use replacement audio"},
+    {SettingsPage::touch, "touch_controls", "Touch controls", "Auto shows controls after finger input", SettingNumber::choices_of(touch_modes)},
+    {SettingsPage::touch, "touch_layout", "Touch layout", "Move or resize controls", {}},
+};
+template<class Values> struct MenuField {
+    Standard standard;
+    SettingField<Values> field;
+    SettingsPage page = SettingsPage::game;
+};
+template<Standard Feature, auto Member, class Values>
+constexpr MenuField<Values> standard_field() {
+    const auto& row = standard_rows[static_cast<unsigned>(Feature)];
+    if constexpr (Feature == Standard::touch_controls)
+        static_assert(std::is_same_v<std::remove_cvref_t<decltype(std::declval<Values>().*Member)>, TouchControls>);
+    return {Feature, SettingField<Values>::template member<Member>(
+        row.id, row.label, row.number, row.help), row.page};
+}
+
+struct PauseItem { std::string_view id, label; };
+inline std::string display_value(std::string value) {
+    if (!value.empty() && value.front() >= 'a' && value.front() <= 'z') value.front() -= 'a' - 'A';
+    return value;
+}
+
+
+struct NoReservedInput {
+    bool operator()(auto) const { return false; }
+};
 
 // The game reads live values. Persisted choices are recorded only on edits,
 // so a later save of another item cannot write a command-line override.
@@ -30,6 +85,10 @@ public:
     std::span<const TouchControl> controls() const { return controls_; }
     std::span<const MenuField<Values>> items() const { return items_; }
     int default_opacity() const { return opacity_; }
+    TouchControls touch_controls() const {
+        if (const auto* field = item(items_, "touch_controls")) return static_cast<TouchControls>(field->get(active_));
+        return TouchControls::automatic;
+    }
     const std::string& save_problem() const { return problem_; }
     const std::vector<std::string>& warnings() const { return warnings_; }
     const std::filesystem::path& path() const { return file_; }
@@ -46,7 +105,7 @@ public:
         error = "Unknown setting or invalid value: " + std::string(id);
         return false;
     }
-    void load() {
+    template<class Reserved = NoReservedInput> void load(Reserved reserved = {}) {
         if (file_.empty()) return;
         const auto read = SettingsFile(file_, kSettingsMaxBytes).read(warnings_);
         if (read.status == TextReadStatus::Missing) return;
@@ -59,13 +118,16 @@ public:
         }
         for (const auto& entry : json.members) {
             if (entry.key == "bindings") {
-                if (read_bindings(entry)) remember_bindings();
+                if (read_bindings(entry, reserved)) remember_bindings();
                 else invalid(entry.key);
             } else if (entry.key == "touch_layout" && touch_) {
                 if (read_layout(entry)) saved_[entry.key] = {encode_layout(), false};
                 else invalid(entry.key);
             } else if (const auto* field = item(items_, entry.key); field && entry.key == field->key) {
-                if (field->number.json_kind() == entry.kind && field->set(active_, entry.scalar())) remember(*field);
+                // The same preference used a boolean before Auto was added.
+                const bool touch_flag = entry.key == "touch_controls" && entry.kind == JsonKind::boolean;
+                const auto value = touch_flag ? (entry.scalar() == "true" ? "on" : "off") : entry.scalar();
+                if ((touch_flag || field->number.json_kind() == entry.kind) && field->set(active_, value)) remember(*field);
                 else {
                     field->copy(active_, defaults_);
                     saved_.erase(entry.key);
@@ -163,7 +225,7 @@ private:
         if (has_edits) saved_["bindings"] = {std::move(out).finish(), false};
         else saved_.erase("bindings");
     }
-    bool read_bindings(const JsonMember& entry) {
+    bool read_bindings(const JsonMember& entry, const auto& reserved) {
         const auto json = parse_settings_json(entry.raw_value);
         if (!json.warning.empty()) return false;
         auto rows = default_bindings_;
@@ -173,8 +235,16 @@ private:
             const auto child = parse_settings_json(item->raw_value);
             int key = a.key, key2 = a.alternate, pad = a.button, pad2 = a.alternate_button;
             if (!child.warning.empty() || !number(child, "key", key, 0, SDL_SCANCODE_COUNT - 1) ||
-                !number(child, "key2", key2, 0, SDL_SCANCODE_COUNT - 1) ||
-                !number(child, "pad", pad, -1, 255) || !number(child, "pad2", pad2, -1, 255)) {
+                (binding_slots<Bindings>(false) == 2 && !number(child, "key2", key2, 0, SDL_SCANCODE_COUNT - 1)) ||
+                !number(child, "pad", pad, -1, 255) ||
+                (binding_slots<Bindings>(true) == 2 && !number(child, "pad2", pad2, -1, 255))) {
+                invalid(a.id);
+                continue;
+            }
+            if ((key != a.key && key && reserved(SDL_Scancode(key))) ||
+                (key2 != a.alternate && key2 && reserved(SDL_Scancode(key2))) ||
+                (pad != a.button && pad >= 0 && reserved(SDL_GamepadButton(pad))) ||
+                (pad2 != a.alternate_button && pad2 >= 0 && reserved(SDL_GamepadButton(pad2)))) {
                 invalid(a.id);
                 continue;
             }

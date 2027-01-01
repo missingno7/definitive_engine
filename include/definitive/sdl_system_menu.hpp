@@ -8,18 +8,6 @@
 #include <set>
 
 namespace def::sdl {
-struct MenuPlatform {
-    bool touchscreen{}, fixed{};
-
-    static MenuPlatform detect() {
-#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
-        return {true, fixed_display()};
-#else
-        return {has_touchscreen(), fixed_display()};
-#endif
-    }
-};
-
 // The host supplies availability and applies the effects of changed settings.
 // All references and declaration strings live for the lifetime of the menu.
 template<class Host, class Values, class Bindings> class SystemMenu {
@@ -28,8 +16,7 @@ public:
     using Tool = def::TouchEditor::Action;
     SystemMenu(Host& host, Configuration<Values, Bindings>& config, std::span<const PauseItem> pause = {})
         : host_(host), config_(config), values_(config.active()), fields_(config.items()), bindings_(config.bindings()),
-          pause_(pause), touch_(config.layout()), controls_(config.controls()),
-          editor_({}, {}, true, config.default_opacity()) {}
+          pause_(pause), touch_(config.layout()), controls_(config.controls()) {}
     Sheet sheet() const { return sheet_; }
     bool paused() const { return sheet() != Sheet::closed; }
     bool capturing() const { return menu_.capture.waiting(); }
@@ -39,8 +26,12 @@ public:
     std::string_view page() const { return menu_.page_id(); }
     Box bounds(std::string_view id) const { return menu_.row_bounds(id); }
     Box tool_bounds(Tool tool) const { return editor_.tool_bounds(tool); }
+    bool controls_shown() const {
+        const auto mode = config_.touch_controls();
+        return touch_ && (mode == TouchControls::on || (mode == TouchControls::automatic && input_ == Input::finger));
+    }
     bool menu_control_visible() const {
-        return valid() && !paused() && (platform_.touchscreen || input_ == Input::finger);
+        return valid() && !paused() && input_ == Input::finger;
     }
     Box control_bounds(std::string_view id) const {
         if (valid() && !touch_ && id == menu_control) {
@@ -50,26 +41,27 @@ public:
         const auto i = control(id);
         return valid() && touch_ && i && *i < touch_->size() ? touch_->screen(*i) : Box{};
     }
-    void layout(Box output, Box safe, bool game_controls_shown, double pixels_per_mm = 0,
-                std::optional<Box> picture = {}, UiFont type = {}, MenuPlatform platform = MenuPlatform::detect()) {
+    void layout(Box output, Box safe, double pixels_per_mm = 0,
+                std::optional<Box> picture = {}, UiFont type = {}, bool fixed = fixed_display()) {
         const auto view = picture.value_or(output);
         const bool resized = output != output_ || safe != safe_ || view != picture_;
         if (resized) lost();
         output_ = output;
         safe_ = safe;
         picture_ = view;
-        game_controls_shown_ = game_controls_shown;
-        platform_ = platform;
+        fixed_display_ = fixed;
         density_ = pixels_per_mm;
         type_ = type;
         project_touch(resized);
         refresh();
     }
-    void open(Sheet sheet = Sheet::pause) {
+    void open(Sheet sheet = Sheet::pause, std::string_view page = {}) {
+        if (sheet == Sheet::settings && sheet_ != Sheet::touch && sheet_ != Sheet::settings)
+            settings_return_ = sheet_;
         if (sheet == Sheet::touch) {
             if (!touch_ || sheet_ == Sheet::touch) return;
-            touch_return_ = sheet_ == Sheet::closed ? Sheet::pause : sheet_;
-            touch_page_ = page();
+            touch_return_ = sheet_;
+            touch_page_ = this->page();
             touch_row_ = selected();
             touch_->begin();
         } else if (sheet_ == Sheet::touch && touch_->editing()) {
@@ -77,16 +69,19 @@ public:
         }
         lost();
         sheet_ = sheet;
-        touch_sizing_ = platform_.touchscreen || input_ == Input::finger || game_controls_shown_;
+        touch_sizing_ = controls_shown() || input_ == Input::finger;
         menu_.close();
         refresh();
         menu_.open(0);
+        requested_page_ = page;
+        focus_requested_page();
     }
     void lost() {
         pointer_.cancel();
         menu_.capture.cancel();
         repeat_direction_.reset();
         axes_ = {};
+        axis_device_.reset();
         repeat_button_ = SDL_GAMEPAD_BUTTON_INVALID;
         if (touch_) editor_.lost(*touch_);
     }
@@ -114,8 +109,11 @@ public:
         track_input(e);
         switch (e.type) {
         case SDL_EVENT_WINDOW_FOCUS_LOST: case SDL_EVENT_WILL_ENTER_BACKGROUND:
-        case SDL_EVENT_RENDER_DEVICE_RESET: case SDL_EVENT_GAMEPAD_REMOVED:
+        case SDL_EVENT_RENDER_DEVICE_RESET:
             clear_input();
+            return false;
+        case SDL_EVENT_GAMEPAD_REMOVED:
+            remove_pad(e.gdevice.which);
             return false;
         case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP:
             return keyboard(e.key);
@@ -163,21 +161,29 @@ public:
         return out;
     }
 
-    void paint_control(std::vector<UiDraw>& out, std::size_t i, std::optional<touch::StickView> stick = {}) const {
+    void paint_control(std::vector<UiDraw>& out, std::size_t i, bool held = false,
+                       std::optional<touch::StickView> stick = {}) const {
         const auto b = touch_->screen(i);
         const auto alpha = [this](unsigned ink) { return (ink * unsigned(touch_->opacity()) / 100) << 24; };
         if (controls_[i].stick) {
-            const auto view = stick.value_or(touch::StickView{false, b.x + b.w * .5f, b.y + b.h * .5f,
-                b.x + b.w * .5f, b.y + b.h * .5f, std::min(b.w, b.h) * .5f, true});
-            auto art = touch::stick_drawing(view, 1, touch_->opacity());
-            out.insert(out.end(), art.begin(), art.end());
+            const touch::StickView home{false, b.x + b.w * .5f, b.y + b.h * .5f,
+                b.x + b.w * .5f, b.y + b.h * .5f, std::min(b.w, b.h) * .5f, true};
+            const auto draw_stick = [&](touch::StickView view) {
+                auto art = touch::stick_drawing(view, 1, touch_->opacity());
+                out.insert(out.end(), art.begin(), art.end());
+            };
+            const bool active = stick && stick->active;
+            if (!active || (!touch_->fixed_stick() && (std::abs(stick->x - home.x) > 1 || std::abs(stick->y - home.y) > 1)))
+                draw_stick(home);
+            if (active) draw_stick(*stick);
         } else {
             const auto round = touch_->shape(i) == TouchShape::round;
-            out.push_back({round ? UiDraw::Kind::ring : UiDraw::Kind::fill, b, alpha(235) | 0x243650u,
+            out.push_back({round ? UiDraw::Kind::ring : UiDraw::Kind::fill, b,
+                           alpha(235) | (held ? 0x536d97u : 0x243650u),
                            {}, float(std::min(b.w, b.h))});
             out.push_back({UiDraw::Kind::text, {b.x + b.w / 8, b.y, b.w * 3 / 4, b.h},
                            alpha(255) | 0xf0f6ffu, std::string(controls_[i].label), 0, UiDraw::Align::center,
-                           std::max(8, b.h / 4)});
+                           control_font_, UiDraw::Surface::button, 0, UiDraw::TextRole::row});
         }
     }
 
@@ -190,7 +196,8 @@ private:
     }
 
     void track_input(const SDL_Event& e) {
-        if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) input_ = Input::keyboard;
+        if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.scancode != SDL_SCANCODE_AC_BACK)
+            input_ = Input::keyboard;
         else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
                  (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(e.gaxis.value) > 16000)) input_ = Input::pad;
         else if (e.type == SDL_EVENT_MOUSE_WHEEL && e.wheel.which != SDL_TOUCH_MOUSEID) input_ = Input::mouse;
@@ -205,13 +212,38 @@ private:
         game_axes_.clear();
     }
 
+    void remove_pad(SDL_JoystickID device) {
+        std::erase_if(buttons_, [device](const auto& source) { return source.first == device; });
+        std::erase_if(game_axes_, [device](const auto& source) { return source.first == device; });
+        if (axis_device_ == device) {
+            axes_ = {};
+            axis_device_.reset();
+            if (repeat_button_ == SDL_GAMEPAD_BUTTON_INVALID) repeat_direction_.reset();
+        }
+        if (repeat_button_ != SDL_GAMEPAD_BUTTON_INVALID && repeat_device_ == device) {
+            repeat_button_ = SDL_GAMEPAD_BUTTON_INVALID;
+            repeat_direction_.reset();
+        }
+        if (capturing() && menu_.capture.device() == BindingDevice::gamepad) cancel_capture();
+    }
+
     void project_touch(bool resized) {
         if (!valid() || !touch_) return;
         if (resized) {
             const auto stock = touch_layout(safe_, picture_, controls_, config_.default_opacity());
             touch_->update_stock(stock.anchors());
         }
-        touch_->project(safe_, 1);
+        touch_->project(safe_);
+        int limit = std::min(safe_.w, safe_.h) / 20;
+        for (std::size_t i = 0; i < controls_.size(); ++i)
+            if (!controls_[i].stick && !touch_->kept(i) && !touch_->hidden(i))
+                limit = std::min(limit, touch_->screen(i).h / 4);
+        control_font_ = type_.largest(limit, [&](int size) {
+            for (std::size_t i = 0; i < controls_.size(); ++i)
+                if (!controls_[i].stick && !touch_->kept(i) && !touch_->hidden(i) &&
+                    type_.extent(controls_[i].label, size).w > touch_->screen(i).w * 3 / 4) return false;
+            return true;
+        });
     }
 
     std::optional<Pointer> read_pointer(const PointerSample& p) const {
@@ -237,6 +269,14 @@ private:
             return owned;
         }
         const bool back = key == SDL_SCANCODE_AC_BACK;
+        const bool fullscreen_key = key == SDL_SCANCODE_F11 ||
+            ((key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER) && (e.mod & SDL_KMOD_ALT));
+        if (fullscreen_key && fullscreen()) {
+            if (e.repeat) return keys_.test(key);
+            keys_.set(key);
+            adjust("fullscreen", 1);
+            return true;
+        }
         if (!paused() && key != SDL_SCANCODE_F10 && !back) return false;
         if (e.repeat && !keys_.test(key)) return false;
         keys_.set(key);
@@ -273,6 +313,8 @@ private:
             if (pad_button(button, control) && control != PadControl::start)
                 if (const auto c = menu_pad(control, swapped_, true, true)) {
                     if (button >= SDL_GAMEPAD_BUTTON_DPAD_UP && button <= SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
+                        axes_ = {};
+                        axis_device_.reset();
                         repeat_button_ = button;
                         repeat_device_ = e.which;
                         repeat_direction_ = c;
@@ -300,10 +342,15 @@ private:
             else game_axes_.erase(source);
             return false;
         }
+        if (repeat_button_ != SDL_GAMEPAD_BUTTON_INVALID || capturing()) return true;
+        if (axis_device_ && axis_device_ != e.which) return false;
+        if (!axis_device_) {
+            if (std::abs(e.value) <= 16000) return false;
+            axis_device_ = e.which;
+        }
         // The game can receive neutral events for axes it already held.
         if (e.value > -10000 && e.value < 10000 && !repeat_direction_ && axes_[e.axis] == 0) return false;
         axes_[e.axis] = e.value;
-        if (repeat_button_ != SDL_GAMEPAD_BUTTON_INVALID || capturing()) return true;
         auto next = repeat_direction_;
         const bool held = next && (next == MenuCommand::Left ? axes_[0] < -10000 :
             next == MenuCommand::Right ? axes_[0] > 10000 :
@@ -321,6 +368,7 @@ private:
             if (next) command(*next);
             repeat_at_ = (e.timestamp ? e.timestamp : repeat_now_) + 300'000'000;
         }
+        if (!next && std::abs(axes_[0]) < 10000 && std::abs(axes_[1]) < 10000) axis_device_.reset();
         return true;
     }
 
@@ -339,6 +387,7 @@ private:
         if (!valid()) return false;
         refresh();
         if (sheet_ == Sheet::touch) {
+            if (p.phase != Phase::down && !editor_.owns(p.id, p.finger)) return false;
             const bool keep = editor_.pointer(*touch_, {p.phase, p.id, float(p.x), float(p.y), p.finger});
             if (!touch_->editing()) finish(keep);
             return true;
@@ -368,12 +417,17 @@ private:
         if (i == controls_.end() && id != menu_control) return {};
         return std::size_t(i - controls_.begin());
     }
-    static void draw_menu_control(std::vector<UiDraw>& out, Box b) {
-        out.push_back(UiDraw::card(b, dialog_colour::kPanel, UiDraw::Surface::button, dialog_colour::kBorder));
+    void draw_menu_control(std::vector<UiDraw>& out, Box b) const {
+        const auto ink = [&](std::uint32_t argb) {
+            const auto percent = unsigned(std::max(40, touch_ ? touch_->opacity() : config_.default_opacity()));
+            return (argb & 0xFFFFFFu) | ((argb >> 24) * percent / 100u << 24);
+        };
+        out.push_back(UiDraw::card(b, ink(dialog_colour::kPanel | 0xFF000000u), UiDraw::Surface::button,
+                                  ink(dialog_colour::kBorder)));
         const int center = b.y + b.h / 2, gap = std::max(1, b.h / 7);
         for (int bar : {-1, 0, 1})
             out.push_back({UiDraw::Kind::fill, {b.x + b.w / 4, center + bar * gap, b.w / 2, std::max(1, gap / 3)},
-                           dialog_colour::kText});
+                           ink(dialog_colour::kText)});
     }
 
     void decorate_control(std::vector<UiDraw>& out, std::size_t i) const {
@@ -413,7 +467,7 @@ private:
 
     void refresh() {
         if (!valid() || !paused()) return;
-        if (sheet_ == Sheet::touch) { editor_.layout(safe_, *touch_, true, density_, type_); return; }
+        if (sheet_ == Sheet::touch) { editor_.layout(safe_, *touch_, density_, type_); return; }
         std::vector<MenuPage> pages;
         const auto append = [&](MenuPage& page, MenuRow row) {
             if (auto offer = host_.available(row.id)) {
@@ -425,7 +479,7 @@ private:
             append(page, {.label = std::string(label), .id = id});
         };
         if (sheet_ == Sheet::pause) {
-            MenuPage p{"", {}, {}, false, "pause"};
+            MenuPage p{"", {}, false, "pause"};
             action(p, "resume", "Resume"); action(p, "settings", "Settings");
             if (touch_)
                 action(p, "touch_layout", "Touch layout");
@@ -433,19 +487,19 @@ private:
             action(p, "quit", "Quit");
             pages.push_back(std::move(p));
         } else {
-            std::array<MenuPage, 6> tabs{{{"Picture", {}, {}, false, "picture"}, {"Sound", {}, {}, false, "sound"},
-                {"Game", {}, {}, false, "game"}, {"Keys", {}, {}, true, "keys"},
-                {"Gamepad", {}, {}, true, "gamepad"}, {"Touch", {}, {}, false, "touch"}}};
+            std::array<MenuPage, 6> tabs{{{"Picture", {}, false, "picture"}, {"Sound", {}, false, "sound"},
+                {"Game", {}, false, "game"}, {"Keys", {}, true, "keys"},
+                {"Gamepad", {}, true, "gamepad"}, {"Touch", {}, false, "touch"}}};
             std::array<bool, 6> declared{};
             const auto add_field = [&](const auto& row) {
                 const auto& f = row.field;
                 const auto feature = row.standard;
-                if (feature == Standard::fullscreen && platform_.fixed) return;
-                const auto section = feature == Standard::custom ? SettingsPage::game : standard_rows[unsigned(feature)].page;
+                if (feature == Standard::fullscreen && fixed_display_) return;
+                const auto section = feature == Standard::custom ? row.page : standard_rows[unsigned(feature)].page;
                 auto& page = tabs[unsigned(section)];
                 declared[unsigned(section)] = true;
                 auto value = f.number.kind == SettingNumber::toggle ? (f.get(values_) ? "On" : "Off") : display_value(f.text(values_));
-                append(page, {MenuRowKind::value, f.label, std::move(value), {}, {}, 1, {}, 0, {}, f.key});
+                append(page, {MenuRowKind::value, f.label, std::move(value), {}, {}, 1, {}, 0, f.key});
             };
             for (unsigned feature = 0; feature <= static_cast<unsigned>(Standard::custom); ++feature)
                 for (const auto& row : fields_)
@@ -464,8 +518,9 @@ private:
                     };
                     std::int64_t timeout = 0;
                     if constexpr (requires { Bindings::capture_ns; }) timeout = Bindings::capture_ns;
-                    append(page, {MenuRowKind::binding, std::string(a.label), name(0), {}, name(1), 2,
-                        pad ? BindingDevice::gamepad : BindingDevice::keyboard, timeout, {}, a.id});
+                    const int slots = int(binding_slots<Bindings>(pad));
+                    append(page, {MenuRowKind::binding, std::string(a.label), name(0), {}, slots == 2 ? name(1) : "", slots,
+                        pad ? BindingDevice::gamepad : BindingDevice::keyboard, timeout, a.id});
                 }
                 if (!page.rows.empty()) action(page, pad ? "reset_gamepad" : "reset_keys", "Reset bindings");
             }
@@ -482,9 +537,27 @@ private:
         const int short_side = std::min(safe_.w, safe_.h);
         const int width = pause ? std::max(320, short_side * 2 / 3) : std::max(480, short_side * 5 / 4);
         menu_.layout(safe_, {.max_width = width, .footer_rows = pause && config_.save_problem().empty() ? 0 : 1,
-                     .max_rows = 9, .list = pause, .outside_closes = false,
-                     .autosize = true, .binding_label_activates = false,
-                     .pixels_per_mm = density_, .touch = touch_sizing_, .responsive = true, .type = type_}, output_);
+                     .max_rows = 9, .list = pause,
+                     .pixels_per_mm = density_, .touch = touch_sizing_, .type = type_}, output_);
+        focus_requested_page();
+    }
+    void focus_requested_page() {
+        if (valid() && sheet_ == Sheet::settings && !requested_page_.empty()) {
+            menu_.focus(requested_page_, {});
+            requested_page_.clear();
+        }
+    }
+    bool fullscreen() const {
+        if (fixed_display_ || std::ranges::find(fields_, Standard::fullscreen, &MenuField<Values>::standard) == fields_.end())
+            return false;
+        const auto allow = host_.available("fullscreen");
+        return allow && allow->empty();
+    }
+    void adjust(std::string_view id, int direction) {
+        if (const auto* field = config_.item(fields_, id)) {
+            field->adjust(values_, direction);
+            changed(id);
+        }
     }
     std::size_t binding(std::string_view id) const {
         for (std::size_t i = 0; i < Bindings::count; ++i)
@@ -514,7 +587,9 @@ private:
         }
         if (key == SDL_SCANCODE_UNKNOWN && pad == SDL_GAMEPAD_BUTTON_INVALID) return;
         if (menu_.capture.input(key != SDL_SCANCODE_UNKNOWN ? BindingDevice::keyboard : BindingDevice::gamepad,
-                [&](int, std::size_t slot) {
+                [&](auto, std::size_t slot) {
+                    if (key != SDL_SCANCODE_UNKNOWN ? reserved_input(host_, key) : reserved_input(host_, pad))
+                        return "Reserved input";
                     return (key != SDL_SCANCODE_UNKNOWN ? bindings_.bind(i, slot, key) : bindings_.bind(i, slot, pad))
                         ? "" : "Reserved input";
                 })) changed(id);
@@ -529,22 +604,18 @@ private:
     void finish(bool keep) {
         if (touch_->editing()) touch_->finish(keep);
         open(touch_return_);
-        menu_.focus(touch_page_, touch_row_);
+        if (paused()) menu_.focus(touch_page_, touch_row_);
         if (keep && touch_->edit_changed()) changed("touch_layout");
     }
     void apply(Menu::Result result) {
         const auto id = selected();
         if (result.kind == Menu::Kind::close) {
             const bool settings = sheet_ == Sheet::settings;
-            open(settings ? Sheet::pause : Sheet::closed);
-            if (settings) menu_.focus("pause", "settings");
+            open(settings ? settings_return_ : Sheet::closed);
+            if (settings && sheet_ == Sheet::pause) menu_.focus("pause", "settings");
         }
         if (result.kind == Menu::Kind::adjust) {
-            const auto row = std::ranges::find_if(fields_, [id](const auto& f) { return f.field.key == id; });
-            if (row != fields_.end()) {
-                row->field.adjust(values_, result.direction);
-                changed(id);
-            }
+            adjust(id, result.direction);
         } else if (result.kind == Menu::Kind::clear) {
             if (const auto i = binding(id); i != Bindings::count) {
                 if (page() == "gamepad") {
@@ -575,15 +646,20 @@ private:
     std::span<const TouchControl> controls_;
     def::TouchEditor editor_;
     Menu menu_;
-    Sheet sheet_{}, touch_return_{};
+    Sheet sheet_{}, settings_return_{}, touch_return_{};
     Box output_{}, safe_{}, picture_{};
     std::string_view touch_page_, touch_row_;
+    std::string requested_page_;
     enum class Input { keyboard, pad, mouse, finger };
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+    Input input_ = Input::finger;
+#else
     Input input_ = Input::keyboard;
+#endif
     double density_{};
     UiFont type_{};
-    MenuPlatform platform_{};
-    bool game_controls_shown_{}, touch_sizing_{}, dragged_{}, swapped_{};
+    int control_font_ = 8;
+    bool fixed_display_{}, touch_sizing_{}, dragged_{}, swapped_{};
     PointerCapture pointer_, opening_pointer_;
     std::bitset<SDL_SCANCODE_COUNT> keys_;
     std::bitset<SDL_SCANCODE_COUNT> captured_keys_;
@@ -592,6 +668,7 @@ private:
     Pointer down_{};
     std::optional<MenuCommand> repeat_direction_;
     std::array<int, 2> axes_{};
+    std::optional<SDL_JoystickID> axis_device_;
     SDL_JoystickID repeat_device_{};
     SDL_GamepadButton repeat_button_ = SDL_GAMEPAD_BUTTON_INVALID;
     Uint64 repeat_at_{};

@@ -27,20 +27,6 @@ int main() {
     binding.copy(second, first);
     binding.adjust(second, -1);
     check(binding.same(first, second), "text settings copy and do not cycle");
-    std::vector<RawJsonMember> unknown;
-    preserve_json_member(unknown, parsed.members[0]);
-    preserve_json_member(unknown, parsed.members[3]);
-    preserve_json_member(unknown, parsed.members[2]);
-    check(unknown.size() == 2 && unknown[0].key == "extra" && unknown[1].key == "label", "last value, first position");
-
-    SettingsJsonWriter writer(2);
-    writer.add("binding", "North", true);
-    writer.add("enabled", "true", false);
-    writer.add("escapes", "\"\\\n", true);
-    writer.add_raw(unknown[0].raw_key, unknown[0].raw_value);
-    check(std::move(writer).finish() == "{\n  \"version\": 2,\n  \"binding\": \"North\",\n  \"enabled\": true,\n"
-          "  \"escapes\": \"\\\"\\\\\\u000a\",\n  \"\\u0065xtra\": {\"x\" : [true,null,-1.25e+2]}\n}\n", "writer bytes");
-
     auto invalid = parse_settings_json(R"({"valid":1,"unknown":[1e]})");
     check(invalid.members.empty() && invalid.warning ==
           "settings: malformed JSON (bad number at byte 24); using defaults", "discard partial object");

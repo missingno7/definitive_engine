@@ -1,6 +1,5 @@
 #include <definitive/pulse.hpp>
 #include <definitive/sample_voices.hpp>
-#include <definitive/sound_settings.hpp>
 
 #include <iostream>
 #include <numbers>
@@ -149,13 +148,7 @@ void voice_checks() {
 }
 
 void settings_checks() {
-    def::SoundSettings in{{.master = .37f, .music = .25f, .effects = .5f, .mute = true}, false};
-    const auto master = def::sound_setting_row(def::SoundSetting::master, in);
-    check(master.label == "Volume" && master.value == "37%" ,
-          "master row leaves the legacy settings schema alone");
-    in.levels.master = 2.f;
-    check(def::sound_setting_row(def::SoundSetting::master, in).value == "200%", "master amplification");
-    check(def::sound_setting_row(def::SoundSetting::music, in).value == "25%", "sound setting row");
+
 }
 
 void exact_voice_checks() {

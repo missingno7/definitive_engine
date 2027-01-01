@@ -84,6 +84,7 @@ void sheets(Menu& menu, std::string_view first_control, bool touch, def::UiFont 
         paint(label, drawing);
     };
     SDL_Event e{};
+    if (touch) menu.event({}, def::sdl::Pointer{def::sdl::Phase::move, 20, -1, -1, true});
     menu.open();
     record("pause");
     menu.open(Sheet::settings);

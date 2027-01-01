@@ -59,8 +59,8 @@ int main() {
     for (const int density : {1, 2, 3, 4, 8})
         for (const int image : {1, 2, 3, 4, 8})
             for (const bool mirror : {false, true}) {
-                constexpr int w = 6, h = 5, picture = 7;
-                const int side = picture * density;
+                constexpr int w = 6, h = 5, canvas_side = 7;
+                const int side = canvas_side * density;
                 // Two parts that meet in the art, over the left edge of the picture.
                 std::vector<int> seen(std::size_t(side) * side, -1), expected = seen;
                 for (const auto& [from, width] : {std::pair{0, 2}, std::pair{2, 4}})
