@@ -316,7 +316,7 @@ void TouchLayout::set_opacity(int value) {
         draft_style_.opacity = std::clamp(value, 20, 100);
 }
 void TouchLayout::toggle(std::size_t i) {
-    if (editing_ && i < draft_.size())
+    if (editing_ && i < draft_.size() && !kept(i))
         draft_style_.items[i].hidden = !draft_style_.items[i].hidden;
 }
 void TouchLayout::mirror(std::optional<std::pair<std::size_t, std::size_t>> pair) {

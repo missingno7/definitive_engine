@@ -126,6 +126,12 @@ int main() {
     auto v2 = layout.save();
     check(layout.restore(v2) && layout.opacity() == 40 && layout.hidden(1) && !layout.hit(5, 90));
     check(layout.percent(0) == 130 && layout.boxes()[0].w == 26);
+    layout.keep(1);
+    check(!layout.hidden(1) && layout.hit(5, 90) == 1);
+    layout.begin();
+    layout.toggle(1);
+    check(!layout.hidden(1));
+    layout.finish(false);
     layout.begin();
     layout.reset();
     check(layout.opacity() == 70 && !layout.hidden(1));

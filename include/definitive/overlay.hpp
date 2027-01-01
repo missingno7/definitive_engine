@@ -117,7 +117,10 @@ public:
     bool fixed_stick() const { return (editing_ ? draft_style_ : style_).fixed_stick; }
     void set_fixed_stick(bool value) { if (editing_) draft_style_.fixed_stick = value; }
     int percent(std::size_t i) const { return (editing_ ? draft_style_ : style_).items.at(i).size; }
-    bool hidden(std::size_t i) const { return (editing_ ? draft_style_ : style_).items.at(i).hidden; }
+    // The way into the menu stays visible, also in a file that has it hidden.
+    void keep(std::size_t i) { kept_ = i; }
+    bool kept(std::size_t i) const { return kept_ == i; }
+    bool hidden(std::size_t i) const { return !kept(i) && (editing_ ? draft_style_ : style_).items.at(i).hidden; }
     void set_opacity(int value);
     void toggle(std::size_t index);
     bool resize(std::size_t index, int percent);
@@ -158,6 +161,7 @@ private:
     std::vector<TouchShape> shapes_;
     std::vector<Anchor> anchors_, draft_anchors_;
     std::vector<float> radii_;
+    std::optional<std::size_t> kept_;
     bool editing_ = false;
     std::optional<Drag> drag_;
     PointerCapture capture_;

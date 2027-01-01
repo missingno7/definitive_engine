@@ -111,7 +111,7 @@ private:
         const char* short_labels[] = {"S-", "S+", "O-", "O+", "Flip", hidden ? "Show" : "Hide",
                                       "Reset", "Apply", "Exit", fixed ? "Fixed" : "Float"};
         for (int i = 0; i < (offer_fixed_ ? 10 : 9); ++i) {
-            const bool enabled = i == int(Action::toggle) ? selected && selected_ != menu_control_ : selected || i >= 2;
+            const bool enabled = i == int(Action::toggle) ? selected && selected_ != menu_control_ && !layout.kept(*selected_) : selected || i >= 2;
             const auto bounds = panel_.bounds(i);
             const int font_cell = std::max(8, bounds.h / 16 * 8);
             const bool abbreviate = bounds.w < 60 ||
