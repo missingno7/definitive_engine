@@ -3,6 +3,25 @@
 #include <stdexcept>
 
 namespace def {
+namespace {
+touch::Circle circle(Box b) {
+    return {float(b.x) + b.w * .5f, float(b.y) + b.h * .5f, std::min(b.w, b.h) * .5f};
+}
+
+bool overlaps(Box a, TouchShape a_shape, Box b, TouchShape b_shape) {
+    if (!a.w || !b.w || a.x >= b.x + b.w || b.x >= a.x + a.w ||
+        a.y >= b.y + b.h || b.y >= a.y + a.h) return false;
+    if (a_shape == TouchShape::box && b_shape == TouchShape::box) return true;
+    if (a_shape == TouchShape::box) std::swap(a, b);
+    const auto c = circle(a);
+    const float limit = c.radius + (a_shape == b_shape ? circle(b).radius : 0.f);
+    const float x = a_shape == b_shape ? circle(b).x : std::clamp(c.x, float(b.x), float(b.x + b.w));
+    const float y = a_shape == b_shape ? circle(b).y : std::clamp(c.y, float(b.y), float(b.y + b.h));
+    const float dx = c.x - x, dy = c.y - y;
+    return dx * dx + dy * dy < limit * limit;
+}
+}
+
 TouchLayout::TouchLayout(std::span<const Anchor> controls, std::span<const float> radii, int opacity,
                          std::span<const Anchor> stock, bool mirrored, std::span<const TouchShape> shapes)
     : area_{0, 0, 1, 1}, shapes_(shapes.begin(), shapes.end()), anchors_(controls.begin(), controls.end()),
@@ -127,11 +146,14 @@ void TouchLayout::update_screen() {
             if (x < area_.x || y < area_.y || x > area_.x + area_.w - w.w || y > area_.y + area_.h - w.h)
                 continue;
             const double dx = double(x) - w.x, dy = double(y) - w.y, d = dx * dx + dy * dy;
-            if (d >= distance || std::ranges::any_of(screens_, [&](Box b) {
-                return b.w && x < b.x + b.w && x + w.w > b.x && y < b.y + b.h && y + w.h > b.y;
-            })) continue;
+            if (d >= distance) continue;
+            const Box candidate{x, y, w.w, w.h};
+            bool occupied = false;
+            for (std::size_t j = 0; j < screens_.size() && !occupied; ++j)
+                occupied = overlaps(candidate, shape(i), screens_[j], shape(j));
+            if (occupied) continue;
             distance = d;
-            screens_[i] = {x, y, w.w, w.h};
+            screens_[i] = candidate;
         }
         if (!screens_[i].w) break;
     }
@@ -198,13 +220,6 @@ void TouchLayout::screen_move(std::uint64_t id, int x, int y) {
     move_anchor(drag_->index, float(x - area_.x - drag_->dx), float(y - area_.y - drag_->dy),
                 anchor_projection(), {active.get(), size()});
 }
-
-namespace {
-touch::Circle circle(Box b) {
-    return {float(b.x) + b.w * .5f, float(b.y) + b.h * .5f, std::min(b.w, b.h) * .5f};
-}
-
-} // namespace
 
 bool TouchLayout::contains(std::size_t index, Box bounds, int x, int y) const {
     return shape(index) == TouchShape::box ? bounds.contains(x, y)

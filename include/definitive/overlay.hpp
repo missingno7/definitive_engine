@@ -58,7 +58,7 @@ struct UiDraw {
     enum class Surface { panel, selection, button };
     Surface surface = Surface::button;
     std::uint32_t outline = 0;
-    enum class TextRole { ordinary, title, tab, row, help, editor };
+    enum class TextRole { ordinary, title, tab, row, help, editor, control };
     TextRole text_role = TextRole::ordinary;
 
     static UiDraw card(Box bounds, std::uint32_t ink, Surface role, std::uint32_t border = 0) {

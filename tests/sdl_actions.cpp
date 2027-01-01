@@ -65,6 +65,51 @@ SDL_Event removed() {
     return e;
 }
 
+void test_triggers() {
+    using namespace def::sdl;
+    Controls actions(defaults());
+    require(actions.bind(std::size_t(Action::fire), 1, left_trigger_button) &&
+            actions.bind(std::size_t(Action::upgrade), 1, right_trigger_button),
+            "triggers bind in the same slots as buttons");
+    require(actions.lookup(left_trigger_button) == Action::fire && actions.lookup(right_trigger_button) == Action::upgrade,
+            "trigger buttons use the same lookup");
+    def::PadControl physical{};
+    require(pad_button(left_trigger_button, physical) && physical == def::PadControl::left_trigger,
+            "platforms with digital pad input recognize trigger bindings");
+    actions.event(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 15000), 0);
+    require(!actions.held(Action::fire), "below threshold does not press");
+    actions.event(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 20000), 0);
+    require(actions.held(Action::fire) && actions.pressed(Action::fire), "trigger presses");
+    actions.consume();
+    actions.event(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 14000), 0);
+    actions.event(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 21000), 0);
+    require(actions.held(Action::fire) && !actions.pressed(Action::fire), "hysteresis prevents repeat presses");
+    actions.event(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 21000), 1);
+    actions.event(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 22000), 0);
+    actions.event(removed(), 0);
+    require(actions.held(Action::fire) && !actions.held(Action::upgrade), "unplug releases only that controller");
+    actions.event(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 10999), 1);
+    require(!actions.held(Action::fire) && actions.released(Action::fire), "below the release threshold ends the last hold");
+    actions.event(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 22000), 1);
+    SDL_Event focus{};
+    focus.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    actions.event(focus);
+    require(!actions.held(Action::upgrade) && actions.released(Action::upgrade), "focus loss releases held triggers");
+    actions.event(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 22000), 1);
+    require(actions.held(Action::upgrade), "focus loss resets the threshold latch");
+    actions.clear();
+    require(!actions.held(Action::upgrade) && !actions.pressed(Action::upgrade), "clear drops held and latched triggers");
+    require(actions.lookup(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 24000), 1) == Action::upgrade &&
+            !actions.lookup(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 19000), 1) &&
+            actions.lookup(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 24000), 0) == Action::upgrade,
+            "ordered input sees one press edge per controller");
+    actions.lookup(removed(), 1);
+    require(actions.lookup(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 24000), 1) == Action::upgrade,
+            "ordered input resets the disconnected controller");
+    require(actions.bind(std::size_t(Action::fire), 1, right_trigger_button) &&
+            actions.lookup(right_trigger_button) == Action::fire && actions.lookup(left_trigger_button) == Action::upgrade,
+            "rebind swaps the existing trigger instead of sharing it");
+}
 void test_sources_and_edges() {
     using namespace def::sdl;
     Controls actions(defaults(), Directions<Action>{Action::left, Action::right, Action::up, Action::down});
@@ -253,6 +298,7 @@ void test_pointer_controls() {
 } // namespace
 
 int main() {
+    test_triggers();
     test_sources_and_edges();
     test_bindings_round_trip();
     test_pointer_controls();

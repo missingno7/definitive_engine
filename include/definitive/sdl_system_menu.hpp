@@ -5,6 +5,7 @@
 #include "settings_menu.hpp"
 #include "touch_editor.hpp"
 #include "touch_stick_draw.hpp"
+#include <map>
 #include <set>
 
 namespace def::sdl {
@@ -94,6 +95,13 @@ public:
         if (touch_) editor_.lost(*touch_);
     }
     void pad_style(bool swapped) { swapped_ = swapped; }
+    void pad_style(SDL_GamepadType style) {
+        swapped_ = style == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO || style == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR;
+        if (pad_type_ != style) {
+            pad_type_ = style;
+            refresh();
+        }
+    }
     std::vector<Box> targets() const {
         if (sheet_ != Sheet::touch) return paused() ? menu_.targets() : std::vector<Box>{};
         std::vector<Box> result;
@@ -147,7 +155,8 @@ private:
             return keyboard(e.key);
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP:
             pads_.insert(e.gbutton.which);
-            return button(e.gbutton);
+            if (e.gbutton.button >= SDL_GAMEPAD_BUTTON_COUNT) return false;
+            return button(SDL_GamepadButton(e.gbutton.button), e.gbutton.which, e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN, e.gbutton.timestamp);
         case SDL_EVENT_GAMEPAD_AXIS_MOTION:
             pads_.insert(e.gaxis.which);
             return axis(e.gaxis);
@@ -207,9 +216,16 @@ public:
             out.push_back({round ? UiDraw::Kind::ring : UiDraw::Kind::fill, b,
                            alpha(235) | (held ? 0x536d97u : 0x243650u),
                            {}, float(std::min(b.w, b.h))});
-            out.push_back({UiDraw::Kind::text, {b.x + b.w / 8, b.y, b.w * 3 / 4, b.h},
-                           alpha(255) | 0xf0f6ffu, std::string(controls_[i].label), 0, UiDraw::Align::center,
-                           control_font_, UiDraw::Surface::button, 0, UiDraw::TextRole::row});
+            const auto label = controls_[i].label;
+            const Box text{b.x + 1, b.y, b.w - 2, b.h};
+            const auto fits = [&](int pixels) {
+                const auto extent = type_.extent(label, pixels);
+                return extent.w <= text.w && extent.h <= text.h;
+            };
+            const int pixels = fits(control_font_) ? control_font_ : type_.largest(control_font_, fits);
+            if (!label.empty() && fits(pixels))
+                out.push_back({UiDraw::Kind::text, text, alpha(255) | 0xf0f6ffu, std::string(label), 0,
+                               UiDraw::Align::center, pixels, UiDraw::Surface::button, 0, UiDraw::TextRole::control});
         }
     }
 
@@ -225,7 +241,12 @@ private:
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.scancode != SDL_SCANCODE_AC_BACK)
             input_ = Input::keyboard;
         else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
-                 (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(e.gaxis.value) > 16000)) input_ = Input::pad;
+                 (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(e.gaxis.value) > 16000)) {
+            input_ = Input::pad;
+            const auto device = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ? e.gbutton.which : e.gaxis.which;
+            if (SDL_WasInit(SDL_INIT_GAMEPAD))
+                if (auto* pad = SDL_GetGamepadFromID(device)) pad_style(SDL_GetGamepadType(pad));
+        }
         else if (e.type == SDL_EVENT_MOUSE_WHEEL && e.wheel.which != SDL_TOUCH_MOUSEID) input_ = Input::mouse;
     }
 
@@ -235,11 +256,13 @@ private:
         keys_.reset();
         captured_keys_.reset();
         buttons_.clear();
+        triggers_.clear();
         game_axes_.clear();
     }
 
     void remove_pad(SDL_JoystickID device) {
         std::erase_if(buttons_, [device](const auto& source) { return source.first == device; });
+        triggers_.erase(device);
         std::erase_if(game_axes_, [device](const auto& source) { return source.first == device; });
         if (axis_device_ == device) {
             axes_ = {};
@@ -263,16 +286,8 @@ private:
             touch_->update_stock(stock.anchors());
         }
         touch_->project(safe_);
-        int limit = std::min(safe_.w, safe_.h) / 20;
-        for (std::size_t i = 0; i < controls_.size(); ++i)
-            if (!controls_[i].stick && !touch_->kept(i) && !touch_->hidden(i))
-                limit = std::min(limit, touch_->screen(i).h / 4);
-        control_font_ = type_.largest(limit, [&](int size) {
-            for (std::size_t i = 0; i < controls_.size(); ++i)
-                if (!controls_[i].stick && !touch_->kept(i) && !touch_->hidden(i) &&
-                    type_.extent(controls_[i].label, size).w > touch_->screen(i).w * 3 / 4) return false;
-            return true;
-        });
+        const int physical = density_ > 0 ? int(std::ceil(2 * density_ / type_.step())) * type_.step() : 0;
+        control_font_ = std::max(type_.round(std::min(safe_.w, safe_.h) / 32), physical);
     }
 
     std::optional<Pointer> read_pointer(const PointerSample& p) const {
@@ -331,11 +346,10 @@ private:
         return true;
     }
 
-    bool button(const SDL_GamepadButtonEvent& e) {
-        const auto button = SDL_GamepadButton(e.button);
-        const auto source = std::pair{e.which, button};
-        if (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
-            if (repeat_button_ == button && repeat_device_ == e.which) {
+    bool button(SDL_GamepadButton button, SDL_JoystickID device, bool down, Uint64 timestamp) {
+        const auto source = std::pair{device, button};
+        if (!down) {
+            if (repeat_button_ == button && repeat_device_ == device) {
                 repeat_button_ = SDL_GAMEPAD_BUTTON_INVALID;
                 repeat_direction_.reset();
             }
@@ -354,26 +368,24 @@ private:
                     axes_ = {};
                     axis_device_.reset();
                     repeat_button_ = button;
-                    repeat_device_ = e.which;
+                    repeat_device_ = device;
                     repeat_direction_ = c;
-                    repeat_at_ = (e.timestamp ? e.timestamp : repeat_now_) + 300'000'000;
+                    repeat_at_ = (timestamp ? timestamp : repeat_now_) + 300'000'000;
                 }
-                command(*c, e.which);
+                command(*c, device);
             } else if (menu_button(button)) toggle();
         }
         return true;
     }
 
     bool axis(const SDL_GamepadAxisEvent& e) {
-        if (!valid()) return false;
-        if constexpr (requires { bindings_.axis_button(e); }) {
-            if (const auto b = bindings_.axis_button(e)) {
-                if (capturing()) capture(SDL_SCANCODE_UNKNOWN, *b);
-                else if (menu_button(*b)) toggle();
-                else return false;
-                return true;
-            }
+        const auto trigger = detail::trigger_button(e.axis);
+        if (trigger != SDL_GAMEPAD_BUTTON_INVALID) {
+            if (const auto edge = triggers_[e.which].edge(trigger, e.value))
+                return button(trigger, e.which, *edge, e.timestamp);
+            return buttons_.contains({e.which, trigger});
         }
+        if (!valid()) return false;
         if (e.axis > SDL_GAMEPAD_AXIS_LEFTY) return false;
         const auto source = std::pair{e.which, e.axis};
         if (!paused() || game_axes_.contains(source)) {
@@ -559,7 +571,7 @@ private:
                     declared[pad ? 4 : 3] = true;
                     const auto name = [&](unsigned slot) {
                         if constexpr (requires { bindings_.label(i, pad, slot); }) return bindings_.label(i, pad, slot);
-                        else return binding_label(a, pad, slot);
+                        else return binding_label(a, pad, slot, pad_type_);
                     };
                     std::int64_t timeout = 0;
                     if constexpr (requires { Bindings::capture_ns; }) timeout = Bindings::capture_ns;
@@ -724,6 +736,8 @@ private:
     std::set<std::pair<SDL_JoystickID, SDL_GamepadButton>> buttons_;
     std::set<std::pair<SDL_JoystickID, Uint8>> game_axes_;
     std::set<SDL_JoystickID> pads_;
+    std::map<SDL_JoystickID, detail::TriggerButtons> triggers_;
+    SDL_GamepadType pad_type_ = SDL_GAMEPAD_TYPE_UNKNOWN;
     std::optional<SDL_JoystickID> capture_pad_;
     Pointer down_{};
     std::optional<MenuCommand> repeat_direction_;

@@ -945,22 +945,186 @@ void control_painter() {
         void changed(std::string_view) {}
     } host;
     constexpr std::array art{
-        TouchControl{"a", "Longer", false, .17f},
-        TouchControl{"b", "B", false, .28f},
+        TouchControl{"thrust", "Thrust", false, .18f},
+        TouchControl{"use", "Use"},
+        TouchControl{"pause", "Pause", false, .10f, TouchShape::round, false, TouchLayout::Anchor{false, false, 780, 95, 80}},
         TouchControl{"stick", "", true, .22f, TouchShape::round, true},
     };
     Configuration config({}, Values{}, std::span<const MenuField<Values>>(fields), defaults(), art);
     SystemMenu menu(host, config);
-    constexpr Box out{0, 0, 1920, 1200};
-    menu.layout(out, out);
+    constexpr Box out{0, 0, 2400, 1080};
+    menu.layout(out, {110, 0, 2180, 1080}, 16);
     std::vector<UiDraw> free, held;
     menu.paint_control(free, 0);
     menu.paint_control(held, 0, true);
     menu.paint_control(free, 1);
-    check(free[0].argb != held[0].argb && free[1].text_pixels == free[3].text_pixels);
+    menu.paint_control(free, 2);
+    check(free[0].argb != held[0].argb && free[1].text_pixels == 32 && free[3].text_pixels == 32);
+    check(free[5].text_pixels < 32 && free[5].text_pixels % 8 == 0);
+    for (const auto& screen : menu_shots::screens) {
+        menu.layout(screen.output, screen.safe, screen.density, fit_frame(screen.output, 320, 200, 5. / 6));
+        free.clear();
+        menu.paint_control(free, 0);
+        menu.paint_control(free, 1);
+        check(free[1].text_pixels == free[3].text_pixels);
+    }
+    menu.layout(out, out, 20);
+    held.clear();
+    menu.paint_control(held, 1, true);
+    check(held[1].text_pixels == 40);
     std::vector<UiDraw> stick;
-    menu.paint_control(stick, 2, false, touch::StickView{false, 0, 0, 0, 0, 0, false});
+    menu.paint_control(stick, 3, false, touch::StickView{false, 0, 0, 0, 0, 0, false});
     check(!stick.empty() && stick.front().bounds.w >= menu.control_bounds("stick").w);
+}
+
+void trigger_capture() {
+    const auto file = std::filesystem::current_path() / "system-menu-configuration" / "triggers.json";
+    std::filesystem::create_directories(file.parent_path());
+    std::filesystem::remove(file);
+    struct Host {
+        std::optional<std::string_view> available(std::string_view) const { return ""; }
+        void changed(std::string_view) {}
+    } host;
+    Configuration<Values, Keys> config(file, {}, fields, defaults());
+    SystemMenu menu(host, config);
+    using Sheet = decltype(menu)::Sheet;
+    constexpr Box area{0, 0, 1280, 720};
+    menu.layout(area, area);
+    menu.open(Sheet::settings, "gamepad");
+    const auto start = [&] {
+        SDL_Event enter{};
+        enter.type = SDL_EVENT_KEY_DOWN;
+        enter.key.scancode = SDL_SCANCODE_RETURN;
+        menu.event(enter);
+        enter.type = SDL_EVENT_KEY_UP;
+        menu.event(enter);
+        check(menu.capturing());
+    };
+    const auto axis = [&](SDL_JoystickID device, SDL_GamepadAxis channel, Sint16 value) {
+        SDL_Event e{};
+        e.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+        e.gaxis.which = device; e.gaxis.axis = Uint8(channel); e.gaxis.value = value;
+        return menu.event(e);
+    };
+    start();
+    axis(1, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 15000);
+    check(menu.capturing());
+    check(axis(1, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 22000) && !menu.capturing());
+    start();
+    axis(1, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 14000);
+    axis(1, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 21000);
+    check(menu.capturing());
+    check(axis(2, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 21000) && !menu.capturing());
+    SDL_Event removed{};
+    removed.type = SDL_EVENT_GAMEPAD_REMOVED;
+    removed.gdevice.which = 2;
+    menu.event(removed);
+    start();
+    check(axis(2, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 21000) && !menu.capturing());
+    SDL_Event focus{};
+    focus.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    menu.event(focus);
+    start();
+    check(axis(1, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 22000) && !menu.capturing());
+    menu.pad_style(SDL_GAMEPAD_TYPE_PS5);
+    menu.layout(area, area);
+    check(std::ranges::any_of(menu.draw(), [](const UiDraw& d) { return d.label == "L2"; }));
+    menu.pad_style(SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO);
+    menu.layout(area, area);
+    check(std::ranges::any_of(menu.draw(), [](const UiDraw& d) { return d.label == "ZL"; }));
+    Configuration<Values, Keys> restored(file, {}, fields, defaults());
+    restored.load();
+    check(restored.warnings().empty() && restored.bindings().lookup(left_trigger_button) == Action::jump);
+    std::filesystem::remove(file);
+}
+
+void stock_places() {
+    using Shape = TouchShape;
+    using Anchor = TouchLayout::Anchor;
+    constexpr std::array corners{Anchor{false, false, 300, 300}, Anchor{false, false, 450, 450}};
+    constexpr std::array corner_radii{.10f, .10f};
+    constexpr Box square{0, 0, 500, 500};
+    TouchLayout round(corners, corner_radii, 70);
+    round.project(square);
+    check(round.screen(0) == Box{100, 100, 100, 100} && round.screen(1) == Box{175, 175, 100, 100});
+    check(menu_shots::intersects(round.screen(0), round.screen(1)));
+    constexpr std::array boxes{Shape::box, Shape::box};
+    TouchLayout boxed(corners, corner_radii, 70, {}, false, boxes);
+    boxed.project(square);
+    check(!menu_shots::intersects(boxed.screen(0), boxed.screen(1)));
+    // Stock declarations from each game's host, with the same picture aspect.
+    constexpr std::array aladdin{
+        TouchControl{"a", "A", false, .16f, Shape::round, false, Anchor{true, true, 85, 410}},
+        TouchControl{"b", "B", false, .21f, Shape::round, false, Anchor{true, true, 420, 225}},
+        TouchControl{"c", "C", false, .23f, Shape::round, false, Anchor{true, true, 150, 190}},
+        TouchControl{"start", "Start", false, .146f, Shape::round, false, Anchor{true, false, 130, 225}},
+        TouchControl{"move", "Move", true, .30f, Shape::round, true, Anchor{false, true, 260, 180}},
+    };
+    constexpr std::array pre2{
+        TouchControl{"jump", "Jump", false, .22f, Shape::round, false, Anchor{true, true, 200, 250}},
+        TouchControl{"bash", "Bash", false, .22f, Shape::round, false, Anchor{true, true, 470, 330}},
+        TouchControl{"bash_up", "Bash up", false, .17f, Shape::round, false, Anchor{true, true, 230, 520}},
+        TouchControl{"look", "Look", false, .14f, Shape::round, false, Anchor{true, true, 160, 760}},
+        TouchControl{"pause", "Pause", false, .12f, Shape::round, false, Anchor{false, false, 260, 100, 100, true}},
+        TouchControl{menu_control, "Menu", false, .12f, Shape::round, false, Anchor{false, false, 100, 100}},
+        TouchControl{"stick", "Stick", true, .30f, Shape::round, true, Anchor{false, true, 300, 280}},
+    };
+    constexpr std::array rayman{
+        TouchControl{"move", "Move", true, .28f, Shape::round, true},
+        TouchControl{"jump", "Jump", false, .21f}, TouchControl{"fist", "Fist"},
+        TouchControl{"action", "Action", false, .15f, Shape::round, false, Anchor{true, true, 90, 500}},
+        TouchControl{"confirm", "OK", false, .15f, Shape::round, false, Anchor{true, true, 550, 150}},
+        TouchControl{"back", "Back", false, .125f, Shape::round, true},
+        TouchControl{"pause", "Pause", false, .10f, Shape::round, false, Anchor{false, false, 780, 95, 80}},
+        TouchControl{menu_control, "Menu", false, .125f, Shape::box, false, Anchor{false, false, 1050, 75}},
+    };
+    constexpr std::array empires{
+        TouchControl{"move", "Move", true, .17f, Shape::round, true, Anchor{false, true, 87, 300}},
+        TouchControl{"use", "Use", false, .15f, Shape::round, false, Anchor{true, true, 96, 300}},
+        TouchControl{"jump", "Jump", false, .15f, Shape::round, false, Anchor{true, true, 96, 470}},
+    };
+    const auto overlap = [](Box a, Shape sa, Box b, Shape sb) {
+        if (sa == Shape::box && sb == Shape::box) return menu_shots::intersects(a, b);
+        if (sa == Shape::box) { std::swap(a, b); std::swap(sa, sb); }
+        const auto ac = touch::circle_in(a), bc = touch::circle_in(b);
+        const float x = sb == Shape::round ? bc.x : std::clamp(ac.x, float(b.x), float(b.x + b.w));
+        const float y = sb == Shape::round ? bc.y : std::clamp(ac.y, float(b.y), float(b.y + b.h));
+        return std::hypot(ac.x - x, ac.y - y) < ac.radius + (sb == Shape::round ? bc.radius : 0);
+    };
+    const struct { const char* name; std::span<const TouchControl> controls; double aspect; } games[]{
+        {"Aladdin", aladdin, 320. / 224}, {"Prehistorik 2", pre2, 4. / 3},
+        {"Rayman", rayman, 0}, {"Empires", empires, 1.6},
+    };
+    for (const auto& game : games) for (const auto& shape : std::span(menu_shots::screens).first<4>()) {
+        const auto output = shape.output;
+        // Rayman's default fit mode widens a 320x200 picture in pairs of columns.
+        const int rayman_pad = std::clamp(int(100. * output.w / output.h - 160 + .5), 0, 160);
+        const auto picture = game.aspect > 0 ? fit(output, int(std::lround(1000 * game.aspect)), 1000)
+                                             : fit(output, 320 + 2 * rayman_pad, 200);
+        auto layout = touch_layout(shape.safe, picture, game.controls);
+        layout.project(shape.safe);
+        std::vector<Box> wanted;
+        for (std::size_t i = 0; i < layout.size(); ++i) {
+            const float radius = (i < game.controls.size() ? game.controls[i].diameter : .125f) / 2;
+            TouchLayout alone(layout.anchors().subspan(i, 1), std::span(&radius, 1), 70);
+            alone.project(shape.safe);
+            wanted.push_back(alone.screen(0));
+        }
+        bool separated = true;
+        for (std::size_t i = 0; i < layout.size(); ++i)
+            for (std::size_t j = 0; j < i; ++j) {
+                separated &= !overlap(wanted[i], layout.shape(i), wanted[j], layout.shape(j));
+                check(!overlap(layout.screen(i), layout.shape(i), layout.screen(j), layout.shape(j)));
+            }
+        std::cout << game.name << ' ' << shape.output.w << 'x' << shape.output.h << ':';
+        bool moved = false;
+        for (std::size_t i = 0; i < layout.size(); ++i) if (wanted[i] != layout.screen(i)) {
+            check(!separated);
+            moved = true;
+            std::cout << ' ' << (i < game.controls.size() ? game.controls[i].id : menu_control);
+        }
+        std::cout << (moved ? " moved\n" : " stock unchanged\n");
+    }
 }
 
 void thumb_sizes() {
@@ -1011,6 +1175,8 @@ int main(int argc, char** argv) try {
     touch_default_on_restart();
     final_menu_contract();
     control_painter();
+    trigger_capture();
+    stock_places();
     thumb_sizes();
     const auto folder = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{};
     if (!folder.empty()) std::filesystem::create_directories(folder);

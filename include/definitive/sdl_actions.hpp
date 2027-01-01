@@ -24,11 +24,20 @@ struct ActionBinding {
     bool bind_keys = true, bind_pad = true;
 };
 
-inline std::string binding_label(ActionBinding b, bool pad, int column) {
+inline std::string binding_label(ActionBinding b, bool pad, int column, SDL_GamepadType style = SDL_GAMEPAD_TYPE_UNKNOWN) {
     if (pad) {
         const auto code = column ? b.alternate_button : b.button;
         if (code == SDL_GAMEPAD_BUTTON_INVALID)
             return "-";
+        if (code == left_trigger_button || code == right_trigger_button) {
+            const bool left = code == left_trigger_button;
+            if (style == SDL_GAMEPAD_TYPE_PS3 || style == SDL_GAMEPAD_TYPE_PS4 || style == SDL_GAMEPAD_TYPE_PS5)
+                return left ? "L2" : "R2";
+            if (style == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO || style == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR ||
+                style == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT || style == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT)
+                return left ? "ZL" : "ZR";
+            return left ? "LT" : "RT";
+        }
         switch (code) {
         case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
             return "D-pad left";
@@ -99,6 +108,7 @@ template <class Action, std::size_t N, unsigned KeySlots = 2, unsigned PadSlots 
     struct Pad {
         std::array<Mask, 2> buttons;
         Mask x, y;
+        detail::TriggerButtons triggers;
     };
     struct Contact {
         std::optional<std::size_t> control;
@@ -139,6 +149,18 @@ template <class Action, std::size_t N, unsigned KeySlots = 2, unsigned PadSlots 
         if (v > threshold)
             m.set(id(positive));
         return m;
+    }
+    struct PadEdge { SDL_GamepadButton button; bool down; };
+    static std::optional<PadEdge> pad_edge(Pad& pad, const SDL_Event& e) {
+        if ((e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) &&
+            e.gbutton.button < SDL_GAMEPAD_BUTTON_COUNT)
+            return PadEdge{SDL_GamepadButton(e.gbutton.button), e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN};
+        if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+            const auto code = detail::trigger_button(e.gaxis.axis);
+            if (code != SDL_GAMEPAD_BUTTON_INVALID)
+                if (const auto edge = pad.triggers.edge(code, e.gaxis.value)) return PadEdge{code, *edge};
+        }
+        return {};
     }
 
 public:
@@ -205,6 +227,20 @@ public:
         const auto row = action_for(buttons_, button, SDL_GAMEPAD_BUTTON_INVALID);
         return row ? std::optional(static_cast<Action>(*row)) : std::nullopt;
     }
+    // Ordered games can use this in place of event() for pad input.
+    // Pass releases and removal too so a trigger can produce its next edge.
+    std::optional<Action> lookup(const SDL_Event& e, int device) {
+        if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WILL_ENTER_BACKGROUND ||
+            e.type == SDL_EVENT_RENDER_DEVICE_RESET) {
+            pads_ = {};
+            merge();
+        }
+        if (device < 0 || std::size_t(device) >= pads_.size()) return {};
+        auto& pad = pads_[device];
+        if (e.type == SDL_EVENT_GAMEPAD_REMOVED) pad = {};
+        if (const auto edge = pad_edge(pad, e); edge && edge->down) return lookup(edge->button);
+        return {};
+    }
     bool bind(std::size_t i, std::size_t slot, SDL_Scancode key) {
         if (slot >= KeySlots || key <= SDL_SCANCODE_UNKNOWN || key >= SDL_SCANCODE_COUNT ||
             !rebind(keys_, i, slot, key, SDL_SCANCODE_UNKNOWN))
@@ -213,7 +249,7 @@ public:
         return true;
     }
     bool bind(std::size_t i, std::size_t slot, SDL_GamepadButton button) {
-        if (slot >= PadSlots || button < 0 || button >= SDL_GAMEPAD_BUTTON_COUNT ||
+        if (slot >= PadSlots || button < 0 || button >= pad_button_count ||
             !rebind(buttons_, i, slot, button, SDL_GAMEPAD_BUTTON_INVALID, required_menu_button()))
             return false;
         clear();
@@ -245,7 +281,10 @@ public:
     // The host chooses which events reach this context. Ignore repeats after
     // a focus change and require a fresh press after a clear or rebind.
     void event(const SDL_Event& e, int device = -1) {
-        if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) {
+        if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WILL_ENTER_BACKGROUND ||
+            e.type == SDL_EVENT_RENDER_DEVICE_RESET) {
+            pads_ = {};
+        } else if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) {
             if (e.key.repeat)
                 return;
             if (auto i = action_for(keys_, e.key.scancode, SDL_SCANCODE_UNKNOWN))
@@ -254,11 +293,9 @@ public:
             if (device < 0 || std::size_t(device) >= pads_.size())
                 return;
             auto& pad = pads_[device];
-            if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
-                if (auto i =
-                        action_for(buttons_, SDL_GamepadButton(e.gbutton.button), SDL_GAMEPAD_BUTTON_INVALID))
-                    pad.buttons[buttons_[*i][0] == SDL_GamepadButton(e.gbutton.button) ? 0 : 1].set(
-                        *i, e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
+            if (const auto edge = pad_edge(pad, e)) {
+                if (auto i = action_for(buttons_, edge->button, SDL_GAMEPAD_BUTTON_INVALID))
+                    pad.buttons[buttons_[*i][0] == edge->button ? 0 : 1].set(*i, edge->down);
             } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && stick_) {
                 if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX)
                     pad.x = axis(e.gaxis.value, 12000, stick_->left, stick_->right);
@@ -334,14 +371,14 @@ public:
         Keys keys{};
         Buttons buttons{};
         std::bitset<SDL_SCANCODE_COUNT> seen;
-        std::bitset<SDL_GAMEPAD_BUTTON_COUNT> used;
+        std::bitset<pad_button_count> used;
         for (std::size_t i = 0; i < N; ++i) {
             const auto& row = rows[i];
             if (row.id != defaults_[i].id) return false;
             const int a = row.key, b = KeySlots == 2 ? row.alternate : SDL_SCANCODE_UNKNOWN;
             const int c = row.button, d = PadSlots == 2 ? row.alternate_button : SDL_GAMEPAD_BUTTON_INVALID;
             if (a < 0 || a >= SDL_SCANCODE_COUNT || b < 0 || b >= SDL_SCANCODE_COUNT ||
-                c < -1 || c >= SDL_GAMEPAD_BUTTON_COUNT || d < -1 || d >= SDL_GAMEPAD_BUTTON_COUNT) return false;
+                c < -1 || c >= pad_button_count || d < -1 || d >= pad_button_count) return false;
             for (int k : {a, b}) {
                 if (!k)
                     continue;

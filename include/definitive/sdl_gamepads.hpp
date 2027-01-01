@@ -5,6 +5,7 @@
 #include <SDL3/SDL.h>
 #include <array>
 #include <cstddef>
+#include <optional>
 #include <type_traits>
 #include <vector>
 
@@ -18,7 +19,35 @@ struct AxisThreshold {
     }
 };
 
+// Engine button codes for the two analog inputs. They follow the SDL button
+// range and are stored in the same binding slots as physical buttons.
+inline constexpr auto left_trigger_button = SDL_GamepadButton(SDL_GAMEPAD_BUTTON_COUNT);
+inline constexpr auto right_trigger_button = SDL_GamepadButton(SDL_GAMEPAD_BUTTON_COUNT + 1);
+inline constexpr int pad_button_count = SDL_GAMEPAD_BUTTON_COUNT + 2;
+
 namespace detail {
+inline constexpr AxisThreshold trigger_threshold{16384, 11000};
+
+inline SDL_GamepadButton trigger_button(Uint8 axis) {
+    if (axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER) return left_trigger_button;
+    if (axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) return right_trigger_button;
+    return SDL_GAMEPAD_BUTTON_INVALID;
+}
+
+class TriggerButtons {
+    std::array<bool, 2> held_{};
+public:
+    // Returns a button edge, leaving the held state alone in the hysteresis band.
+    std::optional<bool> edge(SDL_GamepadButton button, Sint16 value) {
+        auto& held = held_[button == right_trigger_button];
+        std::optional<bool> edge;
+        trigger_threshold.apply(value, 0, [&](int, bool down) {
+            if (held != down) { held = down; edge = down; }
+        });
+        return edge;
+    }
+};
+
 // Emits assignments, not edges. The pad's held table deduplicates them
 // together with button events and releases them on focus loss or removal.
 struct DigitalAxes {
@@ -46,6 +75,10 @@ struct DigitalAxes {
 } // namespace detail
 
 inline bool pad_button(SDL_GamepadButton button, PadControl& control) {
+    if (button == left_trigger_button || button == right_trigger_button) {
+        control = button == left_trigger_button ? PadControl::left_trigger : PadControl::right_trigger;
+        return true;
+    }
     switch (button) {
     case SDL_GAMEPAD_BUTTON_DPAD_UP: control = PadControl::dpad_up; return true;
     case SDL_GAMEPAD_BUTTON_DPAD_DOWN: control = PadControl::dpad_down; return true;
@@ -90,7 +123,7 @@ public:
             static_cast<int>(PadControl::stick_left), static_cast<int>(PadControl::stick_right),
             static_cast<int>(PadControl::stick_up), static_cast<int>(PadControl::stick_down),
             static_cast<int>(PadControl::left_trigger), static_cast<int>(PadControl::right_trigger),
-            {16384, 11469}, {16384, 11000}};
+            {16384, 11469}, trigger_threshold};
         axes.apply(axis, raw, [&](int index, bool down) {
             set(static_cast<PadControl>(index), down, emit);
         });

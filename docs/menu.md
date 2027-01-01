@@ -76,6 +76,13 @@ device. One slot removes the secondary column. Custom bindings can declare
 same rule at load, for example `settings.load([this](auto code) {
 return reserved_input(*this, code); });`.
 
+Use `left_trigger_button` and `right_trigger_button` in the same binding slots as
+other pad buttons. Feed raw SDL axis events to `Actions::event(event, slot)`.
+Ordered games can use `Actions::lookup(event, slot)` for the controller press
+instead. Both take raw releases, focus loss and device removal to clear the
+trigger. Games that already receive `PadControl` can match bindings with
+`pad_button`. The menu labels triggers for the pad in use.
+
 Call `layout(output, safe, pixels_per_mm, picture, font)` before pointer input and
 when the output, safe area or picture changes. The last three arguments are optional.
 Pass real SDL events to `event` before game input. Give it converted pointer
@@ -99,6 +106,9 @@ painter with `paint_control(out, index, held, stick)` in play. The stick view is
 optional. Games with custom art can provide `paint_control(out, index, layout)`
 on the host and use that painter in play as well. Controls take automatic
 positions or an optional corner anchor. The engine supplies Menu.
+Round controls may share corners of their bounding boxes where the circles
+do not overlap. The default control painter uses a common wanted text size
+and steps down only for a label that needs the space.
 
 Declare `Standard::touch_controls` against a `TouchControls` member initialized
 to `TouchControls::automatic`. Use `controls_shown()` to paint and accept the

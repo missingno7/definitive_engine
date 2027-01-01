@@ -282,8 +282,8 @@ private:
             int key = a.key, key2 = a.alternate, pad = a.button, pad2 = a.alternate_button;
             if (!child.warning.empty() || !number(child, "key", key, 0, SDL_SCANCODE_COUNT - 1) ||
                 (binding_slots<Bindings>(false) == 2 && !number(child, "key2", key2, 0, SDL_SCANCODE_COUNT - 1)) ||
-                !number(child, "pad", pad, -1, 255) ||
-                (binding_slots<Bindings>(true) == 2 && !number(child, "pad2", pad2, -1, 255))) {
+                !number(child, "pad", pad, -1, pad_button_count - 1) ||
+                (binding_slots<Bindings>(true) == 2 && !number(child, "pad2", pad2, -1, pad_button_count - 1))) {
                 invalid(a.id);
                 continue;
             }

@@ -26,7 +26,7 @@ inline void geometry(std::span<const def::Box> targets, std::span<const def::UiD
         for (std::size_t j = 0; j < i; ++j)
             if (intersects(targets[i], targets[j])) throw std::runtime_error(std::string(sheet) + ": intersecting targets");
     using Role = def::UiDraw::TextRole;
-    std::array<int, 6> sizes{};
+    std::array<int, 7> sizes{};
     for (const auto& text : commands) {
         if (text.kind != def::UiDraw::Kind::text || text.label.empty() || text.text_role == Role::ordinary) continue;
         const int px = text.text_pixels;
@@ -34,6 +34,7 @@ inline void geometry(std::span<const def::Box> targets, std::span<const def::UiD
         if (px < type.minimum() || px % type.step() || size.w > text.bounds.w || size.h > text.bounds.h)
             throw std::runtime_error(std::string(sheet) + ": text has no room: " + text.label + " (" +
                                      std::to_string(size.w) + " in " + std::to_string(text.bounds.w) + ")");
+        if (text.text_role == Role::control) continue;
         auto& current = sizes[unsigned(text.text_role)];
         if (current && current != px) throw std::runtime_error(std::string(sheet) + ": mixed text sizes");
         current = px;
