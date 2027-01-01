@@ -1,0 +1,121 @@
+#pragma once
+#include <definitive/png.hpp>
+#include <definitive/sdl_system_menu.hpp>
+#include <cstring>
+
+namespace menu_shots {
+constexpr struct Screen {
+    def::Box output, safe;
+    double density;
+} screens[]{
+    {{0, 0, 2400, 1080}, {110, 0, 2180, 1080}, 16},
+    {{0, 0, 1920, 1200}, {0, 0, 1920, 1200}, 8.8},
+    {{0, 0, 1280, 720}, {0, 0, 1280, 720}, 0},
+    {{0, 0, 1080, 2400}, {0, 110, 1080, 2180}, 16},
+    {{0, 0, 640, 360}, {0, 0, 640, 360}, 0},
+};
+
+inline bool intersects(def::Box a, def::Box b) {
+    return a.w > 0 && a.h > 0 && b.w > 0 && b.h > 0 &&
+           a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+inline void geometry(std::span<const def::Box> targets, std::span<const def::UiDraw> commands, std::string_view sheet) {
+    for (std::size_t i = 0; i < targets.size(); ++i)
+        for (std::size_t j = 0; j < i; ++j)
+            if (intersects(targets[i], targets[j])) throw std::runtime_error(std::string(sheet) + ": intersecting targets");
+    for (const auto& text : commands) {
+        if (text.kind != def::UiDraw::Kind::text || text.label.empty()) continue;
+        const int size = int(text.label.size());
+        const int cell = def::Canvas8::text_cell(text);
+        if (cell < 1 || cell * size > text.bounds.w || cell > text.bounds.h)
+            throw std::runtime_error(std::string(sheet) + ": text has no room: " + text.label);
+    }
+}
+
+inline void bitmap(const std::filesystem::path& path, def::Box output, def::Box design, std::span<const def::UiDraw> commands) {
+    def::Canvas8 canvas(&def::font8);
+    canvas.resize(output.w, output.h);
+    canvas.fill(output, 0xff526c82);
+    std::vector<def::UiDraw> scaled;
+    for (auto command : commands) {
+        auto& b = command.bounds;
+        const auto x = [&](int v) { return v * output.w / design.w; };
+        const auto y = [&](int v) { return v * output.h / design.h; };
+        b = {x(b.x), y(b.y), x(b.x + b.w) - x(b.x), y(b.y + b.h) - y(b.y)};
+        command.thickness *= float(output.h) / design.h;
+        command.text_pixels = y(command.text_pixels);
+        scaled.push_back(std::move(command));
+    }
+    canvas.paint(scaled);
+    if (!def::write_png(path, output.w, output.h, canvas.pixels())) throw std::runtime_error("PNG write failed");
+}
+
+#ifdef DEF_TTF_SHOTS
+inline void ttf(const std::filesystem::path& path, def::Box output, def::Box design, std::span<const def::UiDraw> commands) {
+    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface(
+        SDL_CreateSurface(output.w, output.h, SDL_PIXELFORMAT_ARGB8888), SDL_DestroySurface);
+    if (!surface) throw std::runtime_error(SDL_GetError());
+    std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer(SDL_CreateSoftwareRenderer(surface.get()), SDL_DestroyRenderer);
+    if (!renderer) throw std::runtime_error(SDL_GetError());
+    SDL_SetRenderDrawColor(renderer.get(), 82, 108, 130, 255);
+    SDL_RenderClear(renderer.get());
+    def::sdl::Overlay painter(renderer.get());
+    painter.paint(design.w, design.h, commands);
+    SDL_FlushRenderer(renderer.get());
+    std::vector<std::uint32_t> pixels(std::size_t(output.w) * output.h);
+    for (int y = 0; y < output.h; ++y)
+        std::memcpy(pixels.data() + std::size_t(y) * output.w, static_cast<const char*>(surface->pixels) + y * surface->pitch,
+                    std::size_t(output.w) * sizeof(std::uint32_t));
+    if (!def::write_png(path, output.w, output.h, pixels)) throw std::runtime_error("PNG write failed");
+}
+#endif
+
+template<class Menu, class Paint>
+void sheets(Menu& menu, std::string_view first_control, bool touch, Paint paint) {
+    using Sheet = typename Menu::Sheet;
+    const auto record = [&](std::string_view label) {
+        if (touch && menu.sheet() != Sheet::touch) {
+            menu.event({}, def::sdl::Pointer{def::sdl::Phase::down, 20, -1, -1, true});
+            menu.event({}, def::sdl::Pointer{def::sdl::Phase::cancel, 20, -1, -1, true});
+        }
+        const auto drawing = menu.draw();
+        geometry(menu.targets(), drawing, label);
+        paint(label, drawing);
+    };
+    SDL_Event e{};
+    menu.open();
+    record("pause");
+    menu.open(Sheet::settings);
+    const auto first_page = menu.page();
+    do {
+        record(menu.page());
+        const auto first_row = menu.selected();
+        for (int i = 0; i < 128; ++i) {
+            e.type = SDL_EVENT_KEY_DOWN;
+            e.key.scancode = SDL_SCANCODE_DOWN;
+            menu.event(e);
+            geometry(menu.targets(), menu.draw(), menu.page());
+            if (menu.selected() == first_row) break;
+        }
+        if (menu.page() == "keys") {
+            e.type = SDL_EVENT_KEY_DOWN;
+            e.key.scancode = SDL_SCANCODE_RETURN;
+            menu.event(e);
+            if (!menu.capturing()) throw std::runtime_error("binding capture missing");
+            record("capture");
+            menu.cancel_capture();
+        }
+        e.type = SDL_EVENT_KEY_DOWN;
+        e.key.scancode = SDL_SCANCODE_TAB;
+        menu.event(e);
+    } while (menu.page() != first_page);
+    menu.open(Sheet::touch);
+    const auto b = menu.control_bounds(first_control);
+    menu.event({}, def::sdl::Pointer{def::sdl::Phase::down, 42, b.x + b.w / 2, b.y + b.h / 2, true});
+    menu.event({}, def::sdl::Pointer{def::sdl::Phase::up, 42, b.x + b.w / 2, b.y + b.h / 2, true});
+    record("editor");
+    menu.open(Sheet::closed);
+}
+} // namespace menu_shots
+

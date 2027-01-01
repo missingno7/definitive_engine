@@ -10,6 +10,7 @@ public:
     void button(int id, Box bounds, std::string label, bool active = false, bool enabled = true, bool action = false);
     void appearance(int id, std::string_view label, bool enabled);
     Box bounds(int id) const;
+    void avoid(Box control);
     // Outside the panel the gesture belongs to the layout. Slop is in input pixels.
     bool down(float x, float y, float scale = 1, float slop = 0);
     bool move(float x, float y);

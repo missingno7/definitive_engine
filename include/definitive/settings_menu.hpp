@@ -28,6 +28,7 @@ struct MenuRow {
     BindingDevice device{};
     std::int64_t capture_ns{};
     std::string hint{};
+    std::string_view id{};
     bool selectable() const { return kind != MenuRowKind::text && kind != MenuRowKind::binding_header; }
 };
 
@@ -36,6 +37,7 @@ struct MenuPage {
     std::vector<MenuRow> rows;
     std::string_view short_title{};
     bool binding_columns = false;
+    std::string_view id{};
 };
 
 struct MenuStyle {
@@ -46,20 +48,26 @@ struct MenuStyle {
     double pixels_per_mm = 0; // Physical output pixels per mm, expressed in this layout's coordinates.
     bool touch = false;
     int title_pixels = 0;
+    bool responsive = false;
     bool operator==(const MenuStyle&) const = default;
 };
 
 struct MenuHints {
     std::string help, navigation, pages, save_problem;
+    std::string_view capture_cancel{};
 };
 
-// Row indices go back to the client for persistence and game-specific actions.
 // The same grid supplies the draw commands and the pointer targets.
 class Menu {
 public:
     enum class Kind { none, close, adjust, activate, clear };
     struct Result { Kind kind{}; int direction = 1; };
-    BindingEditor<int> capture;
+    struct BindingTarget {
+        int legacy_row;
+        std::string_view id;
+        operator int() const { return legacy_row; }
+    };
+    BindingEditor<BindingTarget> capture;
 
     void pages(std::vector<MenuPage> pages);
     void open(int tab = -1);
@@ -67,6 +75,13 @@ public:
     bool is_open() const { return open_; }
     int tab() const { return tab_; }
     int row() const { return cursor_.row; }
+    std::string_view page_id() const { return tab_ < int(pages_.size()) ? pages_[tab_].id : std::string_view{}; }
+    std::string_view row_id() const { return row() < int(rows().size()) ? rows()[row()].id : std::string_view{}; }
+    std::string_view capture_id() const { return capture.waiting() ? capture.target()->id : std::string_view{}; }
+    std::string_view reason() const { return row() < int(rows().size()) ? rows()[row()].reason : std::string_view{}; }
+    void focus(std::string_view page, std::string_view row);
+    std::vector<Box> targets() const;
+    Box row_bounds(std::string_view id) const;
     int row_height() const { return height_; }
     int row_stride() const { return height_ + style_.row_gap; }
     Box row_bounds(int row) const;
@@ -103,7 +118,7 @@ private:
     std::vector<MenuPage> pages_;
 };
 
-// A single sheet of actions, with the same layout for drawing and hit testing.
+// Legacy pause adapter. Remove after the clients adopt sdl_system_menu.hpp.
 template<class Action>
 class ActionMenu : public Menu {
 public:

@@ -6,6 +6,7 @@
 #include <definitive/touch_stick_draw.hpp>
 
 namespace def::sdl {
+// Legacy painter adapter. SystemMenu paints the shared editor's commands.
 class TouchEditor : public def::TouchEditor {
 public:
     explicit TouchEditor(std::optional<std::size_t> stick_control = {},

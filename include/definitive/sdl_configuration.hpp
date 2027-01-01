@@ -1,0 +1,241 @@
+#pragma once
+#include "sdl_actions.hpp"
+#include "sdl_menu_items.hpp"
+#include <map>
+
+namespace def::sdl {
+
+// The game reads live values. Persisted choices are recorded only on edits,
+// so a later save of another item cannot write a command-line override.
+template<class Values, class Bindings> class Configuration {
+public:
+    using Field = SettingField<Values>;
+    Configuration(std::filesystem::path folder, Values defaults, std::span<const MenuField<Values>> items,
+                  Bindings bindings, std::span<const TouchControl> controls = {}, int opacity = 70,
+                  std::filesystem::path filename = "settings.json")
+        : file_(folder.empty() ? std::filesystem::path{} : folder / filename),
+          defaults_(std::move(defaults)), active_(defaults_), items_(items), bindings_(std::move(bindings)),
+          controls_(controls), opacity_(opacity) {
+        if constexpr (requires { bindings_.use_values(active_); }) bindings_.use_values(active_);
+        for (std::size_t i = 0; i < Bindings::count; ++i) default_bindings_[i] = bindings_.binding(i);
+        if (!controls.empty()) touch_ = touch_layout({0, 0, 800, 600}, {0, 0, 800, 600}, controls, opacity);
+    }
+    Configuration(const Configuration&) = delete;
+    Configuration& operator=(const Configuration&) = delete;
+
+    Values& active() { return active_; }
+    const Values& active() const { return active_; }
+    Bindings& bindings() { return bindings_; }
+    TouchLayout* layout() { return touch_ ? &*touch_ : nullptr; }
+    const TouchLayout* layout() const { return touch_ ? &*touch_ : nullptr; }
+    std::span<const TouchControl> controls() const { return controls_; }
+    std::span<const MenuField<Values>> items() const { return items_; }
+    int default_opacity() const { return opacity_; }
+    const std::string& save_problem() const { return problem_; }
+    const std::vector<std::string>& warnings() const { return warnings_; }
+    const std::filesystem::path& path() const { return file_; }
+
+    static const Field* item(std::span<const MenuField<Values>> items, std::string_view id) {
+        for (const auto& entry : items)
+            if (std::ranges::equal(std::string_view(entry.field.key), id, [](char key, char input) {
+                return key == input || (key == '_' && input == '-');
+            })) return &entry.field;
+        return nullptr;
+    }
+    bool override_setting(std::string_view id, std::string_view text, std::string& error) {
+        if (const auto* field = item(items_, id); field && field->set(active_, text)) return true;
+        error = "Unknown setting or invalid value: " + std::string(id);
+        return false;
+    }
+    bool reset(std::string_view id) {
+        const auto* field = item(items_, id);
+        if (!field) return false;
+        field->copy(active_, defaults_);
+        return commit(field->key);
+    }
+    void load() {
+        if (file_.empty()) return;
+        const auto read = SettingsFile(file_, kSettingsMaxBytes).read(warnings_);
+        if (read.status == TextReadStatus::Missing) return;
+        const auto json = parse_settings_json(read.text);
+        if (read.status != TextReadStatus::Loaded || !json.warning.empty()) {
+            unreadable_ = true;
+            problem_ = "Settings unreadable. The next save will set the file aside.";
+            warnings_.push_back(problem_);
+            return;
+        }
+        for (const auto& entry : json.members) {
+            if (entry.key == "bindings") {
+                if (read_bindings(entry)) remember_bindings();
+                else invalid(entry.key);
+            } else if (entry.key == "touch_layout" && touch_) {
+                if (read_layout(entry)) saved_[entry.key] = {encode_layout(), false};
+                else invalid(entry.key);
+            } else if (const auto* field = item(items_, entry.key); field && entry.key == field->key) {
+                if (field->number.json_kind() == entry.kind && field->set(active_, entry.scalar())) remember(*field);
+                else {
+                    field->copy(active_, defaults_);
+                    saved_.erase(entry.key);
+                    invalid(entry.key);
+                }
+            }
+        }
+    }
+    bool commit(std::string_view id) {
+        if (id == "bindings") remember_bindings();
+        else if (id == "touch_layout" && touch_) saved_["touch_layout"] = {encode_layout(), false};
+        else if (const auto* field = item(items_, id)) remember(*field);
+        else return false;
+        if (file_.empty()) return false;
+        std::string notice;
+        if (unreadable_) {
+            if (!move_aside(notice)) return false;
+            unreadable_ = false;
+        }
+        SettingsJsonWriter writer(0);
+        for (const auto& [key, output] : saved_) writer.add(key, output.text, output.quoted);
+        if (!write_settings_text(file_, std::move(writer).finish(), problem_)) return false;
+        problem_ = std::move(notice);
+        return true;
+    }
+
+private:
+    struct Encoded { std::string text; bool quoted{}; };
+    static const JsonMember* member(const SettingsJson& json, std::string_view key) {
+        const auto match = std::find_if(json.members.rbegin(), json.members.rend(),
+            [key](const auto& entry) { return entry.key == key; });
+        return match == json.members.rend() ? nullptr : &*match;
+    }
+    static bool number(const SettingsJson& json, const char* key, int& number, int min, int max) {
+        const auto* item = member(json, key);
+        if (!item) return true;
+        double value{};
+        if (item->kind != JsonKind::number || !parse_setting_number(item->scalar(), value) ||
+            value < min || value > max || value != std::floor(value)) return false;
+        number = int(value);
+        return true;
+    }
+    static void put(SettingsJsonWriter& out, std::string_view key, int n) { out.add(key, std::to_string(n), false); }
+    void invalid(std::string_view id) { warnings_.push_back("Invalid value for " + std::string(id) + "; using the default"); }
+    void remember(const Field& field) { saved_[field.key] = {field.text(active_), field.number.quoted()}; }
+    bool move_aside(std::string& notice) {
+        std::error_code error;
+        if (!std::filesystem::is_regular_file(file_, error)) {
+            problem_ = "Could not set the unreadable settings file aside";
+            return false;
+        }
+        auto backup = file_;
+        backup += ".unreadable";
+        for (unsigned suffix = 1; std::filesystem::exists(backup, error) && !error; ++suffix) {
+            backup = file_;
+            backup += ".unreadable." + std::to_string(suffix);
+        }
+        if (!error) std::filesystem::rename(file_, backup, error);
+        if (error) {
+            problem_ = "Could not set the unreadable settings file aside: " + error.message();
+            return false;
+        }
+        notice = "Unreadable settings set aside as " + backup.filename().string();
+        warnings_.push_back(notice);
+        return true;
+    }
+    void remember_bindings() {
+        SettingsJsonWriter out(0);
+        bool has_edits = false;
+        for (std::size_t i = 0; i < Bindings::count; ++i) {
+            const auto a = bindings_.binding(i);
+            const auto d = default_bindings_[i];
+            SettingsJsonWriter row(0);
+            bool edited = false;
+            const auto store = [&](const char* name, int current, int baseline) {
+                if (current != baseline) { put(row, name, current); edited = true; }
+            };
+            store("key", a.key, d.key); store("key2", a.alternate, d.alternate);
+            store("pad", a.button, d.button); store("pad2", a.alternate_button, d.alternate_button);
+            if (edited && !a.id.empty()) { out.add(a.id, std::move(row).finish(), false); has_edits = true; }
+        }
+        if (has_edits) saved_["bindings"] = {std::move(out).finish(), false};
+        else saved_.erase("bindings");
+    }
+    bool read_bindings(const JsonMember& entry) {
+        const auto json = parse_settings_json(entry.raw_value);
+        if (!json.warning.empty()) return false;
+        auto rows = default_bindings_;
+        for (auto& a : rows) {
+            const auto* item = member(json, a.id);
+            if (!item) continue;
+            const auto child = parse_settings_json(item->raw_value);
+            int key = a.key, key2 = a.alternate, pad = a.button, pad2 = a.alternate_button;
+            if (!child.warning.empty() || !number(child, "key", key, 0, SDL_SCANCODE_COUNT - 1) ||
+                !number(child, "key2", key2, 0, SDL_SCANCODE_COUNT - 1) ||
+                !number(child, "pad", pad, -1, 255) || !number(child, "pad2", pad2, -1, 255)) {
+                invalid(a.id);
+                continue;
+            }
+            a.key = SDL_Scancode(key); a.alternate = SDL_Scancode(key2);
+            a.button = SDL_GamepadButton(pad); a.alternate_button = SDL_GamepadButton(pad2);
+        }
+        return bindings_.load_bindings(rows);
+    }
+    std::string_view control_id(std::size_t i) const { return i < controls_.size() ? controls_[i].id : menu_control; }
+    std::string encode_layout() const {
+        SettingsJsonWriter out(0), controls(0);
+        put(out, "opacity", touch_->opacity());
+        put(out, "fixed", touch_->fixed_stick());
+        put(out, "mirrored", touch_->mirrored());
+        for (std::size_t i = 0; i < touch_->size(); ++i) {
+            const auto a = touch_->anchors()[i];
+            SettingsJsonWriter row(0);
+            put(row, "x", a.x); put(row, "y", a.y);
+            put(row, "right", a.right); put(row, "bottom", a.bottom);
+            put(row, "size", a.size); put(row, "hidden", touch_->hidden(i));
+            controls.add(control_id(i), std::move(row).finish(), false);
+        }
+        out.add("controls", std::move(controls).finish(), false);
+        return std::move(out).finish();
+    }
+    bool read_layout(const JsonMember& entry) {
+        const auto json = parse_settings_json(entry.raw_value);
+        if (!json.warning.empty()) return false;
+        int opacity = opacity_, fixed = 0, mirrored = 0;
+        if (!number(json, "opacity", opacity, 20, 100)) { invalid("opacity"); opacity = opacity_; }
+        if (!number(json, "fixed", fixed, 0, 1)) invalid("fixed");
+        if (!number(json, "mirrored", mirrored, 0, 1)) invalid("mirrored");
+        const auto* group = member(json, "controls");
+        if (!group && !member(json, "opacity") && !member(json, "fixed") && !member(json, "mirrored")) return false;
+        const auto entries = group ? parse_settings_json(group->raw_value) : SettingsJson{};
+        if (!entries.warning.empty()) return false;
+        std::vector<TouchLayout::Anchor> anchors(touch_->anchors().begin(), touch_->anchors().end());
+        for (std::size_t i = 0; i < anchors.size(); ++i) {
+            const auto* item = member(entries, control_id(i));
+            if (!item) continue;
+            const auto row = parse_settings_json(item->raw_value);
+            auto& a = anchors[i];
+            int x = a.x, y = a.y, size = a.size, right = a.right, bottom = a.bottom, hidden = a.hidden;
+            using A = TouchLayout::Anchor;
+            if (!row.warning.empty() || !number(row, "x", x, 0, A::kMost) || !number(row, "y", y, 0, A::kMost) ||
+                !number(row, "size", size, A::kMinSize, A::kMaxSize) || !number(row, "right", right, 0, 1) ||
+                !number(row, "bottom", bottom, 0, 1) || !number(row, "hidden", hidden, 0, 1)) {
+                invalid(control_id(i));
+                continue;
+            }
+            a = {bool(right), bool(bottom), std::uint16_t(x), std::uint16_t(y), std::uint8_t(size), bool(hidden) && !touch_->kept(i)};
+        }
+        return touch_->restore_anchors(anchors, opacity, fixed, mirrored);
+    }
+
+    std::filesystem::path file_;
+    Values defaults_, active_;
+    std::span<const MenuField<Values>> items_;
+    Bindings bindings_;
+    std::span<const TouchControl> controls_;
+    int opacity_;
+    std::optional<TouchLayout> touch_;
+    std::array<ActionBinding, Bindings::count> default_bindings_;
+    std::map<std::string, Encoded> saved_;
+    std::vector<std::string> warnings_;
+    std::string problem_;
+    bool unreadable_{};
+};
+} // namespace def::sdl
+

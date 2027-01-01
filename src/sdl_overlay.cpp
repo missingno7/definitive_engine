@@ -130,6 +130,13 @@ void Overlay::fill(Box b, Color c, int radius) const {
 void Overlay::paint(int w, int h, std::span<const UiDraw> items) const {
     if (w <= 0 || h <= 0)
         throw std::invalid_argument("invalid overlay size");
+    struct Blend {
+        SDL_Renderer* renderer;
+        SDL_BlendMode previous{};
+        explicit Blend(SDL_Renderer* r) : renderer(r) { require(SDL_GetRenderDrawBlendMode(r, &previous)); }
+        ~Blend() { SDL_SetRenderDrawBlendMode(renderer, previous); }
+    } blend(renderer_);
+    require(SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND));
     const double sx = double(output_.w) / w, sy = double(output_.h) / h;
     for (const auto& item : items) {
         auto b = item.bounds;

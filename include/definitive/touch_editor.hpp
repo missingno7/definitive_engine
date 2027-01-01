@@ -9,7 +9,7 @@ namespace def {
 // the layout before hit testing and keep ownership of file names and controls.
 class TouchEditor {
 public:
-    enum class Action { smaller, larger, opacity_down, opacity_up, mirror, toggle, reset, apply, cancel, fixed_stick };
+    enum class Action { smaller, larger, opacity_down, opacity_up, mirror, toggle, reset, apply, cancel, fixed_stick, reset_all };
 
     explicit TouchEditor(std::optional<std::pair<std::size_t, std::size_t>> mirror_pair = {},
                          std::optional<std::size_t> menu_control = {}, bool offer_fixed = false,
@@ -49,25 +49,32 @@ public:
         layout.release(event.id);
         pointer_.cancel();
         const auto action = panel_.up(float(event.x), float(event.y));
+        if (responsive_ && selected_) panel_.avoid(layout.screen(*selected_));
         return action && activate(layout, static_cast<Action>(*action));
     }
 
     std::vector<UiDraw> tools() const { return safe_ ? panel_.draw() : std::vector<UiDraw>{}; }
     std::optional<std::size_t> selected() const { return selected_; }
-    void layout(Box safe, const TouchLayout& model) {
-        if (safe_ != safe) {
+    void default_opacity(int value) { default_opacity_ = value; }
+    void layout(Box safe, const TouchLayout& model, bool responsive = false, double pixels_per_mm = 0) {
+        const bool compact = pixels_per_mm > 0 ? safe.w < pixels_per_mm * 155 : std::min(safe.w, safe.h) < 500;
+        if (safe_ != safe || responsive_ != responsive || compact_ != compact) {
             safe_ = safe;
-            toolbar(safe);
+            responsive_ = responsive;
+            compact_ = compact;
+            if (responsive) grouped_toolbar(safe);
+            else toolbar(safe);
         }
         update_tools(model);
     }
     void select(std::size_t i, const TouchLayout& layout) {
         selected_ = i;
         update_tools(layout);
+        if (responsive_) panel_.avoid(layout.screen(i));
     }
     void select_next(const TouchLayout& layout) {
-        if (!layout.boxes().empty())
-            select(selected_ ? (*selected_ + 1) % layout.boxes().size() : 0, layout);
+        if (layout.size() != 0)
+            select(selected_ ? (*selected_ + 1) % layout.size() : 0, layout);
     }
     void lost(TouchLayout& layout) {
         layout.lost();
@@ -85,44 +92,82 @@ private:
     TouchPanel panel_;
     std::optional<Box> safe_;
     std::optional<std::size_t> selected_;
+    bool responsive_{};
+    bool compact_{};
+
+    void grouped_toolbar(Box safe) {
+        const int unit = std::min(safe.w, safe.h);
+        const int gap = std::max(3, unit / 100);
+        const bool stacked = compact_;
+        const int width = std::max(1, std::min(safe.w - 2 * gap, stacked ? unit * 7 / 8 : unit * 5 / 4));
+        const int rows = stacked ? 5 : 3;
+        const int height = std::max(10, std::min(unit / 12, (safe.h - (rows + 4) * gap) / (rows + 1)));
+        const int panel_h = rows * (height + gap) + 4 * gap;
+        panel_.layout(safe, {safe.x + (safe.w - width) / 2, safe.y + (safe.h - panel_h) / 2, width, panel_h}, true);
+        int y = gap * 2;
+        const auto row = [&](std::initializer_list<Action> actions) {
+            const int count = int(actions.size());
+            const int w = (width - (count + 1) * gap) / count;
+            int x = gap;
+            for (auto action : actions) {
+                panel_.button(int(action), {x, y, w, height}, {}, false, true, action == Action::apply);
+                x += w + gap;
+            }
+            y += height + gap;
+        };
+        using enum Action;
+        if (stacked) {
+            row({smaller, larger}); row({toggle, reset});
+            row({opacity_down, opacity_up}); row({fixed_stick, mirror, reset_all});
+        } else {
+            row({smaller, larger, toggle, reset});
+            row({opacity_down, opacity_up, fixed_stick, mirror, reset_all});
+        }
+        y += gap;
+        row({cancel, apply});
+    }
 
     void toolbar(Box safe) {
         const int unit = std::max(1, std::min(safe.w / 96, safe.h / 72));
         const int height = std::min(unit * 9, std::max(1, safe.h * 17 / 100 - 2 * unit));
         const int width = std::max(1, safe.w - unit * 4);
         const int rows = offer_fixed_ ? 2 : 1;
-        const int columns = offer_fixed_ ? 5 : 9;
+        const int columns = offer_fixed_ ? 6 : 9;
         const int top = offer_fixed_ ? safe.h / 5 : unit * 2;
         panel_.layout(safe, {safe.x + unit * 2, safe.y + top, width, height * rows}, true);
         const int pad = std::max(4, height / 10), gap = std::max(3, height / 12);
         const int w = (width - 2 * pad - gap * (columns - 1)) / columns;
-        for (int i = 0; i < rows * columns; ++i)
+        for (int i = 0; i < (offer_fixed_ ? 11 : 9); ++i)
             panel_.button(i, {pad + i % columns * (w + gap), pad + i / columns * height, w, height - 2 * pad},
                           {}, false, true, i == int(Action::reset));
     }
 
     void update_tools(const TouchLayout& layout) {
         if (!safe_) return;
-        const bool selected = selected_ && *selected_ < layout.boxes().size();
+        const bool selected = selected_ && *selected_ < layout.size();
         const bool hidden = selected && layout.hidden(*selected_);
         const bool fixed = layout.fixed_stick();
         const char* labels[] = {"Size -", "Size +", "Opacity -", "Opacity +", "Mirror",
-                                hidden ? "Show" : "Hide", selected ? "Reset one" : "Reset all", "Apply", "Cancel", fixed ? "Fixed" : "Floating"};
+                                hidden ? "Show" : "Hide", selected || responsive_ ? "Reset one" : "Reset all", "Done", "Cancel", fixed ? "Fixed stick" : "Floating stick", "Reset all"};
         const char* short_labels[] = {"S-", "S+", "O-", "O+", "Flip", hidden ? "Show" : "Hide",
-                                      "Reset", "Apply", "Exit", fixed ? "Fixed" : "Float"};
-        for (int i = 0; i < (offer_fixed_ ? 10 : 9); ++i) {
-            const bool enabled = i == int(Action::toggle) ? selected && selected_ != menu_control_ && !layout.kept(*selected_) : selected || i >= 2;
+                                      "Reset", "Done", "Cancel", fixed ? "Fixed" : "Float", "Reset all"};
+        const char* wide_labels[] = {"Smaller", "Larger", "Less opacity", "More opacity"};
+        for (int i = 0; i < (offer_fixed_ ? 11 : 9); ++i) {
+            const bool needs_control = i < 2 || (i == int(Action::reset) && responsive_);
+            const bool can_hide = selected && selected_ != menu_control_ && !layout.kept(*selected_);
+            const bool enabled = i == int(Action::toggle) ? can_hide : !needs_control || selected;
             const auto bounds = panel_.bounds(i);
             const int font_cell = std::max(8, bounds.h / 16 * 8);
             const bool abbreviate = bounds.w < 60 ||
                 (offer_fixed_ && int(std::string_view(labels[i]).size()) * font_cell > bounds.w - 6);
-            panel_.appearance(i, abbreviate ? short_labels[i] : labels[i], enabled);
+            const char* label = responsive_ && !compact_ && i < 4 ? wide_labels[i] : labels[i];
+            panel_.appearance(i, !responsive_ && abbreviate ? short_labels[i] : label, enabled);
         }
     }
 
 public:
     bool activate(TouchLayout& layout, Action action) {
-        const auto count = layout.boxes().size();
+        const auto count = layout.size();
         const auto i = selected_.value_or(count);
         if (action == Action::apply) {
             layout.finish(true);
@@ -134,8 +179,9 @@ public:
             update_tools(layout);
             return false;
         }
-        if (action == Action::reset) {
-            if (i < count) layout.reset(i);
+        if (action == Action::reset || action == Action::reset_all) {
+            if (responsive_ && action == Action::reset && i >= count) return false;
+            if (action == Action::reset && i < count) layout.reset(i);
             else {
                 layout.reset();
                 layout.set_opacity(default_opacity_);

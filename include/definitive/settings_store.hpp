@@ -4,7 +4,7 @@
 #include <span>
 
 namespace def {
-// Document hooks are limited to the caller's saved schema and legacy fields.
+// Legacy document hooks. Remove with SettingsStore after the remaining games migrate to Configuration.
 template<class Document, class Id, class Field, std::size_t N, class Legacy, class Finish>
 bool parse_settings_document(std::string_view text, const decltype(Document::values)& defaults,
                              Document& out, std::vector<std::string>& warnings, int current_version,

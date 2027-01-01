@@ -43,18 +43,8 @@ gamepad mappings and reserved buttons keep their existing values.
 
 ## Touch editing
 
-Dave, Overkill, UGH and Vlak use the SDL drawing adapter for `TouchEditor`.
-Aladdin uses the same controls and gesture model with a bitmap canvas, through
-**Edit touch layout** in its touch pause menu. Applying creates a separate
-`touch-layout` file. Cancelling leaves the saved layout alone. Unedited play
-uses the original Genesis control layout. The selected size, hidden controls,
-mirror, opacity and stick mode remain with the layout through rotation.
-
-Pre2 uses the shared panel drag and tap handling. Its corner-anchored JSON,
-collision separation, controller artwork and Always LOOK action remain in
-its anchored editor. The existing settings fixture includes all anchor fields
-as well as handedness, stick mode and opacity. Full consolidation of the two
-placement models remains open.
+See [System menu](menu.md). The games' codecs retain their saved layouts.
+Prehistorik 2 keeps its JSON corner anchors. Vlak retains its text layouts.
 
 ## Setting text
 

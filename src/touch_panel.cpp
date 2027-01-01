@@ -22,6 +22,16 @@ void TouchPanel::place() {
     dy_ = panel_.y - base_.y;
 }
 
+void TouchPanel::avoid(Box b) {
+    if (b.y >= panel_.y + panel_.h || panel_.y >= b.y + b.h ||
+        b.x >= panel_.x + panel_.w || panel_.x >= b.x + b.w) return;
+    if (b.y - panel_.h >= safe_.y) dy_ = b.y - panel_.h - base_.y;
+    else if (b.y + b.h + panel_.h <= safe_.y + safe_.h) dy_ = b.y + b.h - base_.y;
+    else if (b.x - panel_.w >= safe_.x) dx_ = b.x - panel_.w - base_.x;
+    else if (b.x + b.w + panel_.w <= safe_.x + safe_.w) dx_ = b.x + b.w - base_.x;
+    place();
+}
+
 Box TouchPanel::screen(Box bounds) const {
     bounds.x += panel_.x;
     bounds.y += panel_.y;

@@ -284,10 +284,10 @@ void preserve_json_member(std::vector<RawJsonMember>& unknown, const JsonMember&
 }
 
 SettingsJsonWriter::SettingsJsonWriter(int version)
-    : text_("{\n  \"version\": " + std::to_string(version)) {}
+    : text_(version ? "{\n  \"version\": " + std::to_string(version) : "{") {}
 
 void SettingsJsonWriter::add(std::string_view key, std::string_view value, bool quote_value) {
-    text_ += ",\n  ";
+    text_ += text_.size() == 1 ? "\n  " : ",\n  ";
     quote(text_, key);
     text_ += ": ";
     if (quote_value) {
@@ -298,7 +298,7 @@ void SettingsJsonWriter::add(std::string_view key, std::string_view value, bool 
 }
 
 void SettingsJsonWriter::add_raw(std::string_view key_token, std::string_view value_token) {
-    text_ += ",\n  ";
+    text_ += text_.size() == 1 ? "\n  " : ",\n  ";
     text_ += key_token;
     text_ += ": ";
     text_ += value_token;

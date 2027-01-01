@@ -90,8 +90,12 @@ public:
     };
     struct Projection { float width, height; bool mirrored; };
 
+    // Legacy reference boxes and positional text. Remove with the remaining legacy menus.
     TouchLayout(Box safe, std::vector<Box> controls, std::vector<TouchShape> shapes = {});
-    TouchLayout(std::span<const Anchor> controls, std::span<const float> radii, int opacity);
+    TouchLayout(std::span<const Anchor> controls, std::span<const float> radii, int opacity,
+                std::span<const Anchor> stock = {}, bool mirrored = false,
+                std::span<const TouchShape> shapes = {});
+    std::size_t size() const { return radii_.empty() ? boxes().size() : radii_.size(); }
     std::span<const Anchor> anchors() const { return editing_ ? draft_anchors_ : anchors_; }
     static touch::Circle project_anchor(Anchor anchor, float radius, Projection area);
     static Anchor anchor_at(Anchor anchor, float x, float y, Projection area);
@@ -101,6 +105,9 @@ public:
     std::span<const Box> boxes() const { return editing_ ? draft_ : committed_; }
     std::optional<std::size_t> hit(int x, int y) const;
     bool editing() const { return editing_; }
+    bool edit_changed() const { return edit_changed_; }
+    bool automatic() const { return automatic_; }
+    void use_automatic_placement() { automatic_ = true; }
     void begin();
     void reset();
     bool reset(std::size_t control);
@@ -115,12 +122,17 @@ public:
     // Hosts reserve essential navigation outside the editable controls.
     int opacity() const { return (editing_ ? draft_style_ : style_).opacity; }
     bool fixed_stick() const { return (editing_ ? draft_style_ : style_).fixed_stick; }
+    bool mirrored() const { return (editing_ ? draft_style_ : style_).mirrored; }
+    bool anchored() const { return !radii_.empty(); }
+    bool restore_anchors(std::span<const Anchor> anchors, int opacity, bool fixed, bool mirrored);
     void set_fixed_stick(bool value) { if (editing_) draft_style_.fixed_stick = value; }
-    int percent(std::size_t i) const { return (editing_ ? draft_style_ : style_).items.at(i).size; }
+    int percent(std::size_t i) const { return radii_.empty() ? (editing_ ? draft_style_ : style_).items.at(i).size : anchors()[i].size; }
     // The way into the menu stays visible, also in a file that has it hidden.
-    void keep(std::size_t i) { kept_ = i; }
+    void keep(std::size_t i) { if (i < size()) kept_ = i; }
     bool kept(std::size_t i) const { return kept_ == i; }
-    bool hidden(std::size_t i) const { return !kept(i) && (editing_ ? draft_style_ : style_).items.at(i).hidden; }
+    bool hidden(std::size_t i) const {
+        return !kept(i) && (radii_.empty() ? (editing_ ? draft_style_ : style_).items.at(i).hidden : anchors()[i].hidden);
+    }
     void set_opacity(int value);
     void toggle(std::size_t index);
     bool resize(std::size_t index, int percent);
@@ -132,7 +144,7 @@ public:
     // aspect ratio and use the same physical bounds for rendering and input.
     void project(Box area, double max_scale);
     Box screen(std::size_t index) const;
-    TouchShape shape(std::size_t index) const { return shapes_[index]; }
+    TouchShape shape(std::size_t index) const { return shapes_.empty() ? TouchShape::round : shapes_[index]; }
     std::optional<std::size_t> screen_hit(int x, int y) const;
     bool screen_grab(std::uint64_t id, int x, int y);
     void screen_move(std::uint64_t id, int x, int y);
@@ -144,25 +156,32 @@ private:
     };
     bool fits(std::size_t index, Box candidate) const;
     bool contains(std::size_t index, Box bounds, int x, int y) const;
+    Projection anchor_projection() const { return {float(area_.w), float(area_.h), mirrored()}; }
+    bool edit_anchor(std::size_t control, Anchor next);
     Box safe_;
     struct Item {
         int size = 100;
         bool hidden = false;
+        bool operator==(const Item&) const = default;
     };
     struct Style {
         int opacity = 70;
         std::vector<Item> items;
         bool fixed_stick{};
+        bool mirrored{};
+        bool operator==(const Style&) const = default;
     };
     Style style_, draft_style_;
     Box area_;
     double scale_ = 1;
     std::vector<Box> defaults_, committed_, draft_;
     std::vector<TouchShape> shapes_;
-    std::vector<Anchor> anchors_, draft_anchors_;
+    std::vector<Anchor> anchors_, draft_anchors_, stock_anchors_;
     std::vector<float> radii_;
     std::optional<std::size_t> kept_;
     bool editing_ = false;
+    bool edit_changed_ = false;
+    bool automatic_ = false;
     std::optional<Drag> drag_;
     PointerCapture capture_;
 };

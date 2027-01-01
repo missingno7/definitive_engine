@@ -35,6 +35,7 @@ public:
     int text(int x, int y, std::string_view s, std::uint32_t color, int scale = 1,
              def::UiDraw::Align align = def::UiDraw::Align::center);
     static int text_width(std::string_view s, int scale = 1) { return static_cast<int>(s.size()) * 8 * scale; }
+    static int text_cell(const UiDraw& text);
 
 private:
     void blend(int x, int y, std::uint32_t c);

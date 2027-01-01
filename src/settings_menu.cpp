@@ -21,19 +21,55 @@ bool Menu::selectable(int row) const {
 }
 
 void Menu::pages(std::vector<MenuPage> pages) {
+    const auto page = page_id(), selected = row_id();
     const bool geometry_changed = !std::ranges::equal(pages_, pages, [](const auto& a, const auto& b) {
         return a.rows.size() == b.rows.size() && a.binding_columns == b.binding_columns;
     });
     pages_ = std::move(pages);
+    if (!page.empty()) {
+        const auto found = std::ranges::find(pages_, page, &MenuPage::id);
+        tab_ = found == pages_.end() ? 0 : int(found - pages_.begin());
+        const auto item = std::ranges::find(rows(), selected, &MenuRow::id);
+        cursor_.row = item == rows().end() ? 0 : int(item - rows().begin());
+        if (const auto* row = captured_row(); !capture_id().empty() && (page_id() != page || !row || !row->reason.empty()))
+            capture.cancel();
+    }
     if (tab_ >= int(pages_.size())) select_tab(0);
     if (safe_ && geometry_changed) layout_panel();
     else reveal();
+}
+
+Box Menu::row_bounds(std::string_view id) const {
+    const auto item = std::ranges::find(rows(), id, &MenuRow::id);
+    if (item == rows().end()) return {};
+    const int row = int(item - rows().begin());
+    return row >= cursor_.first && row < visible_end() ? row_bounds(row) : Box{};
 }
 
 void Menu::open(int tab) {
     open_ = true;
     capture.cancel();
     if (tab >= 0) select_tab(tab);
+}
+
+void Menu::focus(std::string_view page, std::string_view row) {
+    const auto tab = std::ranges::find(pages_, page, &MenuPage::id);
+    if (tab == pages_.end()) return;
+    select_tab(int(tab - pages_.begin()));
+    const auto item = std::ranges::find(rows(), row, &MenuRow::id);
+    if (item != rows().end())
+        cursor_.select(int(item - rows().begin()), int(rows().size()), [&](int i) { return selectable(i); });
+}
+
+std::vector<Box> Menu::targets() const {
+    if (capture.waiting()) return {clear_};
+    auto targets = tabs_;
+    if (!style_.list) targets.push_back(close_);
+    for (int i = cursor_.first; i < visible_end(); ++i)
+        if (selectable(i)) targets.push_back(row_bounds(i));
+    if (cursor_.first > 0) targets.push_back(up_);
+    if (visible_end() < int(rows().size())) targets.push_back(down_);
+    return targets;
 }
 
 void Menu::select_tab(int tab) {
@@ -52,7 +88,8 @@ void Menu::reveal() {
 
 Box Menu::row_bounds(int row) const {
     const int margin = style_.list ? style_.list_margin : 4;
-    return {panel_.x + margin, content_ + (row - cursor_.first) * row_stride(), panel_.w - 2 * margin, height_};
+    const int gutter = style_.responsive && int(rows().size()) > lines_ ? std::max(12, font() + 4) + 4 : 0;
+    return {panel_.x + margin, content_ + (row - cursor_.first) * row_stride(), panel_.w - 2 * margin - gutter, height_};
 }
 
 void Menu::layout(Box safe, MenuStyle style, std::optional<Box> output) {
@@ -80,11 +117,15 @@ void Menu::layout_panel() {
         const int physical = style.pixels_per_mm > 0 ? int(std::ceil(style.pixels_per_mm * 7)) : 0;
         height_ = std::max({height_, style.list ? 26 : style.row_height, physical});
     }
+    if (style.responsive)
+        height_ = std::min(height_, std::max(16, safe.h / (style.list ? 5 : 8)));
     const int header = style.list ? height_ + style.list_margin : (columns ? 3 : 2) * height_ + 6;
     const int foot = style.footer_rows * height_ + (style.list ? style.list_margin : 4);
-    const int width = style.autosize ? std::max(216, height_ * (style.list ? 9 : 19)) : style.max_width;
-    const int w = std::max(1, std::min(safe.w - 4, width));
-    const int h = std::max(1, std::min(safe.h - 4, header + count * row_stride() - style.row_gap + foot));
+    const int width = style.responsive ? style.max_width
+        : style.autosize ? std::max(216, height_ * (style.list ? 9 : 19)) : style.max_width;
+    const int margin = style.responsive ? std::max(4, std::min(safe.w, safe.h) / 24) : 2;
+    const int w = std::max(1, std::min(safe.w - 2 * margin, width));
+    const int h = std::max(1, std::min(safe.h - 2 * margin, header + count * row_stride() - style.row_gap + foot));
     panel_ = {safe.x + (safe.w - w) / 2, safe.y + (safe.h - h) / 2, w, h};
     content_ = panel_.y + header;
     footer_ = panel_.y + h - foot + 2;
@@ -94,8 +135,9 @@ void Menu::layout_panel() {
     reveal();
     const int arrow = std::max(12, font() + 4);
     const int arrow_x = panel_.x + panel_.w - arrow - 4;
-    up_ = {arrow_x, content_ - 7, arrow, arrow};
-    down_ = {arrow_x, content_ + (lines_ - 1) * row_stride() + height_ - 7, arrow, arrow};
+    up_ = {arrow_x, style.responsive ? content_ : content_ - 7, arrow, arrow};
+    down_ = {arrow_x, content_ + (lines_ - 1) * row_stride() + height_ - (style.responsive ? arrow : 7), arrow, arrow};
+    if (style.responsive && lines_ == 1) down_.y = up_.y + arrow;
     const int prompt_w = std::min(output_.w - 4, std::max(272, font() * 31));
     const int prompt_h = std::max(86, height_ * 4);
     prompt_ = {output_.x + (output_.w - prompt_w) / 2, output_.y + (output_.h - prompt_h) / 2,
@@ -111,7 +153,11 @@ void Menu::layout_panel() {
 
 const MenuRow* Menu::captured_row() const {
     const auto target = capture.target();
-    return target && *target >= 0 && *target < int(rows().size()) ? &rows()[*target] : nullptr;
+    if (!target) return nullptr;
+    if (target->id.empty())
+        return *target >= 0 && *target < int(rows().size()) ? &rows()[*target] : nullptr;
+    const auto row = std::ranges::find(rows(), target->id, &MenuRow::id);
+    return row == rows().end() ? nullptr : &*row;
 }
 
 int Menu::binding_split(Box box) const {
@@ -147,7 +193,7 @@ Menu::Result Menu::edit(MenuCommand command) {
     if (item.kind == MenuRowKind::binding) {
         if (command == MenuCommand::Clear) return {Kind::clear};
         if (activate)
-            capture.start(row(), item.device, item.capture_ns);
+            capture.start({row(), item.id}, item.device, item.capture_ns);
         else if (item.slots == 2)
             capture.slot = direction > 0;
     } else if (item.kind == MenuRowKind::value || (item.kind == MenuRowKind::step_action && !activate)) {
@@ -216,7 +262,7 @@ Menu::Result Menu::tap(int x, int y) {
 
 std::vector<UiDraw> Menu::draw(std::string_view title, const MenuHints& hints) const {
     std::vector<UiDraw> drawing;
-    if (!open_ || !safe_) return drawing;
+    if (!open_ || !safe_ || panel_.w < 12) return drawing;
     using enum UiDraw::Align;
     const int font = this->font();
     const auto fill = [&](Box b, std::uint32_t c) { drawing.push_back({UiDraw::Kind::fill, b, c}); };
@@ -229,7 +275,7 @@ std::vector<UiDraw> Menu::draw(std::string_view title, const MenuHints& hints) c
     };
     fill(output_, kDim);
     card(panel_, kPanel, Surface::panel, kBorder);
-    text({panel_.x + 8, panel_.y + 2, panel_.w - 16, height_}, title, kTitle,
+    text({panel_.x + 8, panel_.y + 2, (style_.responsive && !style_.list ? close_.x - panel_.x : panel_.w) - 16, height_}, title, kTitle,
          style_.list ? center : left, style_.title_pixels);
     if (!style_.list) {
         card(close_, kPanel, Surface::button, kBorder);
@@ -238,7 +284,8 @@ std::vector<UiDraw> Menu::draw(std::string_view title, const MenuHints& hints) c
     for (int i = 0; i < int(tabs_.size()); ++i) {
         card(tabs_[i], i == tab_ ? kTabOn : kPanel, Surface::button, kBorder);
         const auto& page = pages_[i];
-        const auto label = !page.short_title.empty() && int(page.title.size()) * font > tabs_[i].w - 2
+        const int glyph = std::max(8, font / 8 * 8);
+        const auto label = !page.short_title.empty() && int(page.title.size()) * glyph > tabs_[i].w - 2
             ? page.short_title : page.title;
         text(inset(tabs_[i], 1), label, i == tab_ ? kTitle : kText, center);
     }
@@ -278,6 +325,8 @@ std::vector<UiDraw> Menu::draw(std::string_view title, const MenuHints& hints) c
         }
         const bool disabled = !item.reason.empty() || kind == MenuRowKind::status;
         std::string value = !item.reason.empty() ? item.reason : !item.value.empty() ? item.value : item.hint;
+        if (style_.responsive && disabled && int(value.size()) * 8 > line.w / 2)
+            value.clear(); // The focused row puts its full reason in the footer.
         auto label = line;
         if (!value.empty()) {
             const auto ink = disabled || item.value.empty() ? kMuted : kValue;
@@ -328,7 +377,7 @@ std::vector<UiDraw> Menu::draw(std::string_view title, const MenuHints& hints) c
         if (note.empty()) {
             note = capture.timed()
                 ? "Cancel or wait " + std::to_string((capture.remaining() + 999'999'999) / 1'000'000'000) + " s"
-                : "Esc or Start: cancel";
+                : hints.capture_cancel.empty() ? "Esc or Start: cancel" : std::string(hints.capture_cancel);
         }
         text(line, note, kMuted, center);
         if (item->slots == 2) {

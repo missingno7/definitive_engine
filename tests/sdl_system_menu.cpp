@@ -1,0 +1,419 @@
+#include <definitive/sdl_system_menu.hpp>
+#include <iostream>
+#include <fstream>
+#include <source_location>
+#define DEF_TTF_SHOTS
+#include "menu_shots.hpp"
+
+namespace {
+using namespace def;
+using namespace def::sdl;
+enum class Action { jump };
+struct Values {
+    bool fullscreen{}, mute{}, hard{};
+    int volume = 50, skip{};
+};
+using Keys = def::sdl::Actions<Action, 1>;
+constexpr std::array fields{
+    standard_field<Standard::fullscreen, &Values::fullscreen, Values>(),
+    standard_field<Standard::volume, &Values::volume, Values>(),
+    standard_field<Standard::mute, &Values::mute, Values>(),
+    MenuField<Values>{Standard::custom, SettingField<Values>::member<&Values::hard>("hard", "Hard mode", {SettingNumber::toggle})},
+    MenuField<Values>{Standard::hidden, SettingField<Values>::member<&Values::skip>("skip", "", {SettingNumber::integer, 0, 100})},
+};
+constexpr std::array controls{TouchControl{"jump", "Jump"}};
+Keys defaults() {
+    return Keys{std::array{ActionBinding{
+        "Jump", SDL_SCANCODE_SPACE, SDL_SCANCODE_UNKNOWN, SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_INVALID, "jump"}}};
+}
+struct Game {
+    bool quit{};
+    int changes{};
+    Configuration<Values, Keys> config;
+    Values& settings = config.active();
+    Keys& keys = config.bindings();
+    TouchLayout& touch = *config.layout();
+    SystemMenu<Game, Values, Keys> menu{*this, config};
+    explicit Game(std::filesystem::path folder = {})
+        : config(folder, {}, fields, defaults(), controls) {}
+    std::optional<std::string_view> available(std::string_view id) const {
+        return id == "fullscreen" ? "Window managed by platform" : "";
+    }
+    void changed(std::string_view id) { if (id == "quit") quit = true; else ++changes; }
+};
+void check(bool value, std::source_location at = std::source_location::current()) {
+    if (!value) throw std::runtime_error("system menu regression at line " + std::to_string(at.line()));
+}
+int reported_faults() {
+    Game game;
+    auto& menu = game.menu;
+    constexpr Box out{0, 0, 2400, 1080};
+    menu.layout(out, {110, 0, 2180, 1080}, true, 16);
+    int failures = 0;
+    const auto expect = [&](bool pass, const char* name) {
+        if (!pass) { ++failures; std::cerr << name << '\n'; }
+    };
+    const auto send = [&](Uint32 type, SDL_Scancode code = SDL_SCANCODE_UNKNOWN) {
+        SDL_Event e{};
+        e.type = type; e.key.scancode = code;
+        return menu.event(e);
+    };
+    send(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_SPACE);
+    menu.open();
+    expect(!send(SDL_EVENT_KEY_UP, SDL_SCANCODE_SPACE), "release of game-owned key");
+    expect(!send(SDL_EVENT_QUIT), "quit passes menu");
+    expect(!send(SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED), "resize passes menu");
+    const auto axis = [&](SDL_GamepadAxis axis, Sint16 value) {
+        SDL_Event e{};
+        e.type = SDL_EVENT_GAMEPAD_AXIS_MOTION; e.gaxis.axis = Uint8(axis); e.gaxis.value = value;
+        menu.event(e);
+    };
+    axis(SDL_GAMEPAD_AXIS_LEFTY, 22000);
+    axis(SDL_GAMEPAD_AXIS_LEFTX, 1000);
+    axis(SDL_GAMEPAD_AXIS_LEFTY, 22500);
+    expect(menu.selected() == "settings", "other axis must not retrigger held Down");
+    menu.open();
+    SDL_Event wheel{};
+    wheel.type = SDL_EVENT_MOUSE_WHEEL; wheel.wheel.integer_y = -1;
+    menu.event(wheel);
+    // On a full sheet the wheel can be a no-op, so the scrollable-page check runs separately.
+    const auto settings = menu.bounds("settings");
+    const int x = settings.x + settings.w / 2, y = settings.y + settings.h / 2;
+    menu.event({}, def::sdl::Pointer{def::sdl::Phase::down, 99, x, y, true});
+    menu.event({}, def::sdl::Pointer{def::sdl::Phase::up, 99, x + 20, y, true});
+    using Sheet = decltype(game.menu)::Sheet;
+    expect(menu.sheet() == Sheet::settings, "touch tolerance scales with row height");
+    menu.open(Sheet::settings);
+    send(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_ESCAPE);
+    expect(menu.selected() == "settings", "back restores Settings row");
+    const auto kept = menu.control_bounds(menu_control);
+    menu.event({}, def::sdl::Pointer{def::sdl::Phase::down, 100, kept.x + kept.w / 2, kept.y + kept.h / 2, true});
+    expect(menu.paused(), "hidden Menu cannot close a sheet");
+    def::sdl::Actions<Action, 1> fixed{std::array{ActionBinding{
+        "Jump", SDL_SCANCODE_SPACE, SDL_SCANCODE_UNKNOWN, SDL_GAMEPAD_BUTTON_SOUTH,
+        SDL_GAMEPAD_BUTTON_INVALID, "jump", false, false}}};
+    expect(!fixed.binding(0).bind_keys && !fixed.binding(0).bind_pad, "binding flags round trip");
+    return failures;
+}
+void run(int paints) {
+    Game game;
+    auto& menu = game.menu;
+    const Box screen{0, 0, 800, 600};
+    Canvas8 canvas(&font8);
+    canvas.resize(screen.w, screen.h);
+    int step = 0;
+    const auto draw_between_events = [&] {
+        const int count = paints < 0 ? (++step * 3) % 5 : paints;
+        for (int i = 0; i < count; ++i) canvas.paint(menu.draw());
+    };
+    const auto key = [&](SDL_Scancode code) {
+        SDL_Event e{};
+        e.type = SDL_EVENT_KEY_DOWN;
+        e.key.scancode = code;
+        menu.event(e);
+        draw_between_events();
+    };
+    const auto tap = [&](Box b) {
+        check(b.w > 0 && b.h > 0);
+        SDL_Event e{};
+        e.button.button = SDL_BUTTON_LEFT;
+        e.button.x = float(b.x + b.w / 2);
+        e.button.y = float(b.y + b.h / 2);
+        e.type = SDL_EVENT_MOUSE_BUTTON_DOWN; menu.event(e); draw_between_events();
+        e.type = SDL_EVENT_MOUSE_BUTTON_UP; menu.event(e); draw_between_events();
+    };
+    menu.layout({}, {}, true);
+    key(SDL_SCANCODE_F10);
+    menu.layout(screen, screen, true);
+    tap(menu.bounds("settings"));
+    key(SDL_SCANCODE_RETURN);
+    check(!game.settings.fullscreen && game.changes == 0);
+    check(std::ranges::any_of(menu.draw(), [](const auto& c) { return c.label == "Window managed by platform"; }));
+    key(SDL_SCANCODE_TAB); key(SDL_SCANCODE_RIGHT);
+    check(game.settings.volume == 60);
+    key(SDL_SCANCODE_DOWN); key(SDL_SCANCODE_RETURN);
+    check(game.settings.mute);
+    key(SDL_SCANCODE_TAB); key(SDL_SCANCODE_RETURN);
+    check(game.settings.hard && game.changes == 3);
+    key(SDL_SCANCODE_TAB); key(SDL_SCANCODE_RETURN); key(SDL_SCANCODE_J);
+    check(game.keys.lookup(SDL_SCANCODE_J) == Action::jump);
+    key(SDL_SCANCODE_ESCAPE);
+    tap(menu.bounds("touch_layout"));
+    using Tool = def::TouchEditor::Action;
+    tap(menu.control_bounds(menu_control));
+    for (auto tool : {Tool::toggle, Tool::mirror, Tool::smaller, Tool::reset_all}) {
+        tap(menu.tool_bounds(tool));
+        const auto b = menu.control_bounds(menu_control);
+        check(!game.touch.hidden(1) && game.touch.screen_hit(b.x + b.w / 2, b.y + b.h / 2) == 1);
+    }
+    key(SDL_SCANCODE_ESCAPE);
+    check(!game.touch.editing() && game.changes == 4);
+    key(SDL_SCANCODE_F10);
+    tap(menu.control_bounds(menu_control));
+    check(menu.paused());
+    SDL_Event e{};
+    e.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    e.gaxis.axis = SDL_GAMEPAD_AXIS_LEFTY;
+    e.gaxis.value = 20000;
+    menu.event(e);
+    check(menu.selected() == "settings");
+    menu.repeat(350'000'000);
+    check(menu.selected() == "touch_layout");
+    e.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    menu.event(e);
+    menu.repeat(1'000'000'000);
+    check(menu.selected() == "touch_layout");
+    auto anchors = std::vector<TouchLayout::Anchor>(game.touch.anchors().begin(), game.touch.anchors().end());
+    anchors.back().hidden = true;
+    anchors.back().x = TouchLayout::Anchor::kMost;
+    check(game.touch.restore_anchors(anchors, 70, true, true) && !game.touch.hidden(1));
+    for (const auto safe : {Box{17, 0, 283, 160}, Box{0, 14, 160, 286}, Box{27, 24, 993, 728}, Box{1, 1, 1, 1}}) {
+        menu.layout(safe, safe, true);
+        const auto b = menu.control_bounds(menu_control);
+        check(b.w && b.h && safe.contains(b.x, b.y));
+    }
+}
+void painters() {
+    Game game;
+    constexpr Box out{0, 0, 800, 600};
+    game.menu.layout(out, {11, 5, 770, 581}, true);
+    auto b = game.menu.control_bounds(menu_control);
+    const auto commands = game.menu.draw();
+    check(commands.front().bounds == b);
+    Canvas8 bitmap(&font8);
+    bitmap.resize(out.w, out.h);
+    bitmap.paint(commands);
+    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface(
+        SDL_CreateSurface(out.w, out.h, SDL_PIXELFORMAT_ARGB8888), SDL_DestroySurface);
+    check(bool(surface));
+    std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer(
+        SDL_CreateSoftwareRenderer(surface.get()), SDL_DestroyRenderer);
+    check(bool(renderer));
+    Overlay ttf(renderer.get());
+    ttf.paint(out.w, out.h, commands);
+    check(SDL_FlushRenderer(renderer.get()));
+    Uint8 r{}, g{}, blue{}, a{};
+    const auto painted = [&](int x, int y) {
+        check(SDL_ReadSurfacePixel(surface.get(), x, y, &r, &g, &blue, &a));
+        return r || g || blue;
+    };
+    check(bitmap.at(b.x + b.w / 2, b.y + 3) && painted(b.x + b.w / 2, b.y + 3));
+    check(!bitmap.at(b.x - 1, b.y + b.h / 2) && !painted(b.x - 1, b.y + b.h / 2));
+    check(SDL_SetRenderDrawBlendMode(renderer.get(), SDL_BLENDMODE_NONE));
+    check(SDL_SetRenderDrawColor(renderer.get(), 128, 128, 128, 255));
+    check(SDL_RenderClear(renderer.get()));
+    game.menu.open();
+    ttf.paint(out.w, out.h, game.menu.draw());
+    check(SDL_FlushRenderer(renderer.get()));
+    check(painted(0, 0) && r < 128);
+    SDL_BlendMode after{};
+    check(SDL_GetRenderDrawBlendMode(renderer.get(), &after) && after == SDL_BLENDMODE_NONE);
+}
+void configuration_files() {
+    const auto folder = std::filesystem::current_path() / "system-menu-configuration";
+    std::filesystem::create_directories(folder);
+    const auto path = folder / "settings.json";
+    const auto write = [&](std::string_view text) {
+        std::ofstream out(path, std::ios::binary);
+        out << text;
+        check(bool(out));
+    };
+    const auto read = [&](const auto& file) {
+        return def::read_text_file(file, def::kSettingsMaxBytes).text;
+    };
+    constexpr std::array actions{
+        ActionBinding{"Jump", SDL_SCANCODE_SPACE, SDL_SCANCODE_UNKNOWN, SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_INVALID, "jump"},
+        ActionBinding{"Use", SDL_SCANCODE_U, SDL_SCANCODE_UNKNOWN, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_INVALID, "use"}};
+    using Bindings = def::sdl::Actions<Action, 2>;
+    constexpr std::array original_controls{TouchControl{"jump", "Jump"}, TouchControl{"use", "Use"}};
+    write(R"({"volume":79,"hard":"bad","skip":42,"ignored":{"nested":4},"version":999})");
+    Configuration<Values, Bindings> config(folder, {}, fields, Bindings(actions), original_controls);
+    config.load();
+    check(config.active().volume == 79 && !config.active().hard && config.active().skip == 42 && config.warnings().size() == 1);
+    std::string error;
+    check(config.override_setting("volume", "10", error) && config.active().volume == 10);
+    check(config.bindings().bind(std::size_t(0), std::size_t(0), SDL_SCANCODE_J) && config.commit("bindings"));
+    config.layout()->begin();
+    config.layout()->resize(0, 120);
+    config.layout()->mirror();
+    config.layout()->set_fixed_stick(true);
+    config.layout()->set_opacity(50);
+    config.layout()->finish(true);
+    check(config.commit("touch_layout"));
+    config.active().mute = true;
+    check(config.commit("mute"));
+    const auto text = read(path);
+    check(text.find("79") != std::string::npos && text.find("ignored") == std::string::npos &&
+          text.find("fullscreen") == std::string::npos && text.find("version") == std::string::npos);
+    constexpr std::array swapped_actions{actions[1], actions[0]};
+    constexpr std::array reordered_controls{original_controls[1], original_controls[0]};
+    constexpr std::array reordered_fields{fields[4], fields[3], fields[2], fields[1], fields[0]};
+    Configuration<Values, Bindings> again(folder, {}, reordered_fields, Bindings(swapped_actions), reordered_controls);
+    again.load();
+    check(again.active().volume == 79 && again.active().mute && again.active().skip == 42);
+    check(again.bindings().binding(1).key == SDL_SCANCODE_J && again.bindings().binding(0).key == SDL_SCANCODE_U);
+    check(again.layout()->fixed_stick() && again.layout()->mirrored() && again.layout()->opacity() == 50 &&
+          again.layout()->anchors()[1] == config.layout()->anchors()[0]);
+
+    write("{ truncated");
+    Game broken(folder);
+    broken.config.load();
+    check(broken.settings.volume == 50 && !broken.config.save_problem().empty());
+    check(read(path) == "{ truncated");
+    check(broken.config.commit("hard"));
+    check(read(folder / "settings.json.unreadable") == "{ truncated" ||
+          std::filesystem::exists(folder / "settings.json.unreadable.1"));
+    check(broken.config.save_problem().find("set aside") != std::string::npos && broken.config.commit("mute"));
+    check(broken.config.save_problem().empty());
+    Game cannot_write(path);
+    cannot_write.menu.layout({0, 0, 640, 360}, {0, 0, 640, 360}, false);
+    check(!cannot_write.config.commit("mute") && !cannot_write.config.save_problem().empty());
+    cannot_write.menu.open();
+    check(std::ranges::any_of(cannot_write.menu.draw(), [&](const auto& c) {
+        return c.label == cannot_write.config.save_problem();
+    }));
+}
+
+void navigation_details() {
+    struct Data {
+        bool a{}, b{}, c{}, d{}, e{}, f{}, g{}, h{}, i{}, j{}, k{}, l{};
+        bool fullscreen{}, touch{};
+    };
+    using F = SettingField<Data>;
+    const std::array items{
+        standard_field<Standard::fullscreen, &Data::fullscreen, Data>(),
+        standard_field<Standard::touch_controls, &Data::touch, Data>(),
+        MenuField<Data>{Standard::custom, F::member<&Data::a>("a", "A", {SettingNumber::toggle})},
+        MenuField<Data>{Standard::custom, F::member<&Data::b>("b", "B", {SettingNumber::toggle})},
+        MenuField<Data>{Standard::custom, F::member<&Data::c>("c", "C", {SettingNumber::toggle})},
+        MenuField<Data>{Standard::custom, F::member<&Data::d>("d", "D", {SettingNumber::toggle})},
+        MenuField<Data>{Standard::custom, F::member<&Data::e>("e", "E", {SettingNumber::toggle})},
+        MenuField<Data>{Standard::custom, F::member<&Data::f>("f", "F", {SettingNumber::toggle})},
+        MenuField<Data>{Standard::custom, F::member<&Data::g>("g", "G", {SettingNumber::toggle})},
+        MenuField<Data>{Standard::custom, F::member<&Data::h>("h", "H", {SettingNumber::toggle})},
+        MenuField<Data>{Standard::custom, F::member<&Data::i>("i", "I", {SettingNumber::toggle})},
+        MenuField<Data>{Standard::custom, F::member<&Data::j>("j", "J", {SettingNumber::toggle})},
+        MenuField<Data>{Standard::custom, F::member<&Data::k>("k", "K", {SettingNumber::toggle})},
+        MenuField<Data>{Standard::custom, F::member<&Data::l>("l", "L", {SettingNumber::toggle})},
+    };
+    enum class Input { jump, menu };
+    using Bindings = def::sdl::Actions<Input, 2>;
+    const std::array buttons{
+        ActionBinding{"Jump", SDL_SCANCODE_SPACE, SDL_SCANCODE_UNKNOWN, SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_INVALID, "jump"},
+        ActionBinding{"Menu", SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UNKNOWN, SDL_GAMEPAD_BUTTON_BACK, SDL_GAMEPAD_BUTTON_INVALID, "menu", false, true}};
+    Configuration<Data, Bindings> config({}, {}, items, Bindings(buttons), controls);
+    struct Host {
+        std::optional<std::string_view> available(std::string_view id) const {
+            return id == "fullscreen" ? "Unavailable fullscreen" : "";
+        }
+        void changed(std::string_view) {}
+    } host;
+    SystemMenu<Host, Data, Bindings> menu(host, config);
+    using Sheet = decltype(menu)::Sheet;
+    const auto key = [&](SDL_Scancode code) {
+        SDL_Event e{};
+        e.type = SDL_EVENT_KEY_DOWN; e.key.scancode = code;
+        menu.event(e);
+        e.type = SDL_EVENT_KEY_UP; menu.event(e);
+    };
+    const auto press = [&](SDL_GamepadButton button, bool down) {
+        SDL_Event e{};
+        e.type = down ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP;
+        e.gbutton.button = Uint8(button);
+        return menu.event(e);
+    };
+    constexpr Box out{0, 0, 640, 360};
+    menu.layout(out, out, true);
+    check(!press(SDL_GAMEPAD_BUTTON_START, true) && !menu.paused());
+    check(press(SDL_GAMEPAD_BUTTON_BACK, true) && menu.paused());
+    check(!press(SDL_GAMEPAD_BUTTON_START, false) && press(SDL_GAMEPAD_BUTTON_BACK, false));
+    config.bindings().unbind_button(1, 0);
+    check(config.bindings().binding(1).button == SDL_GAMEPAD_BUTTON_BACK);
+    menu.open(Sheet::settings);
+    check(menu.page() == "picture" && menu.selected() == "fullscreen");
+    key(SDL_SCANCODE_RETURN);
+    check(!config.active().fullscreen);
+    key(SDL_SCANCODE_TAB);
+    check(menu.page() == "game" && menu.selected() == "a");
+    const auto first = menu.bounds("a");
+    SDL_Event wheel{};
+    wheel.type = SDL_EVENT_MOUSE_WHEEL; wheel.wheel.integer_y = -1;
+    menu.event(wheel);
+    check(menu.bounds("a") != first);
+    wheel.wheel.integer_y = 1;
+    menu.event(wheel);
+    check(menu.bounds("a") == first);
+    auto tap = [&](Box b) {
+        const int x = b.x + b.w / 2, y = b.y + b.h / 2;
+        menu.event({}, def::sdl::Pointer{def::sdl::Phase::down, 44, x, y, true});
+        menu.event({}, def::sdl::Pointer{def::sdl::Phase::up, 44, x, y, true});
+    };
+    tap(menu.targets().back());
+    check(menu.bounds("a") != first);
+    key(SDL_SCANCODE_HOME);
+    while (menu.selected() != "a") key(SDL_SCANCODE_DOWN);
+    for (const auto& item : std::span(items).subspan(2)) {
+        check(menu.selected() == item.field.key);
+        key(SDL_SCANCODE_RETURN);
+        check(item.field.get(config.active()) == 1);
+        key(SDL_SCANCODE_DOWN);
+    }
+    key(SDL_SCANCODE_TAB); key(SDL_SCANCODE_TAB); key(SDL_SCANCODE_TAB);
+    check(menu.page() == "touch" && menu.selected() == "touch_controls");
+    key(SDL_SCANCODE_RETURN);
+    check(config.active().touch);
+    key(SDL_SCANCODE_DOWN);
+    key(SDL_SCANCODE_RETURN);
+    check(menu.sheet() == Sheet::touch);
+    key(SDL_SCANCODE_ESCAPE);
+    check(menu.page() == "touch" && menu.selected() == "touch_layout");
+    const auto count = std::ranges::count(menu.draw(), std::string("Touch layout"), &UiDraw::label);
+    check(count == 1);
+    key(SDL_SCANCODE_TAB); key(SDL_SCANCODE_TAB); key(SDL_SCANCODE_TAB);
+    check(menu.page() == "keys" && menu.selected() == "jump");
+    key(SDL_SCANCODE_RETURN);
+    check(menu.capturing() && menu.targets().size() == 1);
+    tap(menu.targets().front());
+    check(config.bindings().binding(0).key == SDL_SCANCODE_UNKNOWN && !menu.capturing());
+
+    const auto empty = touch_layout({}, {}, controls);
+    check(empty.size() == controls.size() + 1);
+    menu.open(Sheet::closed);
+    const auto old = config.layout()->anchors()[0];
+    menu.layout({0, 0, 1600, 600}, {0, 0, 1600, 600}, true, 0, Box{400, 0, 800, 600});
+    check(config.layout()->anchors()[0] != old);
+    config.layout()->begin();
+    config.layout()->set_opacity(60);
+    config.layout()->finish(true);
+    const auto chosen = config.layout()->anchors()[0];
+    menu.layout({0, 0, 600, 1600}, {0, 0, 600, 1600}, true);
+    check(config.layout()->anchors()[0] == chosen);
+}
+
+void examples(const std::filesystem::path& folder) {
+    for (const auto& [output, safe, density] : menu_shots::screens) {
+        Game game;
+        game.menu.layout(output, safe, density > 0, density, def::fit(output, 4, 3));
+        menu_shots::sheets(game.menu, "jump", density > 0, [&](auto sheet, auto commands) {
+            if (folder.empty()) return;
+            const auto name = "example-" + std::to_string(output.w) + "x" + std::to_string(output.h) + "-" + std::string(sheet) + ".png";
+            if (output.w == 640) menu_shots::bitmap(folder / name, output, output, commands);
+            else menu_shots::ttf(folder / name, output, output, commands);
+        });
+    }
+}
+} // namespace
+
+int main(int argc, char** argv) try {
+    check(!reported_faults());
+    run(0); run(1); run(3); run(-1);
+    painters();
+    configuration_files();
+    navigation_details();
+    const auto folder = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{};
+    if (!folder.empty()) std::filesystem::create_directories(folder);
+    examples(folder);
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

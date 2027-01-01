@@ -24,6 +24,12 @@ void Canvas8::resize(int width, int height) {
 
 void Canvas8::clear() { drawing_.clear(); std::fill(pixels_.begin(), pixels_.end(), 0u); }
 
+int Canvas8::text_cell(const UiDraw& text) {
+    if (text.label.empty()) return 0;
+    const int height = std::min(text.bounds.h, text.text_pixels ? text.text_pixels : text.bounds.h);
+    return std::min(height >= 8 ? height / 8 * 8 : height, text.bounds.w / static_cast<int>(text.label.size()));
+}
+
 void Canvas8::paint(std::span<const UiDraw> items) {
     if (!font_) {
         drawing_.insert(drawing_.end(), items.begin(), items.end());
@@ -39,13 +45,23 @@ void Canvas8::paint(std::span<const UiDraw> items) {
         else if (item.kind == UiDraw::Kind::ring)
             ring(b.x + b.w / 2.0, b.y + b.h / 2.0, std::min(b.w, b.h) / 2.0, item.thickness, item.argb);
         else {
-            const int scale = std::max(1, std::min(b.h, item.text_pixels ? item.text_pixels : b.h) / 8);
-            const int cells = std::max(0, b.w / (8 * scale));
-            const auto label = std::string_view(item.label).substr(0, cells);
-            const int extra = b.w - text_width(label, scale);
+            if (item.label.empty() || b.w <= 0 || b.h <= 0) continue;
+            const int count = static_cast<int>(item.label.size());
+            const int cell = text_cell(item);
+            if (cell <= 0) continue;
+            const int extra = b.w - count * cell;
             const int x = b.x + (item.align == UiDraw::Align::left ? 0
                 : item.align == UiDraw::Align::right ? extra : extra / 2);
-            text(x, b.y + (b.h - 8 * scale) / 2, label, item.argb, scale);
+            const int y = b.y + (b.h - cell) / 2;
+            if (cell % 8 == 0) text(x, y, item.label, item.argb, cell / 8);
+            else for (int i = 0; i < count; ++i) {
+                const auto c = static_cast<unsigned char>(item.label[i]);
+                const auto& glyph = (*font_)[c < 127 ? c : '?'];
+                for (int row = 0; row < cell; ++row)
+                    for (int col = 0; col < cell; ++col)
+                        if (glyph[row * 8 / cell] & (0x80u >> (col * 8 / cell)))
+                            blend(x + i * cell + col, y + row, item.argb);
+            }
         }
     }
 }
