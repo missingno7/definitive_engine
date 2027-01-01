@@ -1,4 +1,5 @@
 #pragma once
+#include <unordered_map>
 
 #include "pack.hpp"
 #include "sound_emitter.hpp"
@@ -22,7 +23,8 @@ public:
     explicit CatalogAudit(const PackCatalog& catalog) : catalog_(catalog) {}
     void route(std::string_view name);
     void queue(SoundEmission cue) { pending_.push_back(cue); }
-    void capture(const SceneSnapshot&, int width, int height, unsigned rank = 1);
+    void capture(const SceneSnapshot&, int width, int height, unsigned rank = 1,
+                 std::span<const SceneText> text = {}, const VisualObject* extra = nullptr);
     void observe(const SceneSnapshot&, std::span<const CatalogInstance> = {}, std::span<const SoundEmission> = {});
     int finish(const std::filesystem::path& report);
     int report(std::ostream&, const std::filesystem::path&) const;

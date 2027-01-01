@@ -42,9 +42,9 @@ public:
     std::size_t read(std::span<Stereo>, bool repeat = false);
     std::array<std::int16_t, 2> pcm_at(std::uint64_t frame, bool repeat = false);
     Stereo sample(std::uint64_t frame, bool repeat = false, float fraction = 0);
-    static constexpr std::size_t cache_frames = 4096;
 
 private:
+    static constexpr std::size_t cache_frames = 4096;
     struct State;
     std::unique_ptr<State> state_;
     std::uint64_t position_{};

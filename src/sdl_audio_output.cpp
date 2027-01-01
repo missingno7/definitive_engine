@@ -15,7 +15,6 @@ struct AudioOutput::Impl {
     SDL_AudioStream* stream = nullptr;
     int rate = 0;
     int channels = 0;
-    std::vector<Speaker> speakers;
     mutable AudioOutputStats stats{};
     mutable bool observed_nonempty = false;
     mutable bool previously_empty = false;
@@ -59,8 +58,6 @@ AudioOutput::AudioOutput(AudioOutputConfig config) : impl_(std::make_unique<Impl
     }
     if (rate < 8000 || rate > 192000)
         return;
-    // Build the layout before opening a stream. Invalid channel counts were rejected above.
-    auto speakers = standard_speaker_layout(channels);
     SDL_AudioSpec want{};
     want.format = SDL_AUDIO_F32;
     want.channels = channels;
@@ -70,7 +67,6 @@ AudioOutput::AudioOutput(AudioOutputConfig config) : impl_(std::make_unique<Impl
         return;
     impl_->rate = rate;
     impl_->channels = channels;
-    impl_->speakers = std::move(speakers);
     impl_->app_paused = config.start_paused;
     // Opening SDL's stream does not mean its worker has completed initialization.
     // Probe with one silent frame before the application starts its clock.
@@ -104,7 +100,6 @@ AudioOutput::~AudioOutput() {
 bool AudioOutput::available() const { return impl_->stream != nullptr; }
 int AudioOutput::sample_rate() const { return impl_->rate; }
 int AudioOutput::channels() const { return impl_->channels; }
-std::span<const Speaker> AudioOutput::speaker_layout() const { return impl_->speakers; }
 
 std::size_t AudioOutput::queued_frames() const {
     return try_queued_frames().value_or(0);

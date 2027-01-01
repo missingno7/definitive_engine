@@ -56,7 +56,7 @@ int main() {
     require(def::sdl::Gamepads<>::capacity() == 4 && pads.slot(123456) == -1,
             "gamepad registry reports capacity and unknown devices");
     require(SDL_Init(SDL_INIT_VIDEO) && def::sdl::init_gamepads(), "SDL input initialization");
-    require(!def::sdl::screen_contact(SDL_MOUSE_TOUCHID) && !def::sdl::screen_contact(SDL_PEN_TOUCHID),
+    require(!def::sdl::detail::screen_contact(SDL_MOUSE_TOUCHID) && !def::sdl::detail::screen_contact(SDL_PEN_TOUCHID),
             "synthetic contacts cannot activate the touchscreen UI");
     // A real touchscreen may be present even when SDL uses a software renderer.
     (void)def::sdl::has_touchscreen();
@@ -82,7 +82,7 @@ int main() {
     require(found == 2, "enumerate already attached controllers");
     {
         using C = def::PadControl;
-        def::sdl::DigitalPad first, second;
+        def::sdl::detail::DigitalPad first, second;
         std::vector<std::pair<C, bool>> edges;
         auto emit = [&](C control, bool down) { edges.emplace_back(control, down); };
         first.button(SDL_GAMEPAD_BUTTON_SOUTH, true, emit);
@@ -121,7 +121,7 @@ int main() {
     require(pads.route(e) == -1, "late release cannot reach a replacement pad");
     e.type = SDL_EVENT_KEY_DOWN;
     require(pads.route(e) == -1, "keyboard event bypasses controller routing");
-    constexpr def::sdl::DigitalAxes axes{0,1,2,3,4,5,{16384,11469},{16384,11000}};
+    constexpr def::sdl::detail::DigitalAxes axes{0,1,2,3,4,5,{16384,11469},{16384,11000}};
     std::array<bool, 6> states{};
     auto emit = [&](int i, bool down) { states[i] = down; };
     axes.apply(SDL_GAMEPAD_AXIS_LEFTX, -32768, emit);

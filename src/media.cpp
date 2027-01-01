@@ -74,7 +74,7 @@ Color Image::pixel(int x, int y, std::span<const Color> palette) const {
 }
 
 void draw(std::span<Color> target, int width, int height, int scale, std::span<const Draw> list,
-          std::span<const Color> palette, SpriteInks inks) {
+          std::span<const Color> palette) {
     if (area(width, height) != target.size() || scale < 1 || scale > 64)
         throw std::invalid_argument("invalid render target");
     for (const auto& [sprite, x, y, effect] : list) {
@@ -93,7 +93,9 @@ void draw(std::span<Color> target, int width, int height, int scale, std::span<c
                 auto c = image->pixel(u, v, palette);
                 if (c.a) {
                     auto& dst = target[j * width + i];
-                    dst = over(inks.apply(effect, c), dst);
+                    if (effect != SpriteEffect::Normal)
+                        c.r = c.g = c.b = effect == SpriteEffect::Black ? 0 : 255;
+                    dst = over(c, dst);
                 }
             }
         }

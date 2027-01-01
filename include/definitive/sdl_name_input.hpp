@@ -35,10 +35,13 @@ inline std::string ascii_range(char first, char last) {
     return result;
 }
 
+namespace detail {
 inline Box above_keyboard(Box safe, int output_height, int covered_bottom) {
     safe.h = std::clamp(output_height - covered_bottom - safe.y, 1, std::max(1, safe.h));
     return safe;
 }
+
+} // namespace detail
 
 // The client owns the name and decides what accepting or cancelling means.
 // Keep actions until the original polling code consumes them.
@@ -88,7 +91,7 @@ public:
     Box layout(Box safe, int output_height, double pixels_per_mm, int covered_bottom = -1) {
         if (!active() || paused_) return safe;
         if (covered_bottom < 0) covered_bottom = keyboard_overlap(output_height);
-        safe = above_keyboard(safe, output_height, covered_bottom);
+        safe = detail::above_keyboard(safe, output_height, covered_bottom);
         box_ = {};
         if (!visible()) return safe;
         const int pitch = int(std::ceil(9 * (pixels_per_mm > 0 ? pixels_per_mm : 96.0 / 25.4)));

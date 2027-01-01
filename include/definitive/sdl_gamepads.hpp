@@ -18,6 +18,7 @@ struct AxisThreshold {
     }
 };
 
+namespace detail {
 // Emits assignments, not edges. The pad's held table deduplicates them
 // together with button events and releases them on focus loss or removal.
 struct DigitalAxes {
@@ -42,6 +43,8 @@ struct DigitalAxes {
     }
 };
 
+} // namespace detail
+
 inline bool pad_button(SDL_GamepadButton button, PadControl& control) {
     switch (button) {
     case SDL_GAMEPAD_BUTTON_DPAD_UP: control = PadControl::dpad_up; return true;
@@ -63,6 +66,7 @@ inline bool pad_button(SDL_GamepadButton button, PadControl& control) {
     }
 }
 
+namespace detail {
 // Keep one per connected device. The client decides how to map each edge to
 // actions and whether focus loss needs synthetic releases or a silent reset.
 class DigitalPad {
@@ -107,6 +111,8 @@ inline GamepadHandle open_gamepad(SDL_JoystickID id) {
     return GamepadHandle{SDL_OpenGamepad(id)};
 }
 
+} // namespace detail
+
 template<class Open> void enumerate_gamepads(Open open) {
     int count = 0;
     std::unique_ptr<SDL_JoystickID, decltype(&SDL_free)> ids(SDL_GetGamepads(&count), SDL_free);
@@ -145,11 +151,11 @@ public:
         for (std::size_t i = 0; i < pads_.size(); ++i) {
             if (pads_[i].handle)
                 continue;
-            pads_[i].handle = open_gamepad(id);
+            pads_[i].handle = detail::open_gamepad(id);
             return pads_[i].handle ? static_cast<int>(i) : -1;
         }
         if constexpr (Capacity == 0) {
-            if (auto handle = open_gamepad(id)) {
+            if (auto handle = detail::open_gamepad(id)) {
                 pads_.push_back({std::move(handle), {}});
                 return static_cast<int>(pads_.size() - 1);
             }
@@ -207,7 +213,7 @@ public:
             if (const char* name = SDL_GetGamepadName(pad)) return name;
         return "?";
     }
-    DigitalPad& controls(std::size_t i) { return pads_[i].controls; }
+    auto& controls(std::size_t i) { return pads_[i].controls; }
     void clear_controls() { for (auto& pad : pads_) pad.controls = {}; }
     static constexpr std::size_t capacity() noexcept { return Capacity; }
 
@@ -216,7 +222,7 @@ public:
     }
 
 private:
-    struct Pad { GamepadHandle handle; DigitalPad controls; };
+    struct Pad { detail::GamepadHandle handle; detail::DigitalPad controls; };
     std::conditional_t<Capacity == 0, std::vector<Pad>, std::array<Pad, Capacity>> pads_{};
 };
 

@@ -137,7 +137,7 @@ public:
         if (detail::android_fullscreen())
             on = true;
         if (on)
-            configure_display(window);
+            detail::configure_display(window);
         return SDL_SetWindowFullscreen(window, on);
     }
 };

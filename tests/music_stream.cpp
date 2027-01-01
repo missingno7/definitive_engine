@@ -120,7 +120,7 @@ int main(int argc, char** argv) try {
 
     const auto once = def::open_music_file(path);
     def::MusicStream sequential(once);
-    std::vector<def::Stereo> scratch(def::MusicStream::cache_frames);
+    std::vector<def::Stereo> scratch(4096);
     std::uint64_t total = 0;
     while (const auto n = sequential.read(scratch)) total += n;
     require(total == frames, "EOF or frame count was wrong");
@@ -129,7 +129,7 @@ int main(int argc, char** argv) try {
             "original repeat did not start at the beginning");
     const auto after = working_set();
     std::cout << std::filesystem::file_size(path) << " WAV bytes, "
-              << def::MusicStream::cache_frames * 2 * sizeof(std::int16_t) << " cache bytes per stream";
+              << 4096 * 2 * sizeof(std::int16_t) << " cache bytes per stream";
     if (before && after) std::cout << ", Windows working set " << before << " -> " << after << " bytes";
     std::cout << '\n';
 

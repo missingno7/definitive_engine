@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace def::touch {
 
@@ -12,22 +13,24 @@ namespace def::touch {
 // Layout, button meaning, presentation, and when controls are consumed remain with the client.
 template <std::size_t N> class Pad {
 public:
-    using Axes = touch::Axes;
-
     void set_stick(Circle home) { stick_.set_home(home); }
 
     bool down(std::uint64_t id, float x, float y, const std::array<Circle, N>& buttons,
               const std::array<bool, N>& enabled, bool accepts_stick, bool fixed = false) {
-        if (find(id) >= 0)
+        if (find(id) != N || stick_.owns({id}))
             return false;
-        const auto slot = free_slot();
-        if (slot < 0)
-            return false;
+        if constexpr (N >= 10) {
+            unsigned occupied = stick_.active();
+            for (const auto& state : states_)
+                occupied += state.contact.has_value();
+            if (occupied >= 10)
+                return false;
+        }
 
         std::size_t hit = N;
         float nearest = 0;
         for (std::size_t i = 0; i < N; ++i) {
-            if (!enabled[i] || states_[i].finger >= 0 || !contains(buttons[i], x, y, 1.33f))
+            if (!enabled[i] || states_[i].contact || !contains(buttons[i], x, y, 1.33f))
                 continue;
             const float distance = std::hypot(x - buttons[i].x, y - buttons[i].y);
             if (hit != N && distance >= nearest)
@@ -36,36 +39,24 @@ public:
             nearest = distance;
         }
 
-        auto& finger = fingers_[static_cast<std::size_t>(slot)];
-        finger = {id, x, y, hit == N ? -1 : static_cast<int>(hit), true};
-        if (hit != N) {
-            states_[hit] = {slot, false, false};
-        } else if (!accepts_stick || !stick_.begin({id}, x, y, fixed)) {
-            finger = {};
-            return false;
-        }
+        if (hit == N)
+            return accepts_stick && stick_.begin({id}, x, y, fixed);
+        states_[hit] = {id, false, false};
         return true;
     }
 
     void move(std::uint64_t id, float x, float y, const std::array<Circle, N>& buttons,
               const std::array<bool, N>& enabled, std::size_t sliding_count) {
-        const int slot = find(id);
-        if (slot < 0)
+        if (stick_.move({id}, x, y))
             return;
-        auto& finger = fingers_[static_cast<std::size_t>(slot)];
-        finger.x = x;
-        finger.y = y;
-        if (stick_.move({id}, x, y)) return;
-        if (finger.button < 0 || static_cast<std::size_t>(finger.button) >= sliding_count)
+        const auto button = find(id);
+        if (button == N || button >= sliding_count)
             return;
-
         for (std::size_t target = 0; target < sliding_count && target < N; ++target) {
-            if (target == static_cast<std::size_t>(finger.button) || !enabled[target] ||
-                states_[target].finger >= 0 || !contains(buttons[target], x, y, 1.0f))
+            if (!enabled[target] || states_[target].contact || !contains(buttons[target], x, y, 1.0f))
                 continue;
-            release(static_cast<std::size_t>(finger.button));
-            states_[target] = {slot, false, false};
-            finger.button = static_cast<int>(target);
+            release(button);
+            states_[target] = {id, false, false};
             return;
         }
     }
@@ -74,20 +65,19 @@ public:
     void cancel(std::uint64_t id) { finish(id, false); }
 
     void reset() {
-        fingers_ = {};
         states_ = {};
         stick_.reset();
     }
 
     bool held(std::size_t index) const {
-        return index < N && (states_[index].finger >= 0 || states_[index].tapped);
+        return index < N && (states_[index].contact || states_[index].tapped);
     }
 
     // Mark one button as read at the game's logical input poll.
     void consume(std::size_t index) {
         if (index >= N)
             return;
-        states_[index].polled = states_[index].finger >= 0;
+        states_[index].polled = states_[index].contact.has_value();
         states_[index].tapped = false;
     }
 
@@ -108,52 +98,34 @@ public:
     }
 
 private:
-    static constexpr std::size_t kFingerCount = 10;
-    struct Finger {
-        std::uint64_t id = 0;
-        float x = 0;
-        float y = 0;
-        int button = -1;
-        bool used = false;
-    };
     struct State {
-        int finger = -1;
+        std::optional<std::uint64_t> contact;
         bool polled = false;
         bool tapped = false;
     };
 
-    int find(std::uint64_t id) const {
-        for (std::size_t i = 0; i < fingers_.size(); ++i)
-            if (fingers_[i].used && fingers_[i].id == id)
-                return static_cast<int>(i);
-        return -1;
-    }
-    int free_slot() const {
-        for (std::size_t i = 0; i < fingers_.size(); ++i)
-            if (!fingers_[i].used)
-                return static_cast<int>(i);
-        return -1;
+    std::size_t find(std::uint64_t id) const {
+        for (std::size_t i = 0; i < N; ++i)
+            if (states_[i].contact == id)
+                return i;
+        return N;
     }
     void release(std::size_t index) {
-        states_[index] = {-1, false, !states_[index].polled};
+        states_[index] = {{}, false, !states_[index].polled};
     }
     void finish(std::uint64_t id, bool latch_tap) {
-        const int slot = find(id);
-        if (slot < 0)
+        if (stick_.release({id}))
             return;
-        auto& finger = fingers_[static_cast<std::size_t>(slot)];
-        if (finger.button >= 0) {
-            if (latch_tap)
-                release(static_cast<std::size_t>(finger.button));
-            else
-                states_[static_cast<std::size_t>(finger.button)] = {};
-        }
-        stick_.release({id});
-        finger = {};
+        const auto button = find(id);
+        if (button == N)
+            return;
+        if (latch_tap)
+            release(button);
+        else
+            states_[button] = {};
     }
 
     Stick stick_;
-    std::array<Finger, kFingerCount> fingers_{};
     std::array<State, N> states_{};
 };
 

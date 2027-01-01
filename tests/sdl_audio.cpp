@@ -58,12 +58,11 @@ int main() {
     }
     {
         def::sdl::AudioOutput output({48000, 0, true, 500});
-        if (!output.available() || output.channels() < 1 || output.channels() > 8 ||
-            output.speaker_layout().size() != std::size_t(output.channels()))
+        if (!output.available() || output.channels() < 1 || output.channels() > 8)
             return 12;
         const std::array<std::int16_t, 2> mono{1000, -1000};
         std::vector<float> interleaved(std::size_t(output.channels()) * mono.size());
-        def::mix_spatial_mono(mono, interleaved, output.speaker_layout(), {100, 100}, {100, 0});
+        def::mix_spatial_mono(mono, interleaved, def::standard_speaker_layout(output.channels()), {100, 100}, {100, 0});
         if (!output.queue(interleaved))
             return 13;
     }

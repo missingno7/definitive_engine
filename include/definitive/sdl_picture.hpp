@@ -9,6 +9,7 @@ inline bool fixed_display() {
     auto driver = SDL_GetCurrentVideoDriver();
     return driver && (std::string_view(driver) == "kmsdrm" || std::string_view(driver) == "android");
 }
+namespace detail {
 // Derived from pre2_definitive's screen_mode. A direct-display host has to
 // choose a mode explicitly or SDL may select the nearest small window size.
 inline void configure_display(SDL_Window* window) {
@@ -35,8 +36,11 @@ inline void configure_display(SDL_Window* window) {
     if (SDL_SetWindowFullscreenMode(window, &selected))
         SDL_Log("Display %dx%d %.1f Hz", selected.w, selected.h, double(selected.refresh_rate));
 }
+} // namespace detail
+
 // Upload only on content or filter changes. Both original and HD art draw
 // into the caller's logical destination, independently of texture dimensions.
+
 class Picture {
 public:
     explicit Picture(SDL_Renderer* renderer) : renderer_(renderer) {}

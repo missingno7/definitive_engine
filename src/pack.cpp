@@ -679,7 +679,7 @@ const Image* pack_frame(const PackItem* item, std::optional<AnimationPhase> phas
     return item->frames[index].get();
 }
 
-void report_pack(std::ostream& out, const PackLayer& layer) {
+static void report_pack(std::ostream& out, const PackLayer& layer) {
     constexpr std::string_view labels[]{"replaced", "identical", "missing", "invalid", "unknown"};
     if (layer.contains_original_art)
         out << "Warning: this pack declares original game art. Keep it private.\n";
@@ -769,8 +769,24 @@ PackItem test_item(const PackItem& base, int scale) {
 
 using ExportItems = std::vector<const PackItem*>;
 
-std::string describe_item(const PackItem& item, bool test, bool surface, bool connection,
-                          const PackMusicCapture* capture = nullptr) {
+struct ExportMedia {
+    std::uint64_t frames;
+    int rate = 0;
+    unsigned channels = 0;
+    std::optional<std::uint64_t> loop;
+    int period = 0;
+    bool indexed = false;
+};
+
+ExportMedia media_description(const PackItem& item, const PackSound& sound) {
+    if (audible(item.kind))
+        return {sound.frames(), sound.rate, sound.channels, sound.loop_start};
+    return {.frames = item.frames.size(), .period = item.period_ms,
+            .indexed = !item.frames.empty() && !item.frames.front()->indices().empty()};
+}
+
+std::string describe_item(const PackItem& item, const ExportMedia& media, std::string_view where,
+                          bool test, bool connection) {
     SettingsJsonWriter fields(1);
     const auto number = [&](auto name, auto value) { fields.add(name, std::to_string(value), false); };
     fields.add("kind", kinds[std::size_t(item.kind)], true);
@@ -778,28 +794,26 @@ std::string describe_item(const PackItem& item, bool test, bool surface, bool co
     number("height", item.height);
     number("pivotX", item.pivot_x);
     number("pivotY", item.pivot_y);
-    fields.add("where", capture ? capture->where : item.where, true);
+    fields.add("where", where, true);
     if (!item.owner.empty()) fields.add("owner", item.owner, true);
     if (!item.role.empty()) fields.add("role", item.role, true);
     if (!item.legacy.empty()) fields.add("legacy", item.legacy, true);
     if (item.original_number >= 0) number("originalNumber", item.original_number);
     const auto stem = "media/" + item.name;
     if (audible(item.kind)) {
-        const auto& sound = capture ? capture->sound : item.sound;
         fields.add("file", stem + ".wav", true);
-        number("rate", test ? test_sound_rate : sound.rate);
-        number("frames", test ? test_sound_frames : sound.frames());
+        number("rate", media.rate);
+        number("frames", media.frames);
         if (item.kind == PackKind::music) {
-            number("channels", test ? 2 : sound.channels);
-            if (test) number("loopStart", test_music_loop);
-            else if (sound.loop_start) number("loopStart", *sound.loop_start);
+            number("channels", media.channels);
+            if (media.loop) number("loopStart", *media.loop);
         }
-    } else if (test || !item.frames.empty()) {
+    } else if (media.frames) {
         fields.add("file", stem + ".png", true);
-        number("frames", test ? generated_frames(item) + (surface ? 2 : 0) : item.frames.size());
-        number("periodMs", surface ? 900 : item.period_ms);
+        number("frames", media.frames);
+        number("periodMs", media.period);
         if (item.place_phase) fields.add("placePhase", "true", false);
-        if (!test && !item.frames.front()->indices().empty()) {
+        if (media.indexed) {
             fields.add("color", "live", true);
             fields.add("indices", stem + ".indices.png", true);
         } else {
@@ -826,13 +840,13 @@ void write_pack(std::string_view game, const ExportItems& entries, const fs::pat
     manifest.add("game", game, true);
     manifest.add("containsOriginalArt", test_scale ? "false" : "true", false);
     std::string items = "{";
-    std::string page = R"(<!doctype html><meta charset="utf-8"><title>Faithful pack</title>
+    std::string page;
+    if (test_scale) page = R"(<!doctype html><meta charset="utf-8"><title>Faithful pack</title>
 <style>body{font:16px system-ui;margin:2rem;color:#ddd;background:#19202a}article{display:inline-block;
 vertical-align:top;background:#263142;border-radius:.4rem;padding:1rem;margin:.5rem}img{image-rendering:pixelated}
 .sprite{background-size:auto 100%;background-repeat:no-repeat;image-rendering:pixelated}figure{margin:.5rem 0}</style>
- )";
-    page += test_scale ? "<h1>Test pack</h1><p>Generated media at " + std::to_string(test_scale) + "x.</p>" :
-                         "<h1>Faithful pack</h1><p>This export contains original game art and sound. Keep it private.</p>";
+<h1>Test pack</h1>)";
+    if (test_scale) page += "<p>Generated media at " + std::to_string(test_scale) + "x.</p>";
     for (const auto& preview : previews) {
         if (linked_previews_only && !std::ranges::any_of(entries, [&](const auto* item) {
             return std::ranges::find(preview.items, item->binding) != preview.items.end();
@@ -852,7 +866,6 @@ vertical-align:top;background:#263142;border-radius:.4rem;padding:1rem;margin:.5
     }
     for (const auto* entry : entries) {
         const auto& original = *entry;
-        const auto id = original.binding;
         const bool surface = terrain && original.name == terrain->surface;
         const bool linked_tile = test_scale && original.kind == PackKind::tile && !connection;
         auto generated = test_scale ? std::optional(test_item(original, test_scale)) : std::nullopt;
@@ -865,15 +878,15 @@ vertical-align:top;background:#263142;border-radius:.4rem;padding:1rem;margin:.5
         const auto captured = !generated && item.capture_music ?
             std::optional(item.capture_music()) : std::nullopt;
         const auto& where = captured ? captured->where : item.where;
+        const auto& sound = captured ? captured->sound : item.sound;
         const auto stem = "media/" + item.name;
-        page += "<article><strong>" + html(item.name) + "</strong><div>" + html(where) + "</div>";
-        if (!item.owner.empty())
+        if (test_scale) page += "<article><strong>" + html(item.name) + "</strong><div>" + html(where) + "</div>";
+        if (test_scale && !item.owner.empty())
             page += "<div>Part " + html(item.role) + " of " + html(item.owner) + "</div>";
         if (audible(item.kind)) {
-            const auto& sound = captured ? captured->sound : item.sound;
             const auto file = stem + ".wav";
             write_wave(directory / file, sound);
-            page += "<audio controls preload=\"none\" src=\"" + file + "\"></audio>";
+            if (test_scale) page += "<audio controls preload=\"none\" src=\"" + file + "\"></audio>";
         } else if (!item.frames.empty()) {
             const auto file = stem + ".png";
             const auto& image = *item.frames.front();
@@ -893,31 +906,24 @@ vertical-align:top;background:#263142;border-radius:.4rem;padding:1rem;margin:.5
                 tile.frames = {linked};
                 write_image(directory / variant, linked->width(), linked->height(), strip(tile, false));
             }
-            page += "<div>" + std::to_string(item.width) + " × " + std::to_string(item.height) +
-                    " · " + std::to_string(item.frames.size()) + " frame(s)</div>";
-            const int scale = std::clamp(128 / std::max(item.width, item.height), 1, 4);
-            page += "<div class=\"sprite\" data-count=\"" + std::to_string(item.frames.size()) +
-                    "\" data-period=\"" + std::to_string(item.period_ms ? item.period_ms : 800) +
-                    "\" style=\"width:" + std::to_string(item.width * scale) + "px;height:" +
-                    std::to_string(item.height * scale) + "px;background-image:url(" + file + ")\"></div>";
-        } else {
-            page += "<div>Layer slot</div>";
-        }
-        for (const auto& preview : previews) {
-            if (std::ranges::find(preview.items, id) != preview.items.end()) {
-                page += "<figure><a href=\"" + html(preview.file) + "\"><img loading=\"lazy\" width=\"128\" src=\"" +
-                        html(preview.file) + "\"></a><figcaption>" + html(preview.label) + "</figcaption></figure>";
-                break;
+            if (test_scale) {
+                page += "<div>" + std::to_string(item.width) + " × " + std::to_string(item.height) +
+                        " · " + std::to_string(item.frames.size()) + " frame(s)</div>";
+                const int scale = std::clamp(128 / std::max(item.width, item.height), 1, 4);
+                page += "<div class=\"sprite\" data-count=\"" + std::to_string(item.frames.size()) +
+                        "\" data-period=\"" + std::to_string(item.period_ms ? item.period_ms : 800) +
+                        "\" style=\"width:" + std::to_string(item.width * scale) + "px;height:" +
+                        std::to_string(item.height * scale) + "px;background-image:url(" + file + ")\"></div>";
             }
         }
-        page += "</article>\n";
+        if (test_scale) page += "</article>\n";
         items += (items.size() > 1 ? ",\n\"" : "\n\"") + item.name + "\":" +
-            describe_item(original, test_scale != 0, surface, linked_tile, captured ? &*captured : nullptr);
+            describe_item(item, media_description(item, sound), where, test_scale != 0, linked_tile);
     }
     items += "\n}";
     if (groups.size() > 1) manifest.add("tileGroups", groups + '}', false);
     manifest.add("items", items, false);
-    page += R"(<script>const animated=[...document.querySelectorAll('.sprite')].filter(e=>e.dataset.count>1);
+    if (test_scale) page += R"(<script>const animated=[...document.querySelectorAll('.sprite')].filter(e=>e.dataset.count>1);
 function frame(t){for(const e of animated){const n=+e.dataset.count;const f=Math.floor(t*n/e.dataset.period)%n;
 e.style.backgroundPositionX=100*f/(n-1)+'%'}requestAnimationFrame(frame)}if(animated.length) requestAnimationFrame(frame);</script>)";
     const auto json = std::move(manifest).finish();
@@ -956,7 +962,16 @@ std::vector<ExportItems> partition(const PackCatalog& base, bool generated, cons
                 variant_pixels = static_cast<std::size_t>(one_width * height);
         }
         // A deferred capture can lengthen the description and supply a loop frame.
-        const auto entry_bytes = describe_item(item, generated, surface, false).size() +
+        auto media = media_description(item, item.sound);
+        if (generated) {
+            if (audible(item.kind))
+                media = {test_sound_frames, test_sound_rate, item.kind == PackKind::music ? 2u : 1u,
+                         item.kind == PackKind::music ? std::optional<std::uint64_t>(test_music_loop) : std::nullopt};
+            else
+                media = {.frames = generated_frames(item) + (surface ? 2 : 0),
+                         .period = surface ? 900 : item.period_ms};
+        }
+        const auto entry_bytes = describe_item(item, media, item.where, generated, false).size() +
             item.name.size() + 6 + (!generated && item.capture_music ? 512 : 0);
         const auto json_cost = [&] {
             return entry_bytes + (!connection && variant_pixels ? 128 + item.name.size() : 0);

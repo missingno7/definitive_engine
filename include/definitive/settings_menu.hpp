@@ -17,8 +17,6 @@ inline constexpr std::uint32_t kText = 0xFFE8E8E8;
 inline constexpr std::uint32_t kMuted = 0xFF8890A0;
 inline constexpr std::uint32_t kValue = 0xFF90D0FF;
 inline constexpr std::uint32_t kSelected = 0xFF3A4A70;
-inline constexpr std::uint32_t kTabOn = 0xFF4A5A88;
-inline constexpr std::uint32_t kWarn = 0xFFFF9070;
 }
 
 enum class MenuRowKind { text, value, action, step_action, binding, binding_header, status };

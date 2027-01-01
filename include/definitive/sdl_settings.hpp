@@ -45,6 +45,7 @@ struct SettingsResult {
     int tab{}, row{}, direction{1};
 };
 
+namespace detail {
 inline std::string binding_name(ActionBinding b, bool pad, int column) {
     if (pad) {
         const auto code = column ? b.alternate_button : b.button;
@@ -74,6 +75,8 @@ inline std::string binding_name(ActionBinding b, bool pad, int column) {
     return key == SDL_SCANCODE_UNKNOWN ? "-" : SDL_GetScancodeName(key);
 }
 
+} // namespace detail
+
 template <class Action, std::size_t N>
 void settings_pages(Menu& menu, std::span<const Tab> tabs, const Actions<Action, N>& actions) {
     std::vector<MenuPage> pages;
@@ -88,8 +91,8 @@ void settings_pages(Menu& menu, std::span<const Tab> tabs, const Actions<Action,
             const bool pad = tab.device == DevicePage::pad;
             for (std::size_t i = 0; i < N; ++i) {
                 const auto a = actions.binding(i);
-                page.rows.push_back({MenuRowKind::binding, std::string(a.label), binding_name(a, pad, 0),
-                                     {}, binding_name(a, pad, 1), 2,
+                page.rows.push_back({MenuRowKind::binding, std::string(a.label), detail::binding_name(a, pad, 0),
+                                     {}, detail::binding_name(a, pad, 1), 2,
                                      pad ? BindingDevice::gamepad : BindingDevice::keyboard});
             }
             page.rows.push_back({MenuRowKind::action, pad ? "Reset gamepad buttons" : "Reset keys"});

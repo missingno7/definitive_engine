@@ -65,7 +65,6 @@ public:
                 renderer_.bind(key, image(base, base.frames.front()));
                 if (!renderer_.replace(key, item->tile_variants[*selected].image))
                     throw std::runtime_error("Cannot bind tile variant " + item->name);
-                renderer_.track_pack_image(key, item->binding);
                 where = variants_.emplace(identity, key).first;
                 variant_keys_.insert(key);
             }
@@ -90,7 +89,6 @@ public:
             if (where == glows_.end()) {
                 const auto key = render_key();
                 renderer_.bind(key, {glow.image, side, side, side / 2, side / 2});
-                renderer_.track_pack_image(key, item->binding);
                 where = glows_.emplace(item->binding, key).first;
             }
             result.objects.push_back({obj.id, where->second, {double(side), double(side)},
@@ -114,9 +112,8 @@ private:
         if (base) {
             const auto part = [&](std::string_view suffix, EffectTrigger trigger) {
                 if (const auto* declared = faithful_->find(base->name + std::string(suffix))) {
-                    renderer_.track_pack_effect(key, trigger, declared->binding);
                     if (const auto* authored = replacement(declared->binding))
-                        effects.push_back({trigger, authored->frames, declared->binding});
+                        effects.push_back({trigger, authored->frames});
                 }
             };
             part("/flash", SpriteEffect::Flash);

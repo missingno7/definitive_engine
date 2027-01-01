@@ -24,14 +24,12 @@ int main() {
         } catch (const std::invalid_argument&) {
         }
     }
-    layer.blit(6, 6, 2, 2, rows, 4);
+    def::stamp(layer.surface(), 6, 6, {rows, 2, 2, 4});
     if (layer.pixels()[63] != 4 || layer.pixels()[54] != 1)
         return 1;
-    try {
-        layer.blit(7, 6, 2, 2, rows, 4);
+    def::stamp(layer.surface(), 7, 6, {rows, 2, 2, 4});
+    if (layer.pixels()[55] != 1 || layer.pixels()[63] != 3 || layer.pixels()[62] != 3)
         return 1;
-    } catch (const std::invalid_argument&) {
-    }
     def::Pulse wave;
     wave.set_frequency(12000);
     std::array<def::Stereo, 4> sound{};

@@ -23,8 +23,6 @@ bool connect_terminal();
 // Install for the lifetime of the program, before starting its workers.
 class RunLog {
 public:
-    static constexpr std::uintmax_t kRunLimit = 1024 * 1024;  // bytes per run
-
     RunLog(bool terminal, std::string_view stem, std::string_view title);
     ~RunLog();
 
@@ -38,6 +36,8 @@ public:
     void open(const std::filesystem::path& folder);
 
 private:
+    static constexpr std::uintmax_t kRunLimit = 1024 * 1024;
+
     class Tee : public std::streambuf {
     public:
         Tee(RunLog* log, std::streambuf* terminal) : log_(log), terminal_(terminal) {}

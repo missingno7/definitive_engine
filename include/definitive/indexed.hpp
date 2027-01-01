@@ -1,5 +1,5 @@
 #pragma once
-#include "bytes.hpp"
+#include "bitmap.hpp"
 #include "media.hpp"
 
 namespace def {
@@ -13,7 +13,7 @@ public:
     int width() const { return w_; }
     int height() const { return h_; }
     ByteView pixels() const { return data_; }
-    void blit(int x, int y, int w, int h, ByteView source, int stride);
+    IndexSurface surface() { return {data_, w_, h_}; }
     void glyph(int x, int y, unsigned code, std::uint8_t ink, bool xor_ink = false);
     void resolve(std::span<const Color> palette, std::span<Color> output) const;
 

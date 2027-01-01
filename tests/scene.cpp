@@ -41,7 +41,7 @@ int main() try {
             "world object interpolation");
     require(near(middle.objects[1].position.x, 17) && near(middle.objects[1].position.y, 22),
             "attached object follows parent");
-    require(middle.objects[1].parent == root && middle.objects[1].visual_owner() == attached,
+    require(middle.objects[1].visual_owner() == attached,
             "resolved attachment retains its identity independently of visual ownership");
     require(middle.objects[0].size == LogicalSize{16, 24}, "logical bounds are preserved");
     SceneSnapshot hit(3, {}, {{root, 10, {16, 24}, {18, 22}, {}, false, {}, SpriteEffect::Flash},
@@ -81,24 +81,6 @@ int main() try {
     } catch (const std::invalid_argument&) {
         require(true, "rejects non-finite interpolation fraction");
     }
-
-    const std::array<ArtVariant, 5> art{{
-        {4, 10, {8, 16}, 8, 16},
-        {4, 20, {8, 16}, 16, 32},
-        {4, 40, {8, 16}, 32, 64},
-        {4, 80, {8, 16}, 64, 128},
-        {4, 99, {8, 16}, 20, 40},
-    }};
-    require(select_art(art, 4, {8, 16}, 3)->handle == 20, "selects best supported resolution");
-    require(select_art(art, 4, {8, 16}, 4)->handle == 40, "selects requested resolution");
-    require(select_art(art, 4, {8, 16}, 1)->handle == 10, "selects base resolution");
-    require(select_art(art, 4, {8, 16}, 1)->logical_size == LogicalSize{8, 16},
-            "replacement keeps logical bounds");
-    require(select_art(art, 4, {8, 16}, 9)->handle == 80, "selects highest available resolution");
-    require(select_art(art, 9, {8, 16}, 2) == nullptr && select_art(art, 4, {9, 16}, 2) == nullptr,
-            "missing asset or different logical size has no variant");
-    const std::array<ArtVariant, 1> only_hd{{{7, 77, {8, 8}, 32, 32}}};
-    require(select_art(only_hd, 7, {8, 8}, 1)->handle == 77, "falls back to available HD art");
 
     try {
         SceneSnapshot invalid(

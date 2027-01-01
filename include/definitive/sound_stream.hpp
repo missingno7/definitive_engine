@@ -36,7 +36,6 @@ public:
     void levels(SoundLevels levels, std::uint32_t ramp_frames = 256);
     // The caller resets its sources at the same boundary.
     void reset(std::uint64_t origin = 0);
-    std::span<const Speaker> speaker_layout() const { return layout_; }
     std::uint64_t time() const { return time_; }
     std::uint64_t frame() const { return clock_.target(); }
 

@@ -209,9 +209,8 @@ within the same epoch. Keep the original cue timing and panning policy.
 
 Feed [SoundStream](../include/definitive/sound_stream.hpp) committed time even
 when a picture is skipped. Equal-time events run in submission order before
-their output frame. Drain [SoundWorker](../include/definitive/sound_worker.hpp)
-before accessing or changing the backend from another thread. A job exception
-ends the batch sequence. Reset the source together with its stream.
+their output frame. Aladdin owns its sound worker and drains it before
+accessing the backend from another thread. Reset a source together with its stream.
 
 Keep the exact audio projection used by each independent reference.
 Prehistorik 2 places its original 168-byte blocks at the source sample cut.
@@ -401,7 +400,7 @@ uses the original white OR blit.
 
 Overkill commits the original workspace timer cost before publishing the next scene. In `c/render.c`, each addressable 16-row half consumes one unit before drawing. The visible hull counts down from 8 through 6, 4 and 2. A small enemy or pod starts at 5 and first shows 4. Easy difficulty can flash the front pod without losing a hit point, as in `c/pod_motion.c`. Tests exercise both edges, repeated samples and restarts.
 
-Screen effects use the composed game view including HD replacements and the game HUD. Overkill squeezes a [frozen scene](../include/definitive/sdl_transition.hpp) before the platform overlay. A region can use clipping for independent draws. A distortion that samples across a region would need a separate source image. Keep the existing Prehistorik 2 iris, column reveal and page edits in the game until another client needs identical behavior.
+Screen effects use the composed game view including HD replacements and the game HUD. Overkill applies its native screen effects before the platform overlay. A region can use clipping for independent draws. A distortion that samples across a region would need a separate source image. Keep the existing Prehistorik 2 iris, column reveal and page edits in the game until another client needs identical behavior.
 
 #### Inspect a displayed object
 
@@ -593,7 +592,7 @@ For a repeatable 60-second run, report device, build, resolution, refresh rate, 
 
 ### Drawing indexed sprites
 
-`stamp_sprite` borrows tightly packed indices and writes an `IndexSurface`.
+[stamp](../include/definitive/bitmap.hpp) borrows a strided indexed rectangle and writes an `IndexSurface`.
 Mirroring precedes clipping. A colour key leaves the destination unchanged.
 Optional silhouette ink replaces visible pixels, including with palette index
 zero. A write mask preserves unrelated destination bits. The caller chooses
@@ -1049,7 +1048,7 @@ Both ARM systems completed the 51-scene live replay with 2,747 presses, 910,146 
 
 The external Prehistorik 2 adapter ran 35 scenarios against the unmodified native runner at e1fdcad and the existing C reference tracer. At 60 Hz the native traces matched byte for byte. Movement, respawn, a bonus warp and a level transition also matched at 120 Hz and irregular intervals. The C comparison retains its existing exclusions. Both comparators located a changed `player.PlayerX` at tick 0:7. Removing the observation instead produced `incomplete` in the [shared comparator](../tools/observations.py). This covers P1 and V4 with pinned reference timing.
 
-Both games use [menu navigation](../include/definitive/menu.hpp), output-resolution text and shapes, the four filters and [tile expansion](../include/definitive/tiles.hpp). The game selects visible cells and owns input bindings, layout, persistence and art formats. Prehistorik 2 preserves sprite and HUD coverage while replacing indexed map pixels. Vlak supplies RGBA tiles and retains the original title glyphs. The engine has no dependency on either checkout.
+Both games use [menu navigation](../include/definitive/menu.hpp), output-resolution text and shapes, the four filters. The game selects visible cells and owns input bindings, layout, persistence and art formats. Prehistorik 2 preserves sprite and HUD coverage while replacing indexed map pixels. Vlak supplies RGBA tiles and retains the original title glyphs. The engine has no dependency on either checkout.
 
 The first Pi run exposed a 349 ms SDL audio queue. The investigation and subsequent two-client changes follow.
 
@@ -1127,9 +1126,9 @@ The common format is an in-memory [indexed bitmap or fixed-size tile array](../i
 |---|---|---|
 | Vlak `tools/import.py`, `src/art.cpp` | The build checks the source export and emits arrays. The first picture loads 156 tiles and the 256×16 title strip into a shared read-only catalog. | Tile IDs, partial title draws, last writer per 8×8 cell, XOR text and discrete movement. |
 | Pre2 `src/assets`, `src/render/screens.cpp` | Level, shared and foreground graphics, font blocks, pictures, split intro and padded sprite rows use the common decoder. [Indexed copies](../src/indexed.cpp) clip screen pictures and the scrolling game-over strip. | SQZ, six-bit palettes, masks, anchors, level semantics and the original byte windows for sprite draws that cross frame boundaries. |
-| Both HD paths | [SDL bitmap import](../include/definitive/sdl_bitmap.hpp) preserves indices or resolves opaque color. [TileReplacement](../include/definitive/tiles.hpp) validates the grid and density before replacing the previous sheet. | Pre2 supplies visibility and its live palette at 2–4×. Vlak supplies coverage and true-color tiles at 2–6×. |
+| Both HD paths | [SDL bitmap import](../include/definitive/sdl_bitmap.hpp) preserves indices or resolves opaque color. | Pre2 supplies visibility and its live palette at 2–4×. Vlak supplies coverage and true-color tiles at 2–6×. |
 
-[FrameHistory](../include/definitive/frame_history.hpp) stores committed pictures and one optional prediction. It brackets a requested presentation time in the game's own time type, holds the oldest frame during startup, forgets predictions on publication and resets on time reversal. Pre2 retains 32 distinct pictures. Palette and HUD updates can share the timestamp of a simulation view. The game recognizes repeats and preserves the original palette transition when refreshing metadata.
+Prehistorik 2 stores committed pictures and one optional prediction in its own frame history. It brackets a requested presentation time in the game's own time type, holds the oldest frame during startup, forgets predictions on publication and resets on time reversal. Pre2 retains 32 distinct pictures. Palette and HUD updates can share the timestamp of a simulation view. The game recognizes repeats and preserves the original palette transition when refreshing metadata.
 
 [Pose sampling](../include/definitive/scene.hpp) is used directly by Pre2 `src/render/motion.cpp` and the optional scene sampler. The game can keep its own scene records. Pre2 chooses 65,536 subdivisions, an inclusive 256-pixel motion limit, margin handoffs, spawner exclusions and which objects are screen-relative. In delayed mode the newer picture supplies discrete content after alpha zero. At alpha zero the old camera stays with the old picture even on a cut. Prediction keeps the older world and may show the player's next animation frame even at rest. The attached overlay follows the player's displacement. Vlak uses no prediction or motion smoothing.
 
@@ -1233,7 +1232,7 @@ Raspberry Pi 5 passed 29/29 engine checks, 3/3 Vlak checks and eight selected Pr
 
 The renderer compares palette values, including changes made in place. It marks a cached texture dirty when a changed entry occurs in the source image, then updates it at its next draw. An actor can change frames or leave the view without invalidating the shared art. Toggling HD switches the sampled image while retaining logical bounds and pivot. Painted images have no palette dependency.
 
-[Replacement dimensions](../include/definitive/tiles.hpp) require one integer factor from 2 through 8 on both axes, subject to a client's lower limit. TileArt validates the complete sheet and index range before replacing the previous binding. The game supplies its last visible tile address per logical pixel. A negative address retains the original pixel, protecting overlaid text, sprites and status bars.
+SDL scene replacements require the same logical dimensions. Higher-density art uses one integer factor from 2 through 8 on both axes.
 
 | Client | Local input | Rendering rule |
 |---|---|---|
@@ -1337,7 +1336,7 @@ Overkill's six rows in `src/shell.hpp` describe four directions, fire and upgrad
 
 ### Frozen presentation and vertical transitions
 
-`sdl_transition.hpp` captures the game viewport into an SDL render target on demand, after sprite replacement, interpolation and the game HUD. Draw system overlays after presenting this texture. A logical row map selects bands of the original target for a discrete effect. Continuous scaling samples the whole target with linear filtering. A resize or device reset discards the target and the client redraws from the frozen simulation state. Ordinary gameplay uses the existing direct path.
+Overkill caches its touch buttons in a render target when they fit in the opaque gutter. A resize or device reset discards the cached texture.
 
 Overkill expands the original panel image at startup. Manual restart demonstrates a full-scene collapse and expansion. This restart trigger is a client choice. Original title and ending sequences are still absent. The client's `src/transition.hpp` follows `overkill_recon/c/screen_animation.c` and `src/MODULE1.ASM` with 99 collapse steps, 97 expansion steps and the original unsigned row accumulator. A requested height of two emits source rows 0, 99 and 199. Steps use the native reference's 16,666,667 ns retrace interval. Smooth mode is the default. Original and Off are selectable. Row selection has unit coverage. The seven gameplay traces do not include these presentation effects.
 

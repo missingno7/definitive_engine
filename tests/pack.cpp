@@ -136,8 +136,10 @@ int main() try {
     def::CatalogInstance carried{root.id, 10, 1, "carried", {}, "right", def::CatalogInstance::Check::partial};
     def::CatalogAudit audit(catalog);
     def::SoundEmitter emitter;
-    emitter.start(def_sound_object(root.id.slot, root.id.generation, 0, 10, 12, 12));
-    audit.queue(emitter.emission(2));
+    const def::SoundEmission started{2, def_sound_object(root.id.slot, root.id.generation, 0, 10, 12, 12)};
+    emitter.start(started.origin);
+    CHECK(emitter.position() && emitter.position()->x == 12 && emitter.position()->y == 12);
+    audit.queue(started);
     audit.observe({0, {}, {}});
     audit.observe(pose, {&carried, 1});
     auto moved = root;

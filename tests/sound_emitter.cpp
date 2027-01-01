@@ -34,7 +34,6 @@ int main() {
     require(at(sound, 13, 15));
     require(sound.update(&second));
     require(at(sound, 43, 15));
-    require(sound.emission(2).origin.x == 13 && sound.emission(2).origin.y == 15);
     require(!sound.update(&missing));
     sound.update(&first);
     require(at(sound, 43, 15));

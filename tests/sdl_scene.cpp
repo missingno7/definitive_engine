@@ -3,7 +3,6 @@
 #include <definitive/sdl_picture.hpp>
 #include <definitive/sdl_scene_pack.hpp>
 #include <definitive/sdl_pack.hpp>
-#include <definitive/sdl_terrain.hpp>
 #include <chrono>
 using namespace def;
 int main() {
@@ -12,6 +11,12 @@ int main() {
     {
         sdl::Display d("scene", 80, 60, 8, 6, false, SDL_WINDOW_HIDDEN);
         sdl::SceneRenderer renderer(d.renderer());
+        const auto replace_clip = [&](std::uint64_t id, int w, int h,
+                                      std::vector<std::shared_ptr<const Image>> frames,
+                                      ClipTimeline timeline = {}) {
+            const sdl::ClipBinding binding{id, w, h, std::move(frames), timeline};
+            return renderer.replace_clips({&binding, 1});
+        };
         sdl::Picture picture(d.renderer());
         const std::uint32_t rgb[] = {0x00123456, 0xffabcdef, 1, 2};
         picture.upload_xrgb(2, 2, rgb, Filter::Nearest, false, 1);
@@ -38,22 +43,21 @@ int main() {
         part.asset = 90;
         part.animation = AnimationPhase{91, .5};
         renderer.bind(90, {image(2, 2, {}), 2, 2, 0, 0});
-        if (!renderer.replace_clip(91, 4, 4, {image(4, 4, {})}) ||
+        if (!replace_clip(91, 4, 4, {image(4, 4, {})}) ||
             renderer.has_part_replacement(part) ||
-            !renderer.replace_clip(91, 2, 2, {image(4, 4, {})}) ||
+            !replace_clip(91, 2, 2, {image(4, 4, {})}) ||
             !renderer.has_part_replacement(part))
             return 42;
-        renderer.remove_clip(91);
-        if (renderer.has_part_replacement(part) ||
-            !renderer.replace(90, image(4, 4, {}), SpriteEffect::Flash) ||
-            renderer.has_part_replacement(part))
-            return 43;
+        part.animation->clip = 92;
+        if (renderer.has_part_replacement(part)) return 43;
+        const sdl::ClipBinding flash{92, 4, 4, {image(4, 4, {})}, {},
+                                {{SpriteEffect::Flash, {image(4, 4, {})}}}};
+        renderer.bind(90, {image(4, 4, {}), 4, 4, 0, 0});
         part.effect = SpriteEffect::Flash;
-        if (!renderer.has_part_replacement(part))
+        if (!renderer.replace_clips({&flash, 1}) || !renderer.has_part_replacement(part))
             return 44;
         renderer.bind(90, {image(2, 2, {}), 2, 2, 0, 0});
-        if (renderer.has_part_replacement(part))
-            return 45;
+        if (renderer.has_part_replacement(part)) return 45;
         for (bool hd : {false, true, false}) {
             SDL_SetRenderDrawColor(d.renderer(), 0, 0, 0, 255);
             SDL_RenderClear(d.renderer());
@@ -158,7 +162,7 @@ int main() {
             SDL_RenderClear(d.renderer());
             draws.clear();
             renderer.draw(s, {0, 0, 80, 60}, {20, 10}, Filter::Nearest, hd, palette, &draws);
-            if (draws.size() != 1 || draws.front().culled || draws.front().width != 8)
+            if (draws.size() != 1 || draws.front().width != 8)
                 return false;
             auto* p = SDL_RenderReadPixels(d.renderer(), nullptr);
             if (!p)
@@ -180,23 +184,23 @@ int main() {
         if (!sample(true, live, live[2]) || !sample(false, live, live[1]) || !sample(false, {}, colors[1]))
             return 8;
         s.objects[0].animation = AnimationPhase{7, .25};
-        if (!renderer.replace_clip(7, 4, 4, {indexed(4, 1)}) || !sample(true, live, live[2]) ||
+        if (!replace_clip(7, 4, 4, {indexed(4, 1)}) || !sample(true, live, live[2]) ||
             draws[0].source != "image" || draws[0].reason != "Clip has incompatible bounds")
             return 40;
-        if (!renderer.replace_clip(7, 2, 2, {indexed(4, 2), indexed(4, 1), indexed(4, 2)},
+        if (!replace_clip(7, 2, 2, {indexed(4, 2), indexed(4, 1), indexed(4, 2)},
                                    {Playback::Hold, {{.25, .5}}}) ||
             !sample(true, live, live[1]) || draws[0].source != "clip" || draws[0].frame != 1 ||
             draws[0].frames != 3 || !draws[0].reason.empty())
             return 17;
         std::swap(live[1], live[2]);
-        if (renderer.replace_clip(7, 2, 2, {indexed(4, 2), nullptr}) ||
-            renderer.replace_clip(7, 2, 2, {indexed(4, 2), indexed(2, 1)}) ||
-            renderer.replace_clip(7, 2, 2, {}) || !sample(true, live, live[1]))
+        if (replace_clip(7, 2, 2, {indexed(4, 2), nullptr}) ||
+            replace_clip(7, 2, 2, {indexed(4, 2), indexed(2, 1)}) ||
+            replace_clip(7, 2, 2, {}) || !sample(true, live, live[1]))
             return 18;
         s.objects[0].animation->cycles = 2;
         renderer.invalidate();
         if (!sample(true, live, live[2]) || !sample(false, live, live[1]) ||
-            !renderer.replace_clip(7, 2, 2, {indexed(2, 1)}) || !sample(true, live, live[1]))
+            !replace_clip(7, 2, 2, {indexed(2, 1)}) || !sample(true, live, live[1]))
             return 19;
         std::array<sdl::ClipBinding, 2> bundle{{{7, 2, 2, {indexed(2, 2)}}, {8, 2, 2, {}}}};
         if (renderer.replace_clips(bundle) || !sample(true, live, live[1]))
@@ -212,20 +216,13 @@ int main() {
         if (!sample(true, live, live[1]))
             return 24;
         s.objects[0].animation->clip = 7;
-        // The clip owns its coverage even when loose custom flash art exists.
+        // An unauthored effect preserves the clip coverage.
         s.objects[0].effect = SpriteEffect::Flash;
         constexpr Color white{255, 255, 255};
-        if (!renderer.replace(7, indexed(4, 1), SpriteEffect::Flash) ||
-            !sample(true, live, white) || !sample(false, live, white))
+        if (!sample(true, live, white) || !sample(false, live, white))
             return 25;
-        renderer.set_inks({live[2], live[1]});
-        if (!sample(true, live, live[2]))
-            return 26;
         s.objects[0].effect = SpriteEffect::Black;
-        if (!sample(true, live, live[1]))
-            return 27;
         renderer.invalidate();
-        renderer.set_inks({});
         if (!sample(true, live, Color{}))
             return 28;
         s.objects[0].effect = SpriteEffect::Flash;
@@ -259,8 +256,8 @@ int main() {
         bundle[0].effects.clear();
         if (!renderer.replace_clips(bundle) || !sample(true, live, white))
             return 33;
-        renderer.remove_clip(7);
-        if (!sample(true, live, live[1]) || !sample(false, live, white))
+        s.objects[0].animation->clip = 100;
+        if (!sample(true, live, white) || !sample(false, live, white))
             return 34;
         s.objects[0].effect = SpriteEffect::Normal;
         if (!sample(true, live, live[2]))
@@ -319,7 +316,7 @@ int main() {
             SDL_DestroySurface(p);
             return expected == actual;
         };
-        const auto whole = sample_scene(long_beam, long_beam, 1);
+        auto whole = sample_scene(long_beam, long_beam, 1);
         const std::array classic{orange, orange, orange, orange, orange};
         if (!pixels(beam, true, {blue, {}, green, blue, {}}) || draws.size() != 5 ||
             draws[0].source != "suppressed" || draws[1].source != "original" ||
@@ -327,7 +324,7 @@ int main() {
             draws[3].source != "suppressed" || draws[4].source != "suppressed" ||
             !pixels(whole, false, classic) || draws[2].available != "whole" || draws[2].source != "original")
             return 38;
-        renderer.remove_extent(42);
+        whole.objects[2].extent->key = 43;
         if (!pixels(whole, true, classic) || !draws[2].available.empty() ||
             draws[2].reason != "No whole object binding")
             return 39;
@@ -414,15 +411,6 @@ int main() {
             layers[0].terrain->structures.clear();
             resolver.update(layers, grid, 2, 2, 3, 0);
             if (!resolver.at(0, 0).repeat || resolver.at(0, 0).surface->binding != 126) return 90;
-            sdl::TerrainPicture terrain(d.renderer());
-            constexpr std::array<std::int16_t, 4> lines{0, 1, 2, 3};
-            terrain.draw({0, 0, 80, 40}, 4, 2, 4, lines, 0, 0, {},
-                         [&](int x, int row, int) { return resolver.at(x, row); });
-            sdl::SurfacePtr ground(SDL_RenderReadPixels(d.renderer(), nullptr), SDL_DestroySurface);
-            Color actual{};
-            const auto ink = resolver.at(0, 0).surface->frames[0]->pixel(2 * density, 3 * density);
-            if (!ground || !SDL_ReadSurfacePixel(ground.get(), 20, 30, &actual.r, &actual.g, &actual.b, &actual.a) ||
-                actual != ink) return 91;
         }
     }
     SDL_Quit();

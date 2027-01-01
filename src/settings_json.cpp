@@ -259,10 +259,6 @@ SettingsJson parse_settings_json(std::string_view text, std::size_t max_bytes) {
     return result;
 }
 
-TextReadResult read_settings_text(const std::filesystem::path& path, std::vector<std::string>& warnings) {
-    return SettingsFile(path, kSettingsMaxBytes).read(warnings);
-}
-
 bool write_settings_text(const std::filesystem::path& path, std::string_view text, std::string& error) {
     return SettingsFile(path, kSettingsMaxBytes).write(text, error) == SettingsSave::saved;
 }

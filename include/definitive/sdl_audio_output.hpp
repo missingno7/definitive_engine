@@ -46,7 +46,6 @@ public:
     [[nodiscard]] bool available() const;
     [[nodiscard]] int sample_rate() const;
     [[nodiscard]] int channels() const;
-    [[nodiscard]] std::span<const Speaker> speaker_layout() const;
     // A failed device query is distinct from a drained stream.
     [[nodiscard]] std::optional<std::size_t> try_queued_frames() const;
     [[nodiscard]] std::size_t queued_frames() const; // zero if unavailable
@@ -84,7 +83,6 @@ class SoundOutput {
 public:
     explicit SoundOutput(SoundOutputConfig config);
     bool available() const { return output_.available(); }
-    std::span<const Speaker> speaker_layout() const { return output_.speaker_layout(); }
     int channels() const { return output_.channels(); }
     int sample_rate() const { return output_.sample_rate(); }
     std::size_t queued_frames() const { return output_.queued_frames(); }
@@ -92,7 +90,6 @@ public:
     // Apply gain to the SDL stream, including already queued samples.
     bool set_gain(float gain) { return output_.set_gain(gain); }
     AudioOutputStats stats() const { return output_.stats(); }
-    const QueueStats& queue_stats() const { return stats_; }
     void report(Diagnostics& diagnostics) const { output_.report(diagnostics); }
 
     bool push(std::span<const float> pcm);

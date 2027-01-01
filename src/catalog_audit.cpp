@@ -253,10 +253,11 @@ void CatalogAudit::Counts::write(std::ostream& out) const {
         << ",\"status\":" << quote(status()) << '}';
 }
 
-void CatalogAudit::capture(const SceneSnapshot& scene, int width, int height, unsigned rank) {
+void CatalogAudit::capture(const SceneSnapshot& scene, int width, int height, unsigned rank,
+                           std::span<const SceneText> text, const VisualObject* extra) {
     if (!rank || (capture_ && capture_->rank >= rank)) return;
     std::vector<Color> pixels;
-    stand_in(catalog_, scene, width, height, pixels, true);
+    stand_in(catalog_, scene, width, height, pixels, true, text, extra);
     capture_.emplace(Capture{encode_png(width, int(pixels.size() / width), pixels), rank});
 }
 

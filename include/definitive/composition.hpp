@@ -76,6 +76,20 @@ struct CompositeRun {
     VisualExtent extent;
 };
 
+inline bool same_composite_pass(std::span<const CompositePart> parts) {
+    return std::ranges::all_of(parts, [&](const auto& part) {
+        return part.replaceable && part.pass == parts.front().pass;
+    });
+}
+
+inline std::optional<CompositeRun> plan_composite(std::size_t required,
+        std::span<const CompositePart> parts, VisualExtent extent) {
+    const auto plan = plan_composite(required, parts);
+    if (plan.status != CompositeStatus::ready || !same_composite_pass(parts))
+        return {};
+    return CompositeRun{plan, parts.front().pass, extent};
+}
+
 struct CompositePosePlan {
     CompositeStatus status;
     std::vector<CompositeRun> runs{};
@@ -103,7 +117,7 @@ inline CompositePosePlan plan_composite(std::size_t required, std::span<const Co
         const auto run = plan_composite(slice.roles.size(), draw);
         if (run.status != CompositeStatus::ready) return {run.status};
         const auto& pass = draw.front().pass;
-        if (!std::ranges::all_of(draw, [&](const auto& part) { return part.replaceable && part.pass == pass; }))
+        if (!same_composite_pass(draw))
             return {CompositeStatus::incompatible};
         result.runs.push_back({run, pass, slice.extent});
     }

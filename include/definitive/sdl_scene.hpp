@@ -3,7 +3,6 @@
 #include "pack.hpp"
 #include "scene.hpp"
 #include "sdl_picture.hpp"
-#include "tiles.hpp"
 #include <bitset>
 #include <string>
 #include <unordered_map>
@@ -14,15 +13,12 @@ namespace def {
 // projected rectangle is in output pixels before viewport clipping.
 struct InspectedPart {
     PresentedObject object;
-    std::string role;
     std::string source = "original";
     std::string reason;
     int x{}, y{}, width{}, height{};
     int tex_width{}, tex_height{};
     unsigned frame{}, frames{};
     SpriteEffect applied = SpriteEffect::Normal;
-    bool mirror{};
-    bool culled{};
     std::string available;
 };
 
@@ -95,7 +91,6 @@ using EffectTrigger = std::variant<SpriteEffect, EffectKind>;
 struct EffectStrip {
     EffectTrigger effect;
     std::vector<std::shared_ptr<const Image>> frames;
-    std::optional<std::uint64_t> pack_binding{};
 };
 
 struct ClipBinding {
@@ -110,6 +105,16 @@ struct ClipBinding {
 // viewport maps logical coordinates to physical pixels, including non-square
 // pixels. A playfield may be smaller than the canvas used for projection.
 class SceneRenderer {
+    static int replacement_scale(int logical_width, int logical_height, int w, int h) {
+        if (logical_width <= 0 || logical_height <= 0 || w < 1 || h < 1 || w > 8192 || h > 8192)
+            return 0;
+        int n = w / logical_width;
+        return n >= 2 && n <= 8 && w % logical_width == 0 &&
+                       h / logical_height == n && h % logical_height == 0
+                   ? n
+                   : 0;
+    }
+
     struct Entry {
         Sprite original;
         std::shared_ptr<const Image> hd;
@@ -118,13 +123,12 @@ class SceneRenderer {
         Filter filter{};
         bool dirty{};
         std::unique_ptr<Picture> silhouette{};
-        std::optional<std::uint64_t> pack_binding{};
     };
-    template <class T> struct Variants {
-        T base;
-        std::unordered_map<EffectTrigger, T> authored{};
+    struct Strips {
+        std::vector<Entry> base;
+        std::unordered_map<EffectTrigger, std::vector<Entry>> authored;
 
-        T& select(SpriteEffect& effect) {
+        std::vector<Entry>& select(SpriteEffect& effect) {
             if (effect != SpriteEffect::Normal) {
                 if (auto it = authored.find(effect); it != authored.end()) {
                     effect = SpriteEffect::Normal;
@@ -136,24 +140,20 @@ class SceneRenderer {
     };
     struct Clip {
         ClipTimeline timeline;
-        Variants<std::vector<Entry>> strips;
+        Strips strips;
     };
     SDL_Renderer* renderer_;
-    std::unordered_map<std::uint64_t, Variants<Entry>> entries_;
+    Color flash_{255, 255, 255}, black_{0, 0, 0};
+    std::unordered_map<std::uint64_t, Entry> entries_;
     std::unordered_map<std::uint64_t, Clip> clips_;
     std::unordered_map<std::uint64_t, Entry> extents_;
-    std::map<std::uint64_t, std::map<EffectTrigger, std::uint64_t>> pack_effects_;
     std::vector<Color> palette_;
-    SpriteInks inks_;
 
     template <class Visit> void each_entry(Visit visit) {
         for (auto& [key, e] : extents_)
             visit(e);
-        for (auto& [id, art] : entries_) {
-            visit(art.base);
-            for (auto& [effect, e] : art.authored)
-                visit(e);
-        }
+        for (auto& [id, e] : entries_)
+            visit(e);
         for (auto& [id, clip] : clips_) {
             std::ranges::for_each(clip.strips.base, visit);
             for (auto& [effect, frames] : clip.strips.authored)
@@ -182,14 +182,11 @@ class SceneRenderer {
                 if (effects.contains(SpriteEffect::Black)) add("black clip");
             }
         }
-        if (auto e = entries_.find(item.asset); e != entries_.end()) {
-            if (e->second.base.hd) add("image");
-            if (e->second.authored.contains(SpriteEffect::Flash)) add("flash image");
-            if (e->second.authored.contains(SpriteEffect::Black)) add("black image");
-        }
+        if (auto e = entries_.find(item.asset); e != entries_.end() && e->second.hd)
+            add("image");
     }
 
-    Entry& select(Variants<Entry>& art, const PresentedObject& item, SpriteEffect& effect,
+    Entry& select(Entry& art, const PresentedObject& item, SpriteEffect& effect,
                   InspectedPart* record) {
         const auto& phase = item.animation;
         if (record && phase)
@@ -199,7 +196,7 @@ class SceneRenderer {
             if (it != clips_.end()) {
                 auto& [timeline, strips] = it->second;
                 const auto& bounds = strips.base.front().original;
-                if (bounds.width == art.base.original.width && bounds.height == art.base.original.height) {
+                if (bounds.width == art.original.width && bounds.height == art.original.height) {
                     if (item.effect_phase) {
                         auto timed = strips.authored.find(item.effect_phase->kind);
                         if (timed != strips.authored.end()) {
@@ -231,14 +228,13 @@ class SceneRenderer {
                     record->reason = "Clip has incompatible bounds";
             }
         }
-        auto& chosen = art.select(effect);
         if (record) {
-            if (chosen.hd)
-                record->source = effect == item.effect ? "image" : "pass image";
+            if (art.hd)
+                record->source = "image";
             else if (record->reason.empty())
                 record->reason = "No image binding";
         }
-        return chosen;
+        return art;
     }
 
     void set_palette(std::span<const Color> next) {
@@ -297,7 +293,7 @@ class SceneRenderer {
                 e.dirty = false;
         }
         if (solid) {
-            const auto ink = inks_.apply(effect, {});
+            const auto ink = effect == SpriteEffect::Black ? black_ : flash_;
             if (!SDL_SetTextureColorMod(picture->get(), ink.r, ink.g, ink.b))
                 throw std::runtime_error(SDL_GetError());
         }
@@ -306,19 +302,12 @@ class SceneRenderer {
 
 public:
     explicit SceneRenderer(SDL_Renderer* renderer) : renderer_(renderer) {}
-    void set_inks(SpriteInks inks) { inks_ = inks; }
     void bind(std::uint64_t id, Sprite sprite) {
         if (!sprite.image || sprite.width <= 0 || sprite.height <= 0)
             throw std::invalid_argument("invalid sprite");
-        entries_.insert_or_assign(id, Variants<Entry>{{std::move(sprite), {}, {}}});
+        entries_.insert_or_assign(id, Entry{std::move(sprite), {}, {}});
     }
     bool contains(std::uint64_t id) const { return entries_.contains(id); }
-    void track_pack_image(std::uint64_t id, std::uint64_t binding) {
-        entries_.at(id).base.pack_binding = binding;
-    }
-    void track_pack_effect(std::uint64_t clip, EffectTrigger effect, std::uint64_t binding) {
-        pack_effects_[clip].emplace(effect, binding);
-    }
     // Resolve the HD image or clip for a single part before composing
     // indexed pixels. Whole-object suppression requires the entire scene.
     bool has_part_replacement(const PresentedObject& part) {
@@ -336,21 +325,17 @@ public:
         extents_.insert_or_assign(key, Entry{std::move(source), std::move(image), {}});
         return true;
     }
-    void remove_extent(std::uint64_t key) { extents_.erase(key); }
-    bool replace(std::uint64_t id, std::shared_ptr<const Image> art,
-                 SpriteEffect effect = SpriteEffect::Normal) {
+    // White and black as a fading palette shows them now.
+    void set_inks(Color flash, Color black) { flash_ = flash, black_ = black; }
+    bool replace(std::uint64_t id, std::shared_ptr<const Image> art) {
         auto it = entries_.find(id);
         if (it == entries_.end() || !art)
             return false;
-        auto& variants = it->second;
-        const auto& original = variants.base.original;
+        const auto& original = it->second.original;
         if ((art->width() != original.width || art->height() != original.height) &&
             !replacement_scale(original.width, original.height, art->width(), art->height()))
             return false;
-        if (effect == SpriteEffect::Normal)
-            variants.base = Entry{original, std::move(art), {}};
-        else
-            variants.authored.insert_or_assign(effect, Entry{original, std::move(art), {}});
+        it->second = Entry{original, std::move(art), {}};
         return true;
     }
     // The adapter supplies one entry per required role/variant, including
@@ -360,8 +345,7 @@ public:
             return false;
         decltype(clips_) pending;
         for (const auto& [id, width, height, frames, timeline, effects] : bindings) {
-            auto load = [&](const auto& source, std::vector<Entry>& target,
-                            std::optional<std::uint64_t> pack_binding) {
+            auto load = [&](const auto& source, std::vector<Entry>& target) {
                 if (source.empty() || source.size() > 1024 || !source.front())
                     return false;
                 const auto w = source.front()->width(), h = source.front()->height();
@@ -372,19 +356,18 @@ public:
                     if (!frame || frame->width() != w || frame->height() != h)
                         return false;
                     target.push_back({{frame, width, height, 0, 0}, frame, {}});
-                    target.back().pack_binding = pack_binding;
                 }
                 return true;
             };
             auto [it, added] = pending.try_emplace(id, Clip{timeline, {}});
             auto& strips = it->second.strips;
-            if (!added || width <= 0 || height <= 0 || !load(frames, strips.base, id))
+            if (!added || width <= 0 || height <= 0 || !load(frames, strips.base))
                 return false;
             for (const auto& variant : effects) {
                 const auto effect = variant.effect;
                 if (effect == EffectTrigger{SpriteEffect::Normal} ||
                     strips.authored.contains(effect) ||
-                    !load(variant.frames, strips.authored[effect], variant.pack_binding))
+                    !load(variant.frames, strips.authored[effect]))
                     return false;
             }
         }
@@ -394,12 +377,6 @@ public:
         clips_.merge(pending);
         return true;
     }
-    bool replace_clip(std::uint64_t id, int width, int height,
-                      std::vector<std::shared_ptr<const Image>> frames, ClipTimeline timeline = {}) {
-        const ClipBinding binding{id, width, height, std::move(frames), std::move(timeline)};
-        return replace_clips({&binding, 1});
-    }
-    void remove_clip(std::uint64_t id) { clips_.erase(id); }
     void invalidate() {
         each_entry([](Entry& e) {
             e.texture.reset();
@@ -431,10 +408,6 @@ public:
                         claimed.emplace(item.id, &it->second);
                 }
         }
-        SDL_Rect clip{};
-        const bool clipped = inspection && SDL_RenderClipEnabled(renderer_);
-        if (clipped && !SDL_GetRenderClipRect(renderer_, &clip))
-            throw std::runtime_error(SDL_GetError());
         for (const auto& item : scene.objects) {
             InspectedPart* record = nullptr;
             if (inspection) {
@@ -463,12 +436,12 @@ public:
                     record->source = "whole";
             } else {
                 auto& e = entries_.at(item.asset);
-                const auto& sprite = e.base.original;
+                const auto& sprite = e.original;
                 if (size != LogicalSize{double(sprite.width), double(sprite.height)})
                     throw std::invalid_argument("logical bounds differ from sprite");
                 x -= sprite.pivot_x;
                 y -= sprite.pivot_y;
-                art = hd ? &select(e, item, effect, record) : &e.base;
+                art = hd ? &select(e, item, effect, record) : &e;
                 if (record && hd && item.extent)
                     record->reason = "No whole object binding";
             }
@@ -476,15 +449,11 @@ public:
             const double right = std::round((x + size.width) * sx), bottom = std::round((y + size.height) * sy);
             const bool visible = left < viewport.w && top < viewport.h && right > 0 && bottom > 0 &&
                                  right > left && bottom > top;
-            const bool inside_clip = !clipped || !(viewport.x + right <= clip.x ||
-                viewport.y + bottom <= clip.y || viewport.x + left >= double(clip.x) + clip.w ||
-                viewport.y + top >= double(clip.y) + clip.h);
             if (record) {
                 const auto& image = *(hd && art->hd ? art->hd : art->original.image);
                 record->tex_width = image.width();
                 record->tex_height = image.height();
                 record->applied = effect;
-                record->culled = !visible || !inside_clip;
                 if (visible) {
                     auto pixel = [](double value) {
                         if (!(value >= std::numeric_limits<int>::min() && value <= std::numeric_limits<int>::max()))

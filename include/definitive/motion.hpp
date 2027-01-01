@@ -24,7 +24,7 @@ class SceneMotion {
         }
     };
     SceneSnapshot current_{0, {}, {}};
-    std::unordered_map<VisualId, Path, VisualIdHash> paths_;
+    std::vector<Path> paths_;
     Path camera_;
     double last_ = 0;
     bool valid_ = false;
@@ -42,14 +42,15 @@ public:
         const bool cut = !valid_ || time < last_ || next.epoch() != current_.epoch() || next.discontinuity();
         auto camera = camera_;
         camera.update(next.camera(), time, camera_interval, cut);
-        decltype(paths_) paths;
-        paths.reserve(next.objects().size());
-        for (auto& obj : next.objects()) {
-            auto* old = current_.find(obj.id);
+        std::vector<Path> paths(next.objects().size());
+        const auto prior = current_.objects();
+        for (std::size_t i = 0; i < paths.size(); ++i) {
+            const auto& obj = next.objects()[i];
+            const auto* old = i < prior.size() && prior[i].id == obj.id ? &prior[i] : current_.find(obj.id);
             bool jump = cut || obj.discontinuity || !old || old->parent != obj.parent || old->owner != obj.owner;
-            auto& path = paths[obj.id];
+            auto& path = paths[i];
             if (!jump)
-                path = paths_.at(obj.id);
+                path = paths_[static_cast<std::size_t>(old - prior.data())];
             path.update(obj.position, time, interval(obj), jump);
             path.previous_animation = jump ? std::nullopt : old->animation;
             path.previous_effect = jump ? std::nullopt : old->effect_phase;
@@ -69,8 +70,8 @@ public:
             throw std::invalid_argument("invalid scene time");
         time = std::max(last_, time);
         animation_alpha = sample_alpha(animation_alpha);
-        return detail::resolve_scene(current_, camera_.at(time), [&](const auto& obj, auto& pose) {
-            const auto& path = paths_.at(obj.id);
+        return detail::resolve_scene(current_, camera_.at(time), [&](std::size_t i, const auto&, auto& pose) {
+            const auto& path = paths_[i];
             pose.position = path.at(time);
             pose.effect_phase = sample_effect(path.previous_effect, pose.effect_phase, animation_alpha);
             if (path.previous_extent && pose.extent)

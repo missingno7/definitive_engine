@@ -168,28 +168,6 @@ constexpr std::string_view browser_script =
 ;
 }
 
-SceneSnapshot catalog_scene(const SceneSnapshot& scene, std::span<const SceneText> text,
-                            std::optional<VisualObject> extra) {
-    std::vector<VisualObject> objects(scene.objects().begin(), scene.objects().end());
-    if (extra) objects.push_back(std::move(*extra));
-    std::unordered_map<VisualId, bool, VisualIdHash> ids;
-    for (const auto& object : objects) ids.emplace(object.id, true);
-    for (const auto& run : text) {
-        const auto cells = run.glyphs.empty() ? run.text.size() : run.glyphs.size();
-        const auto width = run.advance > 0 ? run.advance : 8;
-        const auto x = static_cast<std::uint32_t>(static_cast<std::int32_t>(run.origin.x));
-        const auto y = static_cast<std::uint32_t>(static_cast<std::int32_t>(run.origin.y));
-        VisualId id{UINT32_MAX, (std::uint64_t(y) << 32) | x};
-        while (!ids.emplace(id, true).second) --id.slot;
-        const auto camera = scene.camera();
-        auto& object = objects.emplace_back(VisualObject{id, 0,
-            run.bounds.value_or(LogicalSize{width * double(cells), double(width)}),
-            {run.origin.x + camera.x, run.origin.y + camera.y}, {}});
-        object.role = run.role;
-    }
-    return {scene.epoch(), scene.camera(), std::move(objects), scene.discontinuity()};
-}
-
 void catalog_states(CatalogObject& object, std::span<const std::string_view> names) {
     for (auto name : names) object.states.push_back({std::string(name)});
 }
@@ -199,7 +177,8 @@ void catalog_generated(CatalogObject& object, std::uint64_t key, std::string nam
 }
 
 void stand_in(const PackCatalog& catalog, const SceneSnapshot& scene, int width, int height,
-              std::vector<Color>& output, bool append_legend) {
+              std::vector<Color>& output, bool append_legend, std::span<const SceneText> text,
+              const VisualObject* extra) {
     const int picture_height = append_legend ? height : height - std::min(height / 3, 64);
     const double scale = double(picture_height) / height;
     const int inset = int(width * (1 - scale) / 2);
@@ -214,16 +193,18 @@ void stand_in(const PackCatalog& catalog, const SceneSnapshot& scene, int width,
         return object.role.empty() ? "unpublished" : object.role;
     };
     std::map<std::string_view, std::vector<std::string>> names;
-    for (const auto& object : scene.objects()) {
+    const auto list = [&](const VisualObject& object) {
         const auto [x, y] = point(object);
         if (x >= width || y >= picture_height || x + std::max(3., object.size.width * scale) <= 0 ||
-            y + std::max(3., object.size.height * scale) <= 0) continue;
+            y + std::max(3., object.size.height * scale) <= 0) return;
         names.try_emplace(name_of(object));
         if (object.owner) {
             const auto* owner = scene.find(*object.owner);
             if (owner) names.try_emplace(name_of(*owner));
         }
-    }
+    };
+    for (const auto& object : scene.objects()) list(object);
+    if (extra) list(*extra);
     std::map<std::string, unsigned> counts;
     for (auto& [name, candidates] : names) {
         auto prefix = name;
@@ -263,14 +244,14 @@ void stand_in(const PackCatalog& catalog, const SceneSnapshot& scene, int width,
         canvas.fill({x, std::min(y, py), 1, std::abs(y - py) + 1}, 0xff94aaa8);
     }
     std::map<char, std::string> legend;
-    for (const auto& object : scene.objects()) {
+    const auto draw = [&](const VisualObject& object) {
         const auto [x, y] = point(object);
         const auto w = std::max(3, int(object.size.width * scale));
         const auto h = std::max(3, int(object.size.height * scale));
         const auto ink = name_of(object) == "unpublished" ? 0xffff8777u : 0xff72dfc4u;
         const auto name = name_of(object);
         const auto visible = names.find(name);
-        if (visible == names.end()) continue;
+        if (visible == names.end()) return;
         const auto letter = marks.find(name);
         const char mark = letter == marks.end() ? '?' : letter->second;
         canvas.fill({x, y, w, h}, 0xff20434a);
@@ -291,7 +272,16 @@ void stand_in(const PackCatalog& catalog, const SceneSnapshot& scene, int width,
         if (w >= 8 && h >= 8) canvas.text(x + (w - 8) / 2, y + (h - 8) / 2,
                                         std::string_view(&mark, 1), ink, 1, UiDraw::Align::left);
         legend.try_emplace(mark, std::move(text));
-    }
+    };
+    for (const auto& object : scene.objects()) draw(object);
+    if (extra) draw(*extra);
+    for (const auto& run : text)
+        if (run.bounds && run.bounds->width > 0 && run.bounds->height > 0) {
+            const Box box{inset + int(std::round(run.origin.x * scale)), int(std::round(run.origin.y * scale)),
+                          std::max(1, int(run.bounds->width * scale)), std::max(1, int(run.bounds->height * scale))};
+            canvas.fill(box, 0xff20434a);
+            canvas.frame(box, 0xffa4ded0u);
+        }
     canvas.fill({0, picture_height, width, total_height - picture_height}, 0xff132c33);
     int line = picture_height + 1;
     for (const auto& [mark, text] : legend) {

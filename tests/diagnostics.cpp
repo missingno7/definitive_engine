@@ -129,12 +129,10 @@ int main() {
         });
     if (stats.replay_services != 4 || stats[def::Phase::replay].samples != 1)
         return 3;
-    if (stats[def::Phase::frame].percentile_ms(50) != 10 || stats[def::Phase::frame].percentile_ms(95) != 80)
-        return 5;
     std::ostringstream json;
     stats.write(json);
     if (json.str().find("\"stalls_over_50_ms\":1") == std::string::npos ||
-        json.str().find("\"max_ns\":80000000") == std::string::npos)
+        json.str().find("\"max_ns\":80000000,\"p50_ms\":10,\"p95_ms\":80") == std::string::npos)
         return 4;
     return 0;
 }

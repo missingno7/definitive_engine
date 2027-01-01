@@ -18,6 +18,9 @@ struct Timing {
     std::uint64_t samples{}, total_ns{}, max_ns{}, last_ns{};
     std::array<std::uint64_t, 513> milliseconds{};
     void add(std::uint64_t ns);
+
+private:
+    friend struct Diagnostics;
     unsigned percentile_ms(unsigned percent) const;
 };
 

@@ -70,13 +70,10 @@ class PackCatalog;
 struct PackPreview;
 struct SceneText;
 
-// Text origins are in the viewport. The extra visual uses the snapshot's coordinates.
-SceneSnapshot catalog_scene(const SceneSnapshot&, std::span<const SceneText>,
-                            std::optional<VisualObject> extra = {});
-
 // With an appended legend, the returned height is output.size() / width.
 void stand_in(const PackCatalog&, const SceneSnapshot&, int width, int height, std::vector<Color>&,
-              bool append_legend = false);
+              bool append_legend = false, std::span<const SceneText> text = {},
+              const VisualObject* extra = nullptr);
 
 namespace detail {
 void write_catalog_browser(const PackCatalog&, const std::filesystem::path& directory,

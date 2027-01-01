@@ -6,21 +6,10 @@
 #include <vector>
 
 namespace def {
+namespace sdl { class SceneRenderer; }
 struct Color {
     std::uint8_t r, g, b, a = 255;
     bool operator==(const Color&) const = default;
-};
-
-struct SpriteInks {
-    Color flash{255, 255, 255};
-    Color black{};
-
-    constexpr Color apply(SpriteEffect effect, Color pixel) const {
-        if (effect == SpriteEffect::Normal)
-            return pixel;
-        const auto ink = effect == SpriteEffect::Black ? black : flash;
-        return {ink.r, ink.g, ink.b, pixel.a};
-    }
 };
 
 // Tightly packed, top-down rows. RGBA is straight alpha. Indexed art uses cutout masks.
@@ -36,9 +25,10 @@ public:
     Color pixel(int x, int y, std::span<const Color> palette = {}) const;
     std::span<const std::uint8_t> indices() const { return indices_; }
     std::span<const Color> palette() const { return indices_.empty() ? std::span<const Color>{} : colors_; }
-    std::span<const std::uint8_t> used_indices() const { return used_; }
 
 private:
+    friend class sdl::SceneRenderer;
+    std::span<const std::uint8_t> used_indices() const { return used_; }
     int w_, h_;
     std::vector<Color> colors_;
     std::vector<std::uint8_t> indices_, mask_, used_;
@@ -56,7 +46,7 @@ struct Draw {
 
 // Write in submission order, clipping to the output rectangle.
 void draw(std::span<Color> target, int width, int height, int scale, std::span<const Draw> list,
-          std::span<const Color> palette = {}, SpriteInks inks = {});
+          std::span<const Color> palette = {});
 
 inline constexpr int sample_rate = 48000;
 using Sample = std::shared_ptr<const std::vector<float>>; // mono at sample_rate

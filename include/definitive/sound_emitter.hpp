@@ -49,8 +49,6 @@ public:
 
     std::optional<AudioPoint> position() const { return position_; }
 
-    SoundEmission emission(std::uint64_t cue) const { return {cue, origin_}; }
-
 private:
     SoundOrigin origin_{};
     std::optional<AudioPoint> position_;

@@ -4,13 +4,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <compare>
 #include <cstdint>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <stdexcept>
 #include <string_view>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -20,7 +21,7 @@ namespace def {
 struct VisualId {
     std::uint32_t slot = 0;
     std::uint64_t generation = 0;
-    bool operator==(const VisualId&) const = default;
+    auto operator<=>(const VisualId&) const = default;
 };
 
 struct VisualIdHash {
@@ -54,10 +55,15 @@ inline bool within_motion_distance(Point2 from, Point2 to,
     return dx * dx + dy * dy <= maximum_distance * maximum_distance;
 }
 
-inline Point2 sample_position(Point2 from, Point2 to, double alpha) {
-    alpha = sample_alpha(alpha);
+namespace detail {
+inline Point2 sample_point(Point2 from, Point2 to, double alpha) {
     const double dx = to.x - from.x, dy = to.y - from.y;
     return {from.x + dx * alpha, from.y + dy * alpha};
+}
+}
+
+inline Point2 sample_position(Point2 from, Point2 to, double alpha) {
+    return detail::sample_point(from, to, sample_alpha(alpha));
 }
 
 // An attachment keeps the offset authored in the displayed frame, even when
@@ -100,46 +106,6 @@ struct LogicalSize {
     double height = 0;
     bool operator==(const LogicalSize&) const = default;
 };
-
-// The handle identifies art supplied by a game. logical_size defines its game-space bounds.
-// texture_size describes texels only and can grow without moving or resizing the object.
-struct ArtVariant {
-    std::uint64_t asset = 0;
-    std::uint64_t handle = 0;
-    LogicalSize logical_size;
-    std::uint32_t texture_width = 0;
-    std::uint32_t texture_height = 0;
-};
-
-// Prefer the largest integral-resolution variant no larger than requested. If all variants are
-// larger, return the smallest available one. Invalid or differently bounded variants are ignored.
-inline const ArtVariant* select_art(std::span<const ArtVariant> variants, std::uint64_t asset,
-                                    LogicalSize logical_size, std::uint32_t requested_scale) {
-    if (!requested_scale || logical_size.width <= 0 || logical_size.height <= 0)
-        return nullptr;
-    const ArtVariant* best_below = nullptr;
-    const ArtVariant* smallest = nullptr;
-    std::uint32_t below_scale = 0, smallest_scale = 0;
-    for (const auto& variant : variants) {
-        if (variant.asset != asset || variant.logical_size != logical_size || !variant.texture_width ||
-            !variant.texture_height)
-            continue;
-        const double sx = variant.texture_width / logical_size.width;
-        const double sy = variant.texture_height / logical_size.height;
-        if (sx < 1 || sx != sy || std::floor(sx) != sx || sx > std::numeric_limits<std::uint32_t>::max())
-            continue;
-        const auto scale = static_cast<std::uint32_t>(sx);
-        if (!smallest || scale < smallest_scale) {
-            smallest = &variant;
-            smallest_scale = scale;
-        }
-        if (scale <= requested_scale && (!best_below || scale > below_scale)) {
-            best_below = &variant;
-            below_scale = scale;
-        }
-    }
-    return best_below ? best_below : smallest;
-}
 
 // Opt in only when all parts may be replaced at the root's draw order.
 // The root position is the top left, independent of the classic sprite pivot.
@@ -193,9 +159,17 @@ public:
         : epoch_(epoch), camera_(camera), objects_(std::move(objects)), discontinuity_(discontinuity) {
         if (!finite(camera_))
             throw std::invalid_argument("invalid scene camera");
-        index_.reserve(objects_.size());
-        for (std::size_t i = 0; i < objects_.size(); ++i) {
-            const auto& object = objects_[i];
+        index_.resize(objects_.size());
+        std::iota(index_.begin(), index_.end(), std::size_t{0});
+        const auto ordered = [&](auto a, auto b) { return objects_[a].id < objects_[b].id; };
+        if (!std::is_sorted(index_.begin(), index_.end(), ordered))
+            std::ranges::sort(index_, ordered);
+        for (std::size_t i = 1; i < index_.size(); ++i)
+            if (objects_[index_[i - 1]].id == objects_[index_[i]].id)
+                throw std::invalid_argument("duplicate visual identity");
+        bool attached = false;
+        for (const auto& object : objects_) {
+            attached |= object.parent.has_value();
             if (object.extent) {
                 const auto [w, h] = object.extent->size;
                 if (object.owner || !(w > 0 && h > 0) || !std::isfinite(w) || !std::isfinite(h) ||
@@ -208,21 +182,25 @@ public:
                 !finite(object.position) || !std::isfinite(object.size.width) ||
                 !std::isfinite(object.size.height) || object.size.width < 0 || object.size.height < 0)
                 throw std::invalid_argument("invalid visual object");
-            if (!index_.emplace(object.id, i).second)
-                throw std::invalid_argument("duplicate visual identity");
-        }
-        for (const auto& object : objects_) {
-            if (object.parent && !index_.contains(*object.parent))
-                throw std::invalid_argument("missing attachment parent");
             if (object.owner) {
                 const auto* root = find(*object.owner);
                 if (!root || root->owner)
                     throw std::invalid_argument("expected a direct visual owner");
             }
         }
-        std::vector<unsigned char> marks(objects_.size());
-        for (std::size_t i = 0; i < objects_.size(); ++i)
-            visit(i, index_, marks);
+        if (attached) {
+            parents_.resize(objects_.size(), absent);
+            order_.reserve(objects_.size());
+            for (std::size_t i = 0; i < objects_.size(); ++i)
+                if (const auto parent = objects_[i].parent) {
+                    const auto* found = find(*parent);
+                    if (!found) throw std::invalid_argument("missing attachment parent");
+                    parents_[i] = static_cast<std::size_t>(found - objects_.data());
+                }
+            std::vector<unsigned char> marks(objects_.size());
+            for (std::size_t i = 0; i < objects_.size(); ++i)
+                visit(i, marks);
+        }
     }
 
     std::uint64_t epoch() const { return epoch_; }
@@ -230,38 +208,51 @@ public:
     std::span<const VisualObject> objects() const { return objects_; }
     bool discontinuity() const { return discontinuity_; }
     const VisualObject* find(VisualId id) const {
-        const auto found = index_.find(id);
-        return found == index_.end() ? nullptr : &objects_[found->second];
+        const auto entry = std::ranges::lower_bound(index_, id, {}, [&](std::size_t i) { return objects_[i].id; });
+        return entry != index_.end() && objects_[*entry].id == id ? &objects_[*entry] : nullptr;
     }
 
     Point2 world_position(const VisualObject& object) const {
         auto point = object.position;
-        for (auto part = &object; part->parent;) {
-            part = find(*part->parent);
-            point.x += part->position.x;
-            point.y += part->position.y;
+        // A caller can also supply a copy with a different local offset.
+        if (object.parent) {
+            const auto* first = find(*object.parent);
+            for (auto parent = static_cast<std::size_t>(first - objects_.data());
+                 parent != absent; parent = parents_.empty() ? absent : parents_[parent]) {
+                point.x += objects_[parent].position.x;
+                point.y += objects_[parent].position.y;
+            }
         }
         return point;
     }
 
+    template<class Draw>
+    void attach(std::span<Draw> draw) const {
+        for (auto i : order_) {
+            const auto parent = parents_[i];
+            draw[i].position.x += draw[parent].position.x;
+            draw[i].position.y += draw[parent].position.y;
+        }
+    }
+
 private:
+    static constexpr auto absent = std::numeric_limits<std::size_t>::max();
     static bool finite(Point2 p) { return std::isfinite(p.x) && std::isfinite(p.y); }
-    void visit(std::size_t i, const std::unordered_map<VisualId, std::size_t, VisualIdHash>& index,
-               std::vector<unsigned char>& marks) const {
-        if (marks[i] == 2)
-            return;
-        if (marks[i] == 1)
-            throw std::invalid_argument("cyclic visual attachment");
+    void visit(std::size_t i, std::vector<unsigned char>& marks) {
+        if (marks[i] == 2) return;
+        if (marks[i] == 1) throw std::invalid_argument("cyclic visual attachment");
         marks[i] = 1;
-        if (objects_[i].parent)
-            visit(index.at(*objects_[i].parent), index, marks);
+        if (parents_[i] != absent) {
+            visit(parents_[i], marks);
+            order_.push_back(i);
+        }
         marks[i] = 2;
     }
     std::uint64_t epoch_;
     Point2 camera_;
     std::vector<VisualObject> objects_;
     bool discontinuity_;
-    std::unordered_map<VisualId, std::size_t, VisualIdHash> index_;
+    std::vector<std::size_t> index_, parents_, order_;
 };
 
 struct PresentedObject {
@@ -274,9 +265,6 @@ struct PresentedObject {
     std::optional<EffectPhase> effect_phase{};
     std::optional<VisualId> owner{};
     std::optional<VisualExtent> extent{};
-    std::optional<VisualId> parent{}; // attachment identity, position is already resolved
-    std::string_view role{};
-    bool mirrored{};
     VisualId visual_owner() const { return owner.value_or(id); }
 };
 
@@ -290,30 +278,15 @@ namespace detail {
 template <class Sample>
 SceneSample resolve_scene(const SceneSnapshot& current, Point2 camera, Sample sample) {
     SceneSample out{current.epoch(), camera, {}};
-    out.objects.reserve(current.objects().size());
+    const auto count = current.objects().size();
+    out.objects.reserve(count);
+    std::size_t i = 0;
     for (const auto& object : current.objects()) {
-        out.objects.push_back({object.id, object.asset, object.size, object.position, object.animation,
-                               object.effect, object.effect_phase, object.owner, object.extent, object.parent,
-                               object.role, object.mirrored});
-        sample(object, out.objects.back());
+        auto& pose = out.objects.emplace_back(object.id, object.asset, object.size, object.position,
+            object.animation, object.effect, object.effect_phase, object.owner, object.extent);
+        sample(i++, object, pose);
     }
-    std::vector<unsigned char> done(current.objects().size());
-    auto resolve = [&](auto&& self, std::size_t i) -> Point2 {
-        auto& p = out.objects[i].position;
-        if (done[i])
-            return p;
-        if (current.objects()[i].parent) {
-            const auto* parent_object = current.find(*current.objects()[i].parent);
-            const auto parent = static_cast<std::size_t>(parent_object - current.objects().data());
-            const Point2 base = self(self, parent);
-            p.x += base.x;
-            p.y += base.y;
-        }
-        done[i] = 1;
-        return p;
-    };
-    for (std::size_t i = 0; i < current.objects().size(); ++i)
-        resolve(resolve, i);
+    current.attach(std::span(out.objects));
     return out;
 }
 } // namespace detail
@@ -323,14 +296,19 @@ SceneSample resolve_scene(const SceneSnapshot& current, Point2 camera, Sample sa
 inline SceneSample sample_scene(const SceneSnapshot& previous, const SceneSnapshot& current, double alpha) {
     const PoseSampler sampler = sample_pose(previous.camera(), current.camera(), alpha, 0,
                                             previous.epoch() != current.epoch() || current.discontinuity());
-    return detail::resolve_scene(current, sampler.camera, [&](const VisualObject& object, PresentedObject& pose) {
+    const auto prior = previous.objects();
+    auto old = prior.begin();
+    return detail::resolve_scene(current, sampler.camera, [&](std::size_t, const VisualObject& object, PresentedObject& pose) {
+        const auto* from = old != prior.end() ? &*old++ : nullptr;
         if (sampler.cut || object.discontinuity)
             return;
-        const auto* from = previous.find(object.id);
+        if (!from || from->id != object.id)
+            from = previous.find(object.id);
         if (!from || from->parent != object.parent || from->owner != object.owner)
             return;
-        pose.position = sample_position(from->position, object.position, sampler.alpha);
-        pose.effect_phase = sample_effect(from->effect_phase, pose.effect_phase, sampler.alpha);
+        pose.position = detail::sample_point(from->position, object.position, sampler.alpha);
+        if (pose.effect_phase && from->effect_phase)
+            pose.effect_phase = sample_effect(from->effect_phase, pose.effect_phase, sampler.alpha);
         if (from->extent && pose.extent)
             pose.extent = sample_extent(*from->extent, *pose.extent, sampler.alpha);
         if (from->animation && pose.animation)

@@ -1,5 +1,7 @@
 # Who does what
 
+Code lives in the game that needs it until a second game needs it. Remove a public function that neither a game nor another part of the engine calls. Remove tests that only cover that function.
+
 A game is rules and content. Everything that goes out of it or comes into it is the engine's work. This page decides where new code goes and which copies have to disappear.
 
 | Subject | The game | The engine |

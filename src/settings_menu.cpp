@@ -4,6 +4,7 @@
 namespace def {
 using namespace dialog_colour;
 namespace {
+constexpr std::uint32_t kTabOn = 0xFF4A5A88, kWarn = 0xFFFF9070;
 Box inset(Box box, int x, int y = 0) {
     return {box.x + x, box.y + y, box.w - 2 * x, box.h - 2 * y};
 }

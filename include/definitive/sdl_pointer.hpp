@@ -21,6 +21,7 @@ inline bool has_touchscreen() {
     return found;
 }
 
+namespace detail {
 inline bool screen_contact(SDL_TouchID id) {
     if (id == SDL_MOUSE_TOUCHID || id == SDL_PEN_TOUCHID)
         return false;
@@ -28,6 +29,8 @@ inline bool screen_contact(SDL_TouchID id) {
     // Keep unclassified events, including cancellation after device removal.
     return type == SDL_TOUCH_DEVICE_DIRECT || type == SDL_TOUCH_DEVICE_INVALID;
 }
+
+} // namespace detail
 
 using Phase = PointerPhase;
 using def::PointerSample;
@@ -54,7 +57,7 @@ inline std::optional<PointerSample> pointer_sample(const SDL_Event& e) {
     case SDL_EVENT_FINGER_UP:
     case SDL_EVENT_FINGER_MOTION:
     case SDL_EVENT_FINGER_CANCELED: {
-        if (!screen_contact(e.tfinger.touchID)) return {};
+        if (!detail::screen_contact(e.tfinger.touchID)) return {};
         auto phase = e.type == SDL_EVENT_FINGER_DOWN ? Phase::down
                    : e.type == SDL_EVENT_FINGER_UP ? Phase::up
                    : e.type == SDL_EVENT_FINGER_MOTION ? Phase::move : Phase::cancel;

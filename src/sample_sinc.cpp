@@ -1,5 +1,5 @@
 #include <definitive/sample_sinc.hpp>
-#include "sinc_kernel.hpp"
+#include <definitive/detail/sinc_kernel.hpp>
 
 namespace def::detail {
 

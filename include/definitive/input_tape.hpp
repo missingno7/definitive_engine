@@ -49,12 +49,14 @@ inline std::uint64_t checksum(std::uint64_t hash, std::uint64_t frames, std::uin
 } // namespace input_tape_detail
 
 class InputTapeWriter {
-  public:
+    friend class InputTapeReader;
+
     static constexpr std::uint64_t max_video_frames = 100'000'000;
     static constexpr std::uint64_t max_polls = 16'000'000;
     static constexpr std::size_t max_site_bytes = 63;
     static constexpr std::size_t max_identity_field_bytes = 127;
 
+  public:
     InputTapeWriter(std::ostream& output, const InputTapeIdentity& identity) : output_(output) {
         validate_identity(identity);
         const auto metadata = encode_identity(identity);
@@ -107,6 +109,7 @@ class InputTapeWriter {
         finished_ = true;
     }
 
+  private:
     static void validate_poll(const InputTapePoll& poll) {
         if (poll.site.empty() || poll.site.size() > max_site_bytes || poll.domain == 0)
             throw std::invalid_argument("input tape poll key is invalid");
@@ -119,7 +122,6 @@ class InputTapeWriter {
             throw std::length_error("input tape frame limit exceeded");
     }
 
-  private:
     template <class Integer> void raw(Integer value) {
         std::array<char, sizeof(Integer)> bytes{};
         for (std::size_t i = 0; i < bytes.size(); ++i)

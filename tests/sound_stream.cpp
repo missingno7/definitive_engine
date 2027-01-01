@@ -1,8 +1,6 @@
 #include <definitive/pulse.hpp>
-#include <definitive/resampler.hpp>
 #include <definitive/sample_voices.hpp>
 #include <definitive/sound_settings.hpp>
-#include <definitive/sound_worker.hpp>
 
 #include <iostream>
 #include <numbers>
@@ -36,14 +34,13 @@ struct Fm {
     }
 };
 
-std::vector<float> run_fm(bool threaded, std::uint64_t partition) {
+std::vector<float> run_fm(std::uint64_t partition) {
     const Event tape[]{{0, 40}, {170, 90}, {170, 130}, {71999999, 200}, {999999999, 340}};
     auto events = std::span<const Event>(tape);
     def::SoundStream stream(53000, 2);
     stream.levels({.master = .5f, .music = .25f}, 37);
     Fm fm;
     std::vector<float> pcm;
-    def::SoundWorker worker(threaded, 2);
     constexpr std::uint64_t end = 1'000'000'000;
     for (std::uint64_t time = partition;; time += partition) {
         const auto limit = std::min(time, end);
@@ -51,14 +48,11 @@ std::vector<float> run_fm(bool threaded, std::uint64_t partition) {
             [](auto t, const Event& event) { return t < event.time; });
         const std::vector<Event> batch(events.begin(), next);
         events = events.subspan(batch.size());
-        worker.submit([&, limit, batch] {
-            const auto part = stream.advance(limit, std::span(batch), [](auto event) { return event.time; }, fm);
-            pcm.insert(pcm.end(), part.begin(), part.end());
-        });
+        const auto part = stream.advance(limit, std::span(batch), [](auto event) { return event.time; }, fm);
+        pcm.insert(pcm.end(), part.begin(), part.end());
         if (limit == end)
             break;
     }
-    worker.drain();
     check(fm.frame == 53000 && pcm.size() == 106000 && fm.note == 340, "53 kHz exact frame or event count");
     const auto sample = float(std::sin(2 * std::numbers::pi / 53000 * 130 +
                                        std::sin(2 * std::numbers::pi / 53000 * 70)));
@@ -67,21 +61,8 @@ std::vector<float> run_fm(bool threaded, std::uint64_t partition) {
 }
 
 void stream_checks() {
-    const auto pcm = run_fm(false, 1'000'000'000);
-    check(run_fm(false, 3'423'789) == pcm, "picture partitions changed FM samples");
-    check(run_fm(true, 12'389'371) == pcm, "worker changed FM samples");
-    for (const bool threaded : {false, true}) {
-        def::SoundWorker worker(threaded);
-        worker.submit([] { throw std::range_error("synthetic decode failure"); });
-        bool caught = false;
-        try {
-            worker.drain();
-        } catch (const std::range_error&) {
-            caught = true;
-        }
-        check(caught, "worker swallowed error");
-    }
-
+    const auto pcm = run_fm(1'000'000'000);
+    check(run_fm(3'423'789) == pcm, "picture partitions changed FM samples");
     def::SoundStream stream(53000, 2);
     Fm fm;
     const auto quiet = stream.advance(100000000, fm);
@@ -131,47 +112,6 @@ struct VoiceSource {
     }
 };
 
-struct BlockMixer {
-    def::Resampler resampler{{1'000'000, 119, 48000, 0, 5, -1}};
-    std::vector<float> mono;
-    void apply(Event event) {
-        std::array<float, 168> block{};
-        for (std::size_t i = 0; i < block.size(); ++i)
-            block[i] = float((i + event.note) % 17) / 8 - 1;
-        resampler.push(block);
-    }
-    void render(def::SoundBlock block) {
-        mono.resize(block.frames);
-        check(resampler.pop(mono) == block.frames, "committed block mixer underrun");
-        for (std::size_t i = 0; i < block.frames; ++i)
-            block.effects[i] += mono[i];
-    }
-};
-
-std::vector<float> run_blocks(std::uint64_t partition) {
-    constexpr std::uint64_t period = 168 * 119;
-    constexpr auto end = period * 40;
-    std::vector<Event> tape{{0, 0}};
-    for (int i = 0; i < 40; ++i)
-        tape.push_back({i * period, i + 1});
-    // Two initial blocks model the client committing after its one-block lookahead.
-    auto events = std::span<const Event>(tape);
-    def::SoundStream stream(48000, 1, 1'000'000);
-    BlockMixer mixer;
-    std::vector<float> pcm;
-    for (std::uint64_t next = 0; next < end;) {
-        next = std::min(end, next + partition);
-        const auto boundary = std::upper_bound(events.begin(), events.end(), next,
-            [](auto t, const Event& event) { return t < event.time; });
-        const auto count = boundary - events.begin();
-        const auto block = stream.advance(next, events.first(count), [](auto event) { return event.time; }, mixer);
-        pcm.insert(pcm.end(), block.begin(), block.end());
-        events = events.subspan(count);
-    }
-    check(pcm.size() == end * 48000 / 1'000'000, "committed block mixer length");
-    return pcm;
-}
-
 void voice_checks() {
     constexpr float samples[] = {1, .5f, .25f, -.25f};
     def::SoundStream stream(48000, 2, 48000);
@@ -210,20 +150,12 @@ void voice_checks() {
 
 void settings_checks() {
     def::SoundSettings in{{.master = .37f, .music = .25f, .effects = .5f, .mute = true}, false};
-    def::SettingsJsonWriter writer(1);
-    def::write_sound_settings(writer, in);
-    const auto text = std::move(writer).finish();
-    def::SoundSettings out;
-    check(def::read_sound_settings(def::parse_settings_json(text), out) && out.levels.music == .25f &&
-          out.levels.effects == .5f && out.levels.mute && !out.spatial, "sound settings round trip");
-    check(def::sound_setting_row(def::SoundSetting::music, out).value == "25%", "sound setting row");
     const auto master = def::sound_setting_row(def::SoundSetting::master, in);
-    check(master.label == "Volume" && master.value == "37%" && out.levels.master == 1.f,
+    check(master.label == "Volume" && master.value == "37%" ,
           "master row leaves the legacy settings schema alone");
     in.levels.master = 2.f;
     check(def::sound_setting_row(def::SoundSetting::master, in).value == "200%", "master amplification");
-    check(!def::read_sound_settings(def::parse_settings_json(R"({"mute":false,"music_volume":2})"), out) &&
-          out.levels.mute, "sound settings invalid-configuration rollback");
+    check(def::sound_setting_row(def::SoundSetting::music, in).value == "25%", "sound setting row");
 }
 
 void exact_voice_checks() {
@@ -260,7 +192,6 @@ void exact_voice_checks() {
 
 int main() try {
     stream_checks();
-    check(run_blocks(16781) == run_blocks(194025), "committed block output depends on host partitions");
     voice_checks();
     exact_voice_checks();
     settings_checks();

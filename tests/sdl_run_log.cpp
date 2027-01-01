@@ -58,7 +58,7 @@ int main() {
     check(read(current).starts_with("Demo game log, "), "log header");
     check(read(previous) == "previous run\n", "rotate one generation");
 
-    const std::string payload(static_cast<std::size_t>(RunLog::kRunLimit), 'x');
+    const std::string payload(1024 * 1024, 'x');
     {
         RunLog log(false, "demo", "Demo game");
         log.open(root);

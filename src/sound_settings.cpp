@@ -6,16 +6,16 @@ namespace {
 
 struct Descriptor {
     SoundSetting setting;
-    std::string_view key, label;
+    std::string_view label;
     float SoundLevels::*gain = nullptr;
 };
 
 constexpr Descriptor descriptors[] = {
-    {SoundSetting::music, "music_volume", "Music", &SoundLevels::music},
-    {SoundSetting::effects, "effects_volume", "Sound effects", &SoundLevels::effects},
-    {SoundSetting::mute, "mute", "Mute"},
-    {SoundSetting::spatial, "spatial_audio", "Directional sound"},
-    {SoundSetting::master, "", "Volume", &SoundLevels::master}
+    {SoundSetting::music, "Music", &SoundLevels::music},
+    {SoundSetting::effects, "Sound effects", &SoundLevels::effects},
+    {SoundSetting::mute, "Mute"},
+    {SoundSetting::spatial, "Directional sound"},
+    {SoundSetting::master, "Volume", &SoundLevels::master}
 };
 
 bool flag(SoundSetting setting, const SoundSettings& settings) {
@@ -39,42 +39,6 @@ SettingRow sound_setting_row(SoundSetting setting, const SoundSettings& settings
         }
     }
     return row;
-}
-
-void write_sound_settings(SettingsJsonWriter& json, const SoundSettings& settings) {
-    for (const auto& descriptor : descriptors) {
-        if (descriptor.key.empty())
-            continue;
-        if (descriptor.gain)
-            json.add(descriptor.key, std::to_string(settings.levels.*descriptor.gain), false);
-        else
-            json.add(descriptor.key, flag(descriptor.setting, settings) ? "true" : "false", false);
-    }
-}
-
-bool read_sound_settings(const SettingsJson& json, SoundSettings& settings) {
-    if (!json.warning.empty())
-        return false;
-    auto next = settings;
-    for (const auto& field : json.members) {
-        for (const auto& descriptor : descriptors) {
-            if (descriptor.key.empty() || field.key != descriptor.key)
-                continue;
-            if (descriptor.gain) {
-                double gain = 0;
-                if (field.kind != JsonKind::number || !parse_setting_number(field.raw_value, gain) ||
-                    !(gain >= 0 && gain <= 1))
-                    return false;
-                next.levels.*descriptor.gain = float(gain);
-            } else {
-                if (field.kind != JsonKind::boolean)
-                    return false;
-                (descriptor.setting == SoundSetting::mute ? next.levels.mute : next.spatial) = field.raw_value == "true";
-            }
-        }
-    }
-    settings = next;
-    return true;
 }
 
 } // namespace def
