@@ -102,12 +102,17 @@ void settings_pages(Menu& menu, std::span<const Tab> tabs, const Actions<Action,
     menu.pages(std::move(pages));
 }
 
-inline void paint_settings(Overlay& ui, Menu& menu, std::span<const Tab> tabs, std::string_view warning = {},
-                           bool touch = false) {
+// Where the rows are. A pointer finds them after this, whether they have been painted or not.
+inline void layout_settings(const Overlay& ui, Menu& menu, bool touch = false) {
     auto style = binding_menu_style;
     style.touch = touch;
     if (touch) style.pixels_per_mm = ui.pixels_per_mm();
     menu.layout(ui.safe(), style);
+}
+
+inline void paint_settings(Overlay& ui, Menu& menu, std::span<const Tab> tabs, std::string_view warning = {},
+                           bool touch = false) {
+    layout_settings(ui, menu, touch);
     paint_menu(ui, menu, "Settings",
                {touch ? "Tap to change" : tabs[menu.tab()].device == DevicePage::settings
                     ? "Arrows: choose and change" : "Enter: change, Delete: clear",

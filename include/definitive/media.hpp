@@ -1,4 +1,5 @@
 #pragma once
+#include "bitmap.hpp"
 #include "sprite_effect.hpp"
 #include <cstdint>
 #include <memory>
@@ -28,11 +29,39 @@ public:
 
 private:
     friend class sdl::SceneRenderer;
+    template <class Put> friend void place_art(int, int, const ArtPlace&, const Image&, Put);
     std::span<const std::uint8_t> used_indices() const { return used_; }
     int w_, h_;
     std::vector<Color> colors_;
     std::vector<std::uint8_t> indices_, mask_, used_;
 };
+
+// Straight alpha, rounded. A clear target takes the source as it is.
+inline Color over(Color source, Color target) {
+    if (source.a == 255 || !target.a) return source;
+    const int front = source.a * 255, back = target.a * (255 - source.a), sum = front + back;
+    const auto channel = [&](int s, int t) { return std::uint8_t((s * front + t * back + sum / 2) / sum); };
+    return {channel(source.r, target.r), channel(source.g, target.g), channel(source.b, target.b), std::uint8_t((sum + 127) / 255)};
+}
+
+// Calls put(offset in the picture, colour, palette index or -1) for each pixel of the place the image covers. The caller
+// decides what it does to its picture: takes the colour over the one there, or the index, or what its own effect needs.
+template <class Put> void place_art(int picture_width, int picture_height, const ArtPlace& at, const Image& image, Put put) {
+    const auto* colors = image.colors_.data();
+    const auto width = std::size_t(image.width());
+    const auto pixel = [&](int column, int row) { return std::size_t(row) * width + std::size_t(column); };
+    if (image.indices_.empty())
+        place_art(picture_width, picture_height, at, image.width(), image.height(), [&](std::size_t to, int column, int row) {
+            if (const Color color = colors[pixel(column, row)]; color.a) put(to, color, -1);
+        });
+    else
+        place_art(picture_width, picture_height, at, image.width(), image.height(), [&](std::size_t to, int column, int row) {
+            const auto from = pixel(column, row);
+            if (!image.mask_.empty() && image.mask_[from]) return;
+            const int index = image.indices_[from];
+            if (const Color color = colors[index]; color.a) put(to, color, index);
+        });
+}
 
 struct Sprite {
     std::shared_ptr<const Image> image;

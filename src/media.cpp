@@ -18,15 +18,6 @@ void check_alpha(std::span<const Color> colors) {
         if (c.a != 0 && c.a != 255)
             throw std::invalid_argument("expected cutout alpha");
 }
-Color over(Color src, Color dst) {
-    if (src.a == 255 || !dst.a)
-        return src;
-    const int front = src.a * 255;
-    const int back = (255 - src.a) * dst.a;
-    const int sum = front + back;
-    const auto channel = [&](int s, int d) { return std::uint8_t((s * front + d * back + sum / 2) / sum); };
-    return {channel(src.r, dst.r), channel(src.g, dst.g), channel(src.b, dst.b), std::uint8_t((sum + 127) / 255)};
-}
 } // namespace
 
 Image::Image(int w, int h, std::vector<Color> rgba) : w_(w), h_(h), colors_(std::move(rgba)) {

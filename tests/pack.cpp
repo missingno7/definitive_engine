@@ -23,12 +23,13 @@ int main() try {
     CHECK(fs::create_directory(scratch.dir));
     const def::Color original{10, 20, 30}, changed{40, 50, 60};
     def::PackCatalog catalog("example");
-    for (unsigned id = 1; id <= 4; ++id) {
+    for (const unsigned id : {1, 2, 3, 4, 50}) {
         def::PackItem item;
         item.binding = id;
         item.name = "tile/" + std::to_string(id);
         item.kind = def::PackKind::tile;
         item.width = item.height = 1;
+        if (id == 50) item.live_colors = "it blinks";
         item.frames.push_back(std::make_shared<def::Image>(1, 1, std::vector{original}));
         catalog.add(std::move(item));
     }
@@ -44,6 +45,7 @@ int main() try {
             "tile/3":{"kind":"tile","width":1,"height":1,
                       "glow":{"x":0,"y":1,"radius":2,"rgb":"ff8000","opacity":60},
                       "variants":{"edge":{"file":"two.png","north":"!wall","repeatX":2,"column":1}}},
+            "tile/50":{"kind":"tile","width":1,"height":1,"file":"two.png","color":"painted"},
             "tile/99":{}
         }
     })";
@@ -73,6 +75,7 @@ int main() try {
     using enum def::PackStatus;
     CHECK(status("tile/1") == identical && status("tile/2") == invalid && status("tile/3") == replaced &&
           status("tile/4") == missing && status("tile/99") == unknown);
+    CHECK(status("tile/50") == replaced && std::ranges::find(layer.checks, "tile/50", &def::PackEntryCheck::name)->detail == "it blinks");
     const auto& tile = layer.replacements.at(3);
     CHECK(tile.frames.empty() && tile.glow && tile.glow->image->pixel(2, 2) == (def::Color{255, 128, 0, 60}));
     CHECK(tile.glow->image->pixel(0, 0).a == 0);

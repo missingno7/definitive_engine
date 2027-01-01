@@ -608,6 +608,8 @@ static PackLayer read_pack(const PackCatalog& base, const fs::path& directory,
                 item.glow = load_glow(item, fields);
             if (light) item.light = load_light(item, fields);
             item.shadow_height = height;
+            const bool painted = file && !audible(item.kind) && item.frames.front()->indices().empty();
+            const auto detail = painted ? item.live_colors : std::string();
             const bool faithful = identical && !variants && !glow && !light && !height;
             if (faithful)
                 layer.faithful.insert(item.binding);
@@ -617,7 +619,7 @@ static PackLayer read_pack(const PackCatalog& base, const fs::path& directory,
                 layer.replacements.emplace(item.binding, std::move(item));
             }
             layer.checks.push_back({field.key, faithful ? PackStatus::identical : PackStatus::replaced,
-                                    {}, original_pixels && file});
+                                    detail, original_pixels && file});
         } catch (const std::exception& e) {
             layer.checks.push_back({field.key, PackStatus::invalid, e.what()});
         }
