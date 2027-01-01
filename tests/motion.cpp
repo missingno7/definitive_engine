@@ -18,6 +18,9 @@ int main() {
     if (s.objects[0].position.x != 3 || s.objects[1].position.x != 4 || s.camera.x != 6 ||
         s.objects[2].position.x != 6)
         return 1;
+    const auto later = motion.sample(20);
+    if (later.objects[0].position.x != 6 || motion.sample(2.5).objects[0].position != s.objects[0].position)
+        return 8;
     put(3, -2);
     if (motion.sample(3).objects[0].position.x != 4 || motion.sample(4).objects[0].position.x != 2)
         return 2;

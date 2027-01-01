@@ -137,7 +137,7 @@ struct VisualObject {
     LogicalSize size;
     // World position when unattached. Local offset from parent when attached.
     Point2 position;
-    std::optional<VisualId> parent;
+    std::optional<VisualId> parent{};
     bool discontinuity = false;
     std::optional<AnimationPhase> animation{};
     SpriteEffect effect = SpriteEffect::Normal;
@@ -271,7 +271,7 @@ struct PresentedObject {
 struct SceneSample {
     std::uint64_t epoch = 0;
     Point2 camera;
-    std::vector<PresentedObject> objects;
+    std::vector<PresentedObject> objects{};
 };
 
 namespace detail {

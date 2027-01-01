@@ -103,8 +103,9 @@ public:
             SDL_ClearError();
     }
     bool vsync() const { return vsync_; }
+    void reset_present_waits() { waits_ = {}; }
     void set_vsync(bool on) {
-        waits_ = {};
+        reset_present_waits();
         vsync_ = SDL_SetRenderVSync(renderer(), on ? 1 : 0) && on;
         const char* driver = SDL_GetCurrentVideoDriver();
         if (driver && (SDL_strcmp(driver, "dummy") == 0 || SDL_strcmp(driver, "offscreen") == 0))
@@ -213,10 +214,17 @@ template <class Dispatch> void poll(Diagnostics& stats, Dispatch dispatch) {
 
 template <class Event, class Frame, class Done>
 void run(Display& display, Lifecycle& life, Diagnostics& stats, Event event, Frame frame, Done done, int cap = 0) {
+    bool resumed = false;
     run_host(
         stats, SDL_GetTicksNS, SDL_DelayNS,
         [&] {
-            poll(stats, event);
+            poll(stats, [&](const SDL_Event& e) {
+                if (e.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+                    resumed = true;
+                    display.reset_present_waits();
+                }
+                event(e);
+            });
             return !done();
         },
         [&] { return life.suspended(); },
@@ -227,7 +235,7 @@ void run(Display& display, Lifecycle& life, Diagnostics& stats, Event event, Fra
                 frame();
         },
         done,
-        [&] { return Pace{display.vsync(), cap}; });
+        [&] { return Pace{display.vsync(), cap}; }, &resumed);
     if (!stats.save())
         SDL_Log("Could not write DEF_REPORT");
 }

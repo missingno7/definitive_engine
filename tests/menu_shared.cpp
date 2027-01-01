@@ -73,7 +73,7 @@ int main() {
     const auto row = menu.row_bounds(2);
     if (menu.tap(row.x + 3, row.y + 3).kind != def::Menu::Kind::activate || menu.row() != 2)
         return 14;
-    const auto drawing = menu.draw(safe, "Paused");
+    const auto drawing = std::as_const(menu).draw("Paused");
     bitmap.resize(safe.w, safe.h);
     commands.resize(safe.w, safe.h);
     bitmap.paint(drawing);

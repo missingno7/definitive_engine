@@ -4,12 +4,76 @@
 using namespace def::sdl;
 
 enum class Command { run, jump };
+
+bool independent_settings(Overlay& ui, int cadence) {
+    using Kind = SettingsResult::Kind;
+    def::Menu menu;
+    std::array<ActionBinding, 12> defaults;
+    defaults.fill({"Action", SDL_SCANCODE_R, SDL_SCANCODE_Z, SDL_GAMEPAD_BUTTON_WEST});
+    Actions<Command, 12> actions(defaults);
+    std::array<def::SettingRow, 1> options{{{"HD", "Off"}}};
+    const std::array<Tab, 3> tabs{{{"Graphics", DevicePage::settings, options},
+                                   {"Keys", DevicePage::keys}, {"Pad", DevicePage::pad}}};
+    settings_pages(menu, tabs, actions);
+    menu.open(0);
+    layout_settings(ui, menu);
+    const auto allow = [](auto) { return true; };
+    int step = 0;
+    const auto send = [&](const SDL_Event& e, std::optional<Pointer> p = {}) {
+        const auto result = settings_event(menu, e, p, actions, allow, tabs);
+        const int draws = cadence < 0 ? (++step * 3) % 5 : cadence;
+        for (int i = 0; i < draws; ++i) paint_settings(ui, menu, tabs);
+        return result;
+    };
+    const auto tap = [&](def::Box box) {
+        return send({}, Pointer{Phase::down, 1, box.x + box.w / 2, box.y + box.h / 2, true});
+    };
+    const auto key = [&](SDL_Scancode code) {
+        SDL_Event e{};
+        e.type = SDL_EVENT_KEY_DOWN;
+        e.key.scancode = code;
+        return send(e);
+    };
+    const auto pad = [&](SDL_GamepadButton button) {
+        SDL_Event e{};
+        e.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+        e.gbutton.button = Uint8(button);
+        return send(e);
+    };
+    if (tap(menu.row_bounds(0)).kind != Kind::adjust ||
+        key(SDL_SCANCODE_LEFT).direction != -1 ||
+        pad(SDL_GAMEPAD_BUTTON_DPAD_RIGHT).kind != Kind::adjust) return false;
+    tap(menu.tab_bounds(1));
+    if (menu.tab() != 1) return false;
+    const auto first = menu.row_bounds(0);
+    const auto last_visible = menu.row_bounds(8);
+    const int arrow_half = std::max(12, std::max(10, first.h / 2) + 4) / 2;
+    tap({last_visible.x + last_visible.w - arrow_half, last_visible.y + last_visible.h - 7 + arrow_half, 0, 0});
+    if (menu.row() != 1 || menu.row_bounds(0).y >= first.y) return false;
+    tap({first.x + first.w - arrow_half, first.y - 7 + arrow_half, 0, 0});
+    if (menu.row_bounds(0) != first) return false;
+    pad(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+    key(SDL_SCANCODE_RETURN);
+    const int h = std::max(86, first.h * 4);
+    const auto out = ui.output();
+    if (!menu.capture.waiting() ||
+        tap({out.x + out.w / 2, out.y + (out.h - h) / 2 + h - 16, 0, 0}).kind != Kind::changed ||
+        actions.binding(1).alternate != SDL_SCANCODE_UNKNOWN || menu.capture.waiting()) return false;
+    pad(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+    if (menu.tab() != 2) return false;
+    pad(SDL_GAMEPAD_BUTTON_SOUTH);
+    return pad(SDL_GAMEPAD_BUTTON_SOUTH).kind == Kind::changed &&
+        actions.binding(0).button == SDL_GAMEPAD_BUTTON_SOUTH;
+}
+
 int main() {
     if (!SDL_Init(SDL_INIT_VIDEO))
         return 1;
     {
         Display window("Options", 800, 600, 320, 200, false, SDL_WINDOW_HIDDEN);
         Overlay ui(window.renderer());
+        for (int cadence : {0, 1, 3, -1})
+            if (!independent_settings(ui, cadence)) return 27;
         def::Menu editor;
         Actions<Command, 2> actions(
             {{{"Run", SDL_SCANCODE_R, SDL_SCANCODE_UNKNOWN, SDL_GAMEPAD_BUTTON_WEST},
@@ -18,12 +82,12 @@ int main() {
         const std::array<Tab, 3> tabs{{{"Graphics", DevicePage::settings, options},
                                        {"Keys", DevicePage::keys},
                                        {"Gamepad", DevicePage::pad}}};
-        const auto draw = [&] {
+        const auto prepare = [&] {
             settings_pages(editor, tabs, actions);
-            paint_settings(ui, editor, tabs);
+            layout_settings(ui, editor);
         };
         editor.open(2);
-        draw();
+        prepare();
         if (editor.tab() != 2 || editor.capture.waiting())
             return 25;
         editor.open(3);
@@ -31,7 +95,7 @@ int main() {
         if (editor.tab() != 0)
             return 26;
         editor.open(0);
-        draw();
+        prepare();
         auto allow = [](auto value) { return int(value) != int(SDL_SCANCODE_F12); };
         auto press = [&](SDL_GamepadButton b) {
             SDL_Event e{};
@@ -43,7 +107,7 @@ int main() {
         if (press(SDL_GAMEPAD_BUTTON_DPAD_LEFT).direction != -1)
             return 8;
         press(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
-        draw();
+        prepare();
         press(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
         if (editor.tab() != 1 || editor.capture.slot != 1)
             return 9;
@@ -69,7 +133,7 @@ int main() {
         if (actions.binding(0).alternate != SDL_SCANCODE_UNKNOWN)
             return 11;
         press(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
-        draw();
+        prepare();
         accept();
         if (!editor.capture.waiting() || accept().kind != SettingsResult::Kind::changed ||
             actions.binding(0).button != SDL_GAMEPAD_BUTTON_SOUTH ||

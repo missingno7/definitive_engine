@@ -2,6 +2,7 @@
 #include "diagnostics.hpp"
 #include <algorithm>
 #include <optional>
+#include <utility>
 
 namespace def {
 // A host can supply an exact sleep after its own pacing and admission
@@ -29,7 +30,7 @@ struct Pace {
 // outside the app. A client with timestamped events may advance during poll.
 template <class Now, class Delay, class Poll, class Suspended, class Frame, class Done, class Pacing>
 void run_host(Diagnostics& stats, Now now, Delay delay, Poll poll, Suspended suspended, Frame frame,
-              Done done, Pacing pacing) {
+              Done done, Pacing pacing, bool* resumed = nullptr) {
     std::uint64_t last = now();
     bool sleeping = suspended(), first = true;
     run_host([&]() -> std::optional<std::uint64_t> {
@@ -41,8 +42,10 @@ void run_host(Diagnostics& stats, Now now, Delay delay, Poll poll, Suspended sus
                 return {};
         }
         const bool asleep = suspended();
-        const auto elapsed = sleeping || asleep || start < last ? 0 : start - last;
-        if (!asleep && !sleeping && !first)
+        const bool resumed_during_poll = resumed && std::exchange(*resumed, false);
+        const bool discontinuity = sleeping || asleep || resumed_during_poll || start < last;
+        const auto elapsed = discontinuity ? 0 : start - last;
+        if (!discontinuity && !first)
             stats.frame(elapsed, cost);
         last = start;
         first = false;

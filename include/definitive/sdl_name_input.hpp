@@ -78,7 +78,8 @@ public:
         paused_ = lowercase_ = fallback_ = system_ = false;
         axis_x_ = axis_y_ = 0;
         field_ = {};
-        box_ = {};
+        box_ = grid_safe_ = {};
+        grid_pitch_ = 0;
     }
 
     void suspend(bool paused) {
@@ -92,16 +93,17 @@ public:
         if (!active() || paused_) return safe;
         if (covered_bottom < 0) covered_bottom = keyboard_overlap(output_height);
         safe = detail::above_keyboard(safe, output_height, covered_bottom);
-        box_ = {};
-        if (!visible()) return safe;
         const int pitch = int(std::ceil(9 * (pixels_per_mm > 0 ? pixels_per_mm : 96.0 / 25.4)));
-        const int count = grid_->count();
-        const int columns = std::clamp(safe.w / pitch, 1, 10);
-        if (grid_->columns() != columns) grid_.emplace(count, columns, grid_->selected());
-        const int height = std::min(std::max(1, safe.h - 1), std::max(pitch * grid_->rows(), safe.h / 3));
-        const int width = std::min(safe.w, std::max(pitch * columns, height * 3));
-        box_ = {safe.x + (safe.w - width) / 2, safe.y + safe.h - height, width, height};
-        safe.h = std::max(1, safe.h - height);
+        if (grid_safe_ != safe || grid_pitch_ != pitch) {
+            grid_safe_ = safe;
+            grid_pitch_ = pitch;
+            const int columns = std::clamp(safe.w / pitch, 1, 10);
+            if (grid_->columns() != columns) grid_.emplace(grid_->count(), columns, grid_->selected());
+            const int height = std::min(std::max(1, safe.h - 1), std::max(pitch * grid_->rows(), safe.h / 3));
+            const int width = std::min(safe.w, std::max(pitch * columns, height * 3));
+            box_ = {safe.x + (safe.w - width) / 2, safe.y + safe.h - height, width, height};
+        }
+        if (visible()) safe.h = std::max(1, safe.h - box_.h);
         return safe;
     }
 
@@ -286,7 +288,8 @@ private:
 
     SDL_Window* window_{};
     NamePolicy policy_{};
-    Box box_{}, field_{};
+    Box box_{}, field_{}, grid_safe_{};
+    int grid_pitch_{};
     std::string keys_;
     std::optional<VirtualKeyGrid> grid_;
     std::deque<NameEdit> pending_;

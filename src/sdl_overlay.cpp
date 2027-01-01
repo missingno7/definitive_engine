@@ -11,10 +11,9 @@
 #endif
 
 namespace def::sdl {
-void Overlay::debug(const Diagnostics& stats) {
+void Overlay::debug(const Diagnostics& stats) const {
     if (!stats.overlay)
         return;
-    update();
     const int px = std::clamp(safe_.w / 55, 14, 26);
     auto ms = [&](Phase phase) { return static_cast<double>(stats[phase].last_ns) / 1e6; };
     char line[192];
@@ -104,7 +103,7 @@ void Overlay::update() {
     if (!(density_ > 0))
         density_ = 1;
 }
-void Overlay::fill(Box b, Color c, int radius) {
+void Overlay::fill(Box b, Color c, int radius) const {
     if (b.w < 1 || b.h < 1)
         return;
     radius = std::clamp(radius, 0, std::min(b.w, b.h) / 2);
@@ -128,10 +127,9 @@ void Overlay::fill(Box b, Color c, int radius) {
         }
     }
 }
-void Overlay::paint(int w, int h, std::span<const UiDraw> items) {
+void Overlay::paint(int w, int h, std::span<const UiDraw> items) const {
     if (w <= 0 || h <= 0)
         throw std::invalid_argument("invalid overlay size");
-    update();
     const double sx = double(output_.w) / w, sy = double(output_.h) / h;
     for (const auto& item : items) {
         auto b = item.bounds;
@@ -176,7 +174,7 @@ void Overlay::paint(int w, int h, std::span<const UiDraw> items) {
         }
     }
 }
-Box Overlay::text(Box b, std::string_view label, int size, Color c, Align align) {
+Box Overlay::text(Box b, std::string_view label, int size, Color c, Align align) const {
     if (label.empty() || b.w < 1 || b.h < 1)
         return {};
     int pixels = std::clamp(size, 1, 1024);

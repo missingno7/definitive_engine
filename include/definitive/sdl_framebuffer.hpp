@@ -30,6 +30,16 @@ inline bool capture_png(SDL_Renderer* renderer, const std::filesystem::path& pat
     return frame.width > 0 && write_png(path, frame.width, frame.height, frame.xrgb);
 }
 
+struct FrameProjection {
+    FrameBounds bounds;
+    int output_w, output_h, logical_w, logical_h;
+
+    // Keep margin coordinates for captured drags.
+    std::optional<FramePoint> window_to_frame(float nx, float ny) const {
+        return bounds.point(logical_w, logical_h, nx * float(output_w), ny * float(output_h));
+    }
+};
+
 // Draw into the current output. Leave the final swap to the caller so it
 // can paint commands, add diagnostics or read back the completed picture.
 class FramePresenter {
@@ -39,8 +49,6 @@ class FramePresenter {
     Picture picture_;
     BitmapOverlay overlay_;
     std::vector<BitmapOverlay> stamps_;
-    FrameBounds bounds_{};
-    int output_w_{}, output_h_{}, logical_w_{}, logical_h_{};
 
 public:
     FramePresenter(SDL_Renderer* renderer, FrameAlignment alignment, Diagnostics* stats = nullptr)
@@ -50,45 +58,54 @@ public:
         picture_.invalidate();
         overlay_.invalidate();
         stamps_.clear();
-        bounds_ = {};
+    }
+
+    // The host can prepare and use this geometry before pixels are available.
+    std::optional<FrameProjection> layout(int logical_w, int logical_h, double aspect, FrameScale mode,
+                                          std::optional<Box> area = {}) const {
+        int w{}, h{};
+        if (!SDL_GetCurrentRenderOutputSize(renderer_, &w, &h) || w <= 0 || h <= 0)
+            return {};
+        return FrameProjection{project_frame(area.value_or(Box{0, 0, w, h}), logical_w, logical_h,
+                                             aspect, mode, alignment_), w, h, logical_w, logical_h};
+    }
+
+    bool draw(const XrgbFrame& frame, Filter filter, const FrameProjection& projection) {
+        if (frame.density < 1 || frame.width < frame.density || frame.height < frame.density ||
+            frame.xrgb.size() / std::size_t(frame.width) < std::size_t(frame.height))
+            return SDL_SetError("Invalid framebuffer dimensions");
+        {
+            Measure timing(stats_, def::Phase::upload);
+            picture_.upload_xrgb(frame.width, frame.height,
+                                 frame.xrgb.first(std::size_t(frame.width) * std::size_t(frame.height)),
+                                 filter, frame.density > 1, frame.serial);
+        }
+        const auto& r = projection.bounds;
+        const SDL_FRect dst{r.x, r.y, r.w, r.h};
+        return SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255) && SDL_RenderClear(renderer_) &&
+            SDL_RenderTexture(renderer_, picture_.get(), nullptr, &dst);
     }
 
     bool draw(const XrgbFrame& frame, Filter filter, FrameScale mode, std::optional<Box> area = {}) {
-        const auto [width, height, pixels, aspect, density, serial] = frame;
-        if (density < 1 || width < density || height < density ||
-            pixels.size() / std::size_t(width) < std::size_t(height))
+        if (frame.density < 1 || frame.width < frame.density || frame.height < frame.density)
             return SDL_SetError("Invalid framebuffer dimensions");
-        int w{}, h{};
-        if (!SDL_GetCurrentRenderOutputSize(renderer_, &w, &h) || w <= 0 || h <= 0)
-            return false;
-        const int lw = width / density, lh = height / density;
-        const auto r = project_frame(area.value_or(Box{0, 0, w, h}), lw, lh, aspect, mode, alignment_);
-        {
-            Measure timing(stats_, def::Phase::upload);
-            picture_.upload_xrgb(width, height, pixels.first(std::size_t(width) * std::size_t(height)),
-                                 filter, density > 1, serial);
-        }
-        const SDL_FRect dst{r.x, r.y, r.w, r.h};
-        if (!SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255) || !SDL_RenderClear(renderer_) ||
-            !SDL_RenderTexture(renderer_, picture_.get(), nullptr, &dst))
-            return false;
-        output_w_ = w;
-        output_h_ = h;
-        logical_w_ = lw;
-        logical_h_ = lh;
-        bounds_ = r;
-        return true;
+        const auto projection = layout(frame.width / frame.density, frame.height / frame.density,
+                                       frame.pixel_aspect, mode, area);
+        return projection && draw(frame, filter, *projection);
     }
 
     bool bitmap(const UiLayer* layer) {
         if (!layer || layer->width <= 0 || layer->height <= 0 ||
             layer->argb.size() / std::size_t(layer->width) < std::size_t(layer->height))
             return true;
+        int w{}, h{};
+        if (!SDL_GetCurrentRenderOutputSize(renderer_, &w, &h) || w <= 0 || h <= 0)
+            return false;
         Measure timing(stats_, def::Phase::ui);
-        if (!overlay_.draw(renderer_, output_w_, output_h_, *layer)) return false;
+        if (!overlay_.draw(renderer_, w, h, *layer)) return false;
         stamps_.resize(layer->stamps.size());
-        const float sx = float(output_w_) / float(layer->width);
-        const float sy = float(output_h_) / float(layer->height);
+        const float sx = float(w) / float(layer->width);
+        const float sy = float(h) / float(layer->height);
         for (std::size_t i = 0; i < stamps_.size(); ++i) {
             const auto& stamp = layer->stamps[i];
             const auto [x, y, w, h] = stamp.bounds;
@@ -96,13 +113,6 @@ public:
                                     {w, h, stamp.argb, stamp.version})) return false;
         }
         return true;
-    }
-
-    FrameBounds bounds() const { return bounds_; }
-
-    // Keep margin coordinates for captured drags.
-    std::optional<FramePoint> window_to_frame(float nx, float ny) const {
-        return bounds_.point(logical_w_, logical_h_, nx * float(output_w_), ny * float(output_h_));
     }
 };
 } // namespace def::sdl

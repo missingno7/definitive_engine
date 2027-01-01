@@ -20,7 +20,7 @@ struct SampleClip {
 
 struct SampleLoop {
     std::uint32_t begin, end; // Half-open input frame interval.
-    std::optional<std::uint32_t> repeats; // Additional traversals. Empty means indefinite.
+    std::optional<std::uint32_t> repeats{}; // Additional traversals. Empty means indefinite.
 };
 
 struct SamplePhase {
@@ -36,8 +36,8 @@ enum class SampleInterpolation { nearest, linear, sinc };
 struct VoiceControls {
     std::uint64_t rate = 0; // In rate_units_per_hz. Zero uses the clip's native rate.
     float gain = 1, pan = 0;
-    std::optional<AudioPoint> position;
-    std::optional<Stereo> channel_gains;
+    std::optional<AudioPoint> position{};
+    std::optional<Stereo> channel_gains{};
 };
 
 // Explicit slots keep allocation and priority policy with the client. A decoded

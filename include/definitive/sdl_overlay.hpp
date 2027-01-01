@@ -16,14 +16,14 @@ public:
     ~Overlay();
     void update();
     void invalidate();
-    void debug(const Diagnostics& stats);
+    void debug(const Diagnostics& stats) const;
     Box output() const { return output_; }
     Box safe() const { return safe_; }
     float density() const { return density_; }
     double pixels_per_mm() const;
-    void fill(Box box, Color color, int radius = 0);
-    void paint(int design_width, int design_height, std::span<const UiDraw> items);
-    Box text(Box box, std::string_view label, int px, Color color, Align align = Align::center);
+    void fill(Box box, Color color, int radius = 0) const;
+    void paint(int design_width, int design_height, std::span<const UiDraw> items) const;
+    Box text(Box box, std::string_view label, int px, Color color, Align align = Align::center) const;
 
 private:
     struct Cache;

@@ -17,7 +17,7 @@ add_library(definitive STATIC src/media.cpp src/overlay.cpp src/planar.cpp src/i
     src/pack_terrain.cpp src/cpu_time.cpp)
 add_library(def::engine ALIAS definitive)
 set_source_files_properties(third_party/stb/decoder.c PROPERTIES COMPILE_OPTIONS
-    "$<IF:$<C_COMPILER_ID:MSVC>,/w,-w>")
+    "$<$<NOT:$<C_COMPILER_ID:MSVC>>:-w>")
 target_compile_features(definitive PUBLIC cxx_std_20)
 target_include_directories(definitive PUBLIC include)
 target_link_libraries(definitive PUBLIC def::hash)

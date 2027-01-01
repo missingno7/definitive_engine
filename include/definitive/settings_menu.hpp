@@ -46,6 +46,7 @@ struct MenuStyle {
     double pixels_per_mm = 0; // Physical output pixels per mm, expressed in this layout's coordinates.
     bool touch = false;
     int title_pixels = 0;
+    bool operator==(const MenuStyle&) const = default;
 };
 
 struct MenuHints {
@@ -71,8 +72,8 @@ public:
     Box row_bounds(int row) const;
     Box tab_bounds(std::size_t tab) const { return tabs_.at(tab); }
     Box close_bounds() const { return close_; }
-    void layout(Box safe, MenuStyle style);
-    std::span<const UiDraw> draw(Box output, std::string_view title, const MenuHints& hints = {});
+    void layout(Box safe, MenuStyle style, std::optional<Box> output = {});
+    std::vector<UiDraw> draw(std::string_view title, const MenuHints& hints = {}) const;
     Result command(MenuCommand command);
     Result tap(int x, int y);
     void scroll(int by);
@@ -80,6 +81,10 @@ public:
 private:
     const std::vector<MenuRow>& rows() const;
     bool selectable(int row) const;
+    void layout_panel();
+    void reveal();
+    int visible_end() const { return std::min(cursor_.first + cursor_.visible, int(rows().size())); }
+    const MenuRow* captured_row() const;
     void select_tab(int tab);
     Result edit(MenuCommand command);
     int binding_split(Box row) const;
@@ -91,11 +96,11 @@ private:
     int tab_{}, height_{12}, lines_{1};
     MenuCursor cursor_{};
     MenuStyle style_{};
-    Box panel_{}, close_{}, clear_{}, up_{}, down_{};
+    std::optional<Box> safe_;
+    Box output_{}, panel_{}, close_{}, prompt_{}, clear_{}, up_{}, down_{};
     int content_{}, footer_{};
     std::vector<Box> tabs_;
     std::vector<MenuPage> pages_;
-    std::vector<UiDraw> drawing_;
 };
 
 // A single sheet of actions, with the same layout for drawing and hit testing.
@@ -124,13 +129,12 @@ public:
         return result.kind == Kind::close ? back_ : action(result);
     }
     Action tap(int x, int y) { return action(Menu::tap(x, y)); }
-    void draw(Canvas8& canvas, int width, bool touch, double pixels_per_mm = 0) {
-        const Box output{0, 0, canvas.width(), canvas.height()};
-        layout(output, {.row_height = touch ? 26 : 16, .max_width = width, .footer_rows = 0,
+    void layout(Box output, int width, bool touch, double pixels_per_mm = 0) {
+        Menu::layout(output, {.row_height = touch ? 26 : 16, .max_width = width, .footer_rows = 0,
                         .list = true, .outside_closes = false, .row_gap = touch ? 8 : 4,
                         .list_margin = 16, .pixels_per_mm = pixels_per_mm, .touch = touch});
-        canvas.paint(Menu::draw(output, "PAUSED"));
     }
+    void draw(Canvas8& canvas) const { canvas.paint(Menu::draw("PAUSED")); }
 
 private:
     Action action(Result result) const {

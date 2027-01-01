@@ -16,9 +16,9 @@ public:
         return def::TouchEditor::pointer(layout, {event.phase, event.id, float(event.x), float(event.y), event.finger});
     }
 
-    void draw(Overlay& ui, TouchLayout& layout, std::span<const std::string_view> labels,
+    void draw(const Overlay& ui, const TouchLayout& layout, std::span<const std::string_view> labels,
               std::span<const bool> pressed = {}, std::optional<touch::StickView> stick = {},
-              bool floating_enabled = false, std::span<const bool> visible = {}) {
+              bool floating_enabled = false, std::span<const bool> visible = {}) const {
         if (layout.editing())
             ui.fill(ui.output(), {2, 6, 14, 140});
         const auto controls = layout.boxes();
@@ -65,7 +65,7 @@ public:
             }
         }
         if (layout.editing())
-            ui.paint(ui.output().w, ui.output().h, tools(safe, layout));
+            ui.paint(ui.output().w, ui.output().h, tools());
     }
 
 private:

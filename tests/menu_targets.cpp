@@ -19,7 +19,7 @@ int main() {
             return 2;
         if (menu.tap(end.x + end.w / 2, end.y + end.h + 3).kind != def::Menu::Kind::none || menu.row() != 1)
             return 3;
-        const auto commands = menu.draw(phone, "Paused");
+        const auto commands = menu.draw("Paused");
         const auto shortcut = std::ranges::find_if(commands, [](const auto& c) { return c.label == "TAB"; });
         const auto label = std::ranges::find_if(commands, [](const auto& c) { return c.label == "Resume"; });
         if (shortcut == commands.end() || shortcut->align != def::UiDraw::Align::right ||
@@ -36,7 +36,7 @@ int main() {
                 values.pages({{"", {{def::MenuRowKind::value, "Volume", list ? "< " + std::string(value) + " >" : value}}}});
                 values.open(0);
                 values.layout(screen, wide);
-                const auto commands = values.draw(screen, "Sound");
+                const auto commands = values.draw("Sound");
                 const auto text = std::ranges::find_if(commands, [](const auto& c) { return c.label.starts_with('<'); });
                 if (text == commands.end()) return 5;
                 // The menu font's letters are 0.42 of its size wide.

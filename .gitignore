@@ -1,3 +1,6 @@
 /build*/
+!/build-layout/
+/build-layout/*
+!/build-layout/audit.md
 /.cache/
 /.check/

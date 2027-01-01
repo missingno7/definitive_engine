@@ -25,9 +25,9 @@ inline Menu::Result option_event(Menu& menu, const SDL_Event& e, const std::opti
     return {};
 }
 
-inline void paint_menu(Overlay& ui, Menu& menu, std::string_view title, MenuHints hints = {}) {
+inline void paint_menu(const Overlay& ui, const Menu& menu, std::string_view title, const MenuHints& hints = {}) {
     const auto box = ui.output();
-    ui.paint(box.w, box.h, menu.draw(box, title, hints));
+    ui.paint(box.w, box.h, menu.draw(title, hints));
 }
 enum class DevicePage { settings, keys, pad };
 struct Tab {
@@ -102,12 +102,15 @@ void settings_pages(Menu& menu, std::span<const Tab> tabs, const Actions<Action,
     menu.pages(std::move(pages));
 }
 
-inline void paint_settings(Overlay& ui, Menu& menu, std::span<const Tab> tabs, std::string_view warning = {},
-                           bool touch = false) {
+inline void layout_settings(const Overlay& ui, Menu& menu, bool touch = false) {
     auto style = binding_menu_style;
     style.touch = touch;
     if (touch) style.pixels_per_mm = ui.pixels_per_mm();
-    menu.layout(ui.safe(), style);
+    menu.layout(ui.safe(), style, ui.output());
+}
+
+inline void paint_settings(const Overlay& ui, const Menu& menu, std::span<const Tab> tabs, std::string_view warning = {},
+                           bool touch = false) {
     paint_menu(ui, menu, "Settings",
                {touch ? "Tap to change" : tabs[menu.tab()].device == DevicePage::settings
                     ? "Arrows: choose and change" : "Enter: change, Delete: clear",

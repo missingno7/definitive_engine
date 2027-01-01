@@ -6,6 +6,43 @@ namespace {
 void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
+
+void independent_name(SDL_Window* window, int cadence) {
+    using namespace def::sdl;
+    NameInput name;
+    name.open(window, {4, "ABCDEF ", true}, "A");
+    const def::Box safe{0, 0, 300, 240};
+    int step = 0;
+    const auto send = [&](const SDL_Event& e, std::optional<Pointer> p = {}) {
+        const bool handled = name.event(e, p);
+        const int draws = cadence < 0 ? (++step * 3) % 5 : cadence;
+        for (int i = 0; i < draws; ++i) name.draw([](auto, auto, bool) {});
+        return handled;
+    };
+    const auto expect = [&](NameEdit::Kind kind, char value = {}) {
+        const auto* edit = name.next();
+        check(edit && edit->kind == kind && edit->value == value, "Name changed with drawing cadence");
+        name.consume();
+    };
+    name.layout(safe, safe.h, 10, 0); // Three columns, even before the fallback is shown.
+    SDL_Event e{};
+    e.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    e.gbutton.button = SDL_GAMEPAD_BUTTON_DPAD_DOWN;
+    send(e);
+    e.gbutton.button = SDL_GAMEPAD_BUTTON_SOUTH;
+    send(e);
+    expect(NameEdit::insert, 'D');
+    check(send({}, Pointer{Phase::down, 1, 150, 25, true}), "Virtual key missed before any drawing");
+    expect(NameEdit::insert, 'B');
+    e.type = SDL_EVENT_KEY_DOWN;
+    e.key.scancode = SDL_SCANCODE_BACKSPACE;
+    send(e);
+    expect(NameEdit::erase);
+    e.key.scancode = SDL_SCANCODE_RETURN;
+    send(e);
+    expect(NameEdit::accept);
+    check(!name.next(), "Extra name input");
+}
 }
 
 int main() try {
@@ -13,6 +50,7 @@ int main() try {
     check(SDL_Init(SDL_INIT_VIDEO), SDL_GetError());
     auto* window = SDL_CreateWindow("Name input", 960, 600, SDL_WINDOW_HIDDEN);
     check(window, SDL_GetError());
+    for (int cadence : {0, 1, 3, -1}) independent_name(window, cadence);
     NameInput name;
     name.open(window, {4, "ABCDEF0123 ", true, true, true}, "AB");
     const auto expect = [&](NameEdit::Kind kind, char value = {}) {

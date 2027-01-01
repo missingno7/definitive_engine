@@ -104,8 +104,8 @@ struct PackTerrainStructure {
 struct PackTerrainRegion {
     std::set<std::uint64_t> tiles;
     std::uint64_t surface{};
-    std::optional<std::uint64_t> border;
-    std::set<std::uint64_t> fringe;
+    std::optional<std::uint64_t> border{};
+    std::set<std::uint64_t> fringe{};
 };
 
 struct PackTerrain {

@@ -8,6 +8,7 @@ class TouchPanel {
 public:
     void layout(Box safe, Box panel, bool movable = false);
     void button(int id, Box bounds, std::string label, bool active = false, bool enabled = true, bool action = false);
+    void appearance(int id, std::string_view label, bool enabled);
     Box bounds(int id) const;
     // Outside the panel the gesture belongs to the layout. Slop is in input pixels.
     bool down(float x, float y, float scale = 1, float slop = 0);
@@ -18,7 +19,7 @@ public:
     void lost() { pressed_.reset(); moving_ = outside_ = moved_ = false; }
     void reset() { lost(); dx_ = dy_ = 0; panel_ = {}; buttons_.clear(); }
     void caption(Box bounds, std::string label, bool highlight = false);
-    std::span<const UiDraw> draw();
+    std::vector<UiDraw> draw() const;
 
 private:
     struct Button {
@@ -28,10 +29,12 @@ private:
         bool active, enabled, action;
     };
     std::optional<int> at(int x, int y) const;
+    void place();
+    Box screen(Box bounds) const;
 
     Box safe_{}, panel_{}, base_{};
     std::vector<Button> buttons_;
-    std::vector<UiDraw> captions_, drawing_;
+    std::vector<UiDraw> captions_;
     std::optional<int> pressed_;
     bool movable_{}, moving_{}, outside_{}, moved_{};
     int dx_{}, dy_{};

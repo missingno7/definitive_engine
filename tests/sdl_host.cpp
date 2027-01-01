@@ -126,6 +126,22 @@ int main() {
             [&] { return frames == 4; });
         if (!elapsed)
             return 7;
+        def::Diagnostics resumed_stats;
+        resumed_stats.enabled = true;
+        frames = 0;
+        bool posted = false;
+        def::sdl::run(display, life, resumed_stats, [](const auto&) {},
+            [&](std::uint64_t ns) {
+                elapsed = ns;
+                if (++frames != 1) return;
+                event.type = SDL_EVENT_WILL_ENTER_BACKGROUND;
+                const bool background = SDL_PushEvent(&event);
+                event.type = SDL_EVENT_DID_ENTER_FOREGROUND;
+                const bool foreground = SDL_PushEvent(&event);
+                posted = background && foreground;
+            }, [&] { return frames == 2; });
+        if (!posted || elapsed || resumed_stats[def::Phase::frame].samples != 0 || !life.take_resume())
+            return 23;
     }
     SDL_Quit();
     return 0;

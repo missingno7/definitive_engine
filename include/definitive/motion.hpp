@@ -3,7 +3,7 @@
 
 namespace def {
 // Times and durations share the client's units. Repeated positions do not
-// restart a segment. A direction change starts at the last displayed position.
+// restart a segment. A direction change starts on the prior path at publication time.
 class SceneMotion {
     struct Path {
         Point2 from{}, to{};

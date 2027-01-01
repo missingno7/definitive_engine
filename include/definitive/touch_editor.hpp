@@ -34,8 +34,8 @@ public:
             if (!layout.screen_grab(event.id, static_cast<int>(event.x), static_cast<int>(event.y))) {
                 pointer_.cancel();
                 selected_.reset();
-                return false;
             }
+            update_tools(layout);
             return false;
         }
         if (!pointer_.owns(event.id, event.finger))
@@ -52,17 +52,22 @@ public:
         return action && activate(layout, static_cast<Action>(*action));
     }
 
-    std::span<const UiDraw> tools(Box safe, const TouchLayout& layout) {
-        const bool valid = selected_ && *selected_ < layout.boxes().size();
-        toolbar(safe, valid, valid && layout.hidden(*selected_), layout.fixed_stick());
-        return panel_.draw();
-    }
+    std::vector<UiDraw> tools() const { return safe_ ? panel_.draw() : std::vector<UiDraw>{}; }
     std::optional<std::size_t> selected() const { return selected_; }
-    void safe_area(Box value) { toolbar(value, selected_.has_value(), false); }
-    void select(std::size_t i) { selected_ = i; }
+    void layout(Box safe, const TouchLayout& model) {
+        if (safe_ != safe) {
+            safe_ = safe;
+            toolbar(safe);
+        }
+        update_tools(model);
+    }
+    void select(std::size_t i, const TouchLayout& layout) {
+        selected_ = i;
+        update_tools(layout);
+    }
     void select_next(const TouchLayout& layout) {
         if (!layout.boxes().empty())
-            selected_ = selected_ ? (*selected_ + 1) % layout.boxes().size() : 0;
+            select(selected_ ? (*selected_ + 1) % layout.boxes().size() : 0, layout);
     }
     void lost(TouchLayout& layout) {
         layout.lost();
@@ -78,9 +83,10 @@ private:
     std::optional<std::pair<std::size_t, std::size_t>> mirror_pair_;
     PointerCapture pointer_;
     TouchPanel panel_;
+    std::optional<Box> safe_;
     std::optional<std::size_t> selected_;
 
-    void toolbar(Box safe, bool selected, bool hidden, bool fixed = false) {
+    void toolbar(Box safe) {
         const int unit = std::max(1, std::min(safe.w / 96, safe.h / 72));
         const int height = std::min(unit * 9, std::max(1, safe.h * 17 / 100 - 2 * unit));
         const int width = std::max(1, safe.w - unit * 4);
@@ -90,22 +96,34 @@ private:
         panel_.layout(safe, {safe.x + unit * 2, safe.y + top, width, height * rows}, true);
         const int pad = std::max(4, height / 10), gap = std::max(3, height / 12);
         const int w = (width - 2 * pad - gap * (columns - 1)) / columns;
+        for (int i = 0; i < rows * columns; ++i)
+            panel_.button(i, {pad + i % columns * (w + gap), pad + i / columns * height, w, height - 2 * pad},
+                          {}, false, true, i == int(Action::reset));
+    }
+
+    void update_tools(const TouchLayout& layout) {
+        if (!safe_) return;
+        const bool selected = selected_ && *selected_ < layout.boxes().size();
+        const bool hidden = selected && layout.hidden(*selected_);
+        const bool fixed = layout.fixed_stick();
         const char* labels[] = {"Size -", "Size +", "Opacity -", "Opacity +", "Mirror",
                                 hidden ? "Show" : "Hide", selected ? "Reset one" : "Reset all", "Apply", "Cancel", fixed ? "Fixed" : "Floating"};
         const char* short_labels[] = {"S-", "S+", "O-", "O+", "Flip", hidden ? "Show" : "Hide",
                                       "Reset", "Apply", "Exit", fixed ? "Fixed" : "Float"};
-        for (int i = 0; i < rows * columns; ++i) {
+        for (int i = 0; i < (offer_fixed_ ? 10 : 9); ++i) {
             const bool enabled = i == int(Action::toggle) ? selected && selected_ != menu_control_ : selected || i >= 2;
-            const int font_cell = std::max(8, (height - 2 * pad) / 16 * 8);
-            const bool abbreviate = w < 60 || (offer_fixed_ && int(std::string_view(labels[i]).size()) * font_cell > w - 6);
-            panel_.button(i, {pad + i % columns * (w + gap), pad + i / columns * height, w, height - 2 * pad},
-                          abbreviate ? short_labels[i] : labels[i], false, enabled, i == int(Action::reset));
+            const auto bounds = panel_.bounds(i);
+            const int font_cell = std::max(8, bounds.h / 16 * 8);
+            const bool abbreviate = bounds.w < 60 ||
+                (offer_fixed_ && int(std::string_view(labels[i]).size()) * font_cell > bounds.w - 6);
+            panel_.appearance(i, abbreviate ? short_labels[i] : labels[i], enabled);
         }
     }
 
 public:
     bool activate(TouchLayout& layout, Action action) {
-        auto hit = selected_;
+        const auto count = layout.boxes().size();
+        const auto i = selected_.value_or(count);
         if (action == Action::apply) {
             layout.finish(true);
             return true;
@@ -113,32 +131,38 @@ public:
         if (action == Action::cancel) {
             layout.finish(false);
             selected_.reset();
+            update_tools(layout);
             return false;
         }
         if (action == Action::reset) {
-            if (hit) layout.reset(*hit);
+            if (i < count) layout.reset(i);
             else {
                 layout.reset();
                 layout.set_opacity(default_opacity_);
             }
+            update_tools(layout);
             return false;
         }
         if (action == Action::opacity_down)
             layout.set_opacity(layout.opacity() - 10);
         if (action == Action::opacity_up)
             layout.set_opacity(layout.opacity() + 10);
-        if (action == Action::fixed_stick && offer_fixed_) layout.set_fixed_stick(!layout.fixed_stick());
+        if (action == Action::fixed_stick && offer_fixed_) {
+            layout.set_fixed_stick(!layout.fixed_stick());
+            update_tools(layout);
+        }
         if (action == Action::mirror)
             layout.mirror(mirror_pair_);
-        if (!hit || *hit >= layout.boxes().size())
+        if (i >= count)
             return false;
-        const auto i = *hit;
         if (action == Action::smaller)
             layout.resize(i, layout.percent(i) - 10);
         if (action == Action::larger)
             layout.resize(i, layout.percent(i) + 10);
-        if (action == Action::toggle && hit != menu_control_)
+        if (action == Action::toggle && i != menu_control_) {
             layout.toggle(i);
+            update_tools(layout);
+        }
 
         return false;
     }
