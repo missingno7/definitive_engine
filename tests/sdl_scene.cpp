@@ -382,8 +382,8 @@ int main() {
             std::ofstream(beside.path / "pack.json") << "{";
             std::vector<PackLayer> found;
             if (sdl::append_installed_pack(found, catalog) || !found.empty()) return 190;
-            std::filesystem::copy(scratch.path / "1x", beside.path,
-                std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
+            std::filesystem::remove_all(beside.path);
+            std::filesystem::copy(scratch.path / "1x", beside.path, std::filesystem::copy_options::recursive);
             if (!sdl::append_installed_pack(found, catalog) || found.size() != 1) return 191;
         }
         for (const int density : {1, 2, 4}) {
