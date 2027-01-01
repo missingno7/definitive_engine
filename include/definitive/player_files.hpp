@@ -4,8 +4,29 @@
 #include <cstdint>
 #include <filesystem>
 #include <initializer_list>
+#include <string_view>
 
 namespace def {
+inline bool player_name_equal(std::string_view left, std::string_view right) {
+    const auto fold = [](char ch) { return ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch; };
+    return std::ranges::equal(left, right, {}, fold, fold);
+}
+
+inline std::filesystem::path player_child(const std::filesystem::path& folder, std::string_view name) {
+    namespace fs = std::filesystem;
+    std::error_code error;
+    if (folder.empty()) return {};
+    const auto exact = folder / name;
+    if (fs::exists(exact, error)) return exact;
+    for (fs::directory_iterator item(folder, fs::directory_options::skip_permission_denied, error);
+         !error && item != fs::directory_iterator(); item.increment(error)) {
+        const auto candidate = item->path().filename().u8string();
+        if (player_name_equal({reinterpret_cast<const char*>(candidate.data()), candidate.size()}, name))
+            return item->path();
+    }
+    return {};
+}
+
 // A host can probe candidate files without attaching game-specific names to discovery.
 template<class Accept>
 bool find_player_file(const std::filesystem::path& directory, bool recursive,

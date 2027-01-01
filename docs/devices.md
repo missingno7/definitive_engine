@@ -30,26 +30,36 @@ the Android SDK and JDK tools directly with locally supplied dependencies.
 
 ```text
 python engine/tools/package.py apk GAME/android/package.json --sdl SDL3-devel-3.4.16-android.zip
-python engine/tools/package.py desktop GAME/android/package.json --sdl-dir SDL_PREFIX/lib/cmake/SDL3 --sdl-license SDL_PREFIX/share/licenses/SDL3/LICENSE.txt
+python engine/tools/package.py desktop GAME/android/package.json --sdl-archive SDL3_TAR --ttf-archive TTF_TAR --freetype-archive FREETYPE_TAR --sdl SDL3_AAR --ttf-source TTF_SOURCE --smoke-data ORIGINAL_GAME
+python engine/tools/package.py desktop-all --sdl-archive SDL3_TAR --ttf-archive TTF_TAR --freetype-archive FREETYPE_TAR --sdl SDL3_AAR --ttf-source TTF_SOURCE --fixtures ORIGINALS_JSON
 python engine/tools/package.py import-test GAME/android/package.json --test-source PLAYER_FILE_OR_DIRECTORY
 ```
 
-Artifacts go to each game's ignored `build-device` directory. Install the
+The Windows command builds clean exports of the game and engine HEAD commits.
+Use `--revision` and `--engine-revision` to select other commits. The fixtures
+JSON maps all eight checkout names to original file or folder paths.
+The tests need an interactive Windows desktop and permission to set the ACL
+of a scratch data folder.
+
+After verification, the packager replaces the game's ignored `latest/`
+directory with the executable, APK where applicable, `LICENSES.txt` and
+`VERSION.txt`. The ZIP in `build-device/` contains the same files.
+A failed build leaves the previous `latest/` in place.
+
+Standalone APKs go to each game's ignored `build-device` directory. Install the
 `.debug` APK with `adb install -r APK`. Extract a Windows archive before
 running its executable. Each game's Android README describes its player files.
 Use `--abi` repeatedly to select multiple Android ABIs.
 
-- Pass `--ttf-source` to build Vlak or Overkill. Use SDL_ttf 3.2.2 with
-  FreeType VER-2-13-2-SDL unpacked into `external/freetype`. For Windows, also
-  pass `--ttf-dir` pointing to the SDL_ttf SDK's `bin` directory.
+- For Android games that use SDL_ttf, pass `--ttf-source` with SDL_ttf 3.2.2 and
+  FreeType VER-2-13-2-SDL unpacked into `external/freetype`.
 - UGH! imports the player's DOS `UGH.EXE`. A valid `ugh.res` from an earlier
   Android installation can still be opened.
 - For the Pre2 tablet build, pass `--application-id org.missingno7.pre2engine`.
   This defaults to ARMv7. For either Pre2 application ID, `--ttf-source`
   enables the existing statically linked SDL_ttf option.
-- Pass `--smoke-data` to run a Windows client from an extracted copy using SDL's
-  dummy drivers. Aladdin's platform smoke uses `--smoke` without a player file.
-  For Overkill, point smoke at the original `OVERKILL` file or its folder.
+- Pass the original file or folder with `--smoke-data`. The packager copies it
+  into scratch player folders for the startup checks.
 
 The base application ID requires `--update-from PREVIOUS.apk` and either
 `--signing-properties RELEASE.properties` or `--legacy-debug-keystore KEYSTORE`.
@@ -58,20 +68,19 @@ APK only after the signing certificate matches. Keep the existing key and
 properties outside version control. Test APKs use a separate key by default.
 
 The Android package admits only compiled launcher resources, DEX, named ELF
-libraries, the selected font and licence material. The desktop ZIP admits
-the named CMake outputs, dependency libraries, tools and notices. Both
+libraries, the selected font and licence material. Both
 check each entry's name and content against the game's player-file identities
 and check the finished archive. Neither package accepts a data directory.
 
 Pre2's Windows and Linux release scripts still supply their GitHub workflows.
 The portable, macOS, web, Vita and Switch jobs retain their existing entry points.
 
-Run each APK or desktop package command a second time in the same build
+Run the APK package command a second time in the same build
 directory. Reserve `--clean` for the first pass. The second pass exercises
 the native cache and the APK dependency check for each ABI.
 
 The APK includes `assets/licenses/PACKAGE-LICENSES.txt`. The Windows ZIP
-includes `licenses/PACKAGE-LICENSES.txt` under its game directory. The lists
+includes the licence and corresponding source texts in `LICENSES.txt`. The lists
 come from the game description and the actual staged files. Each shipped
 native library must have a listed component and its licence text. The
 stage packager can write the inventory alongside the legacy Pre2 releases.
@@ -88,7 +97,7 @@ The published pin keeps the original package entries and notices.
 | Pre2 public, ARM64 | SDL3, main | Includes the game licence, third-party notices, SDL3 licence, engine licence and engine notice. The archived public ARMv7 APK used for comparison had no files under `assets/`. |
 | Pre2 tablet build, ARMv7 | SDL3, main | Keeps the font and OFL. FreeType and SDL_ttf notices move to `assets/licenses`. Adds SDL3, engine and game licences and the game notices. SDL_ttf remains statically linked. |
 
-Across all five Windows ZIPs, the SDL DLL is beside the executable and the
+In the earlier Windows ZIPs, the SDL DLL was beside the executable and the
 common texts are under `licenses/`, with the engine notice at the archive's
 application root. Vlak and Overkill also include SDL_ttf and the Barlow font.
 UGH! and Overkill include the separate OPL3 DLL and its complete rebuild inputs.

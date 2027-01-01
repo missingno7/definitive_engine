@@ -6,6 +6,9 @@
 #include <definitive/sdl_touch_metrics.hpp>
 #include <map>
 #include <stdexcept>
+#ifdef DEF_PLAYER_EMBED_FONT
+#include <definitive/windows_resource.hpp>
+#endif
 
 namespace def::sdl {
 void Overlay::debug(const Diagnostics& stats) {
@@ -42,6 +45,17 @@ struct Overlay::Cache {
     std::map<int, std::unique_ptr<TTF_Font, decltype(&TTF_CloseFont)>> fonts;
     std::map<std::pair<int, std::string>, std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)>> labels;
 
+    TTF_Font* open_font(int size) const {
+#ifdef DEF_PLAYER_EMBED_FONT
+        if (path.empty()) {
+            const auto font = windows::resource(109);
+            require(!font.empty());
+            return TTF_OpenFontIO(SDL_IOFromConstMem(font.data(), font.size()), true, float(size));
+        }
+#endif
+        return TTF_OpenFont(path.c_str(), float(size));
+    }
+
     SDL_Texture* label(SDL_Renderer* renderer, int size, std::string_view str) {
         auto key = std::pair{size, std::string(str)};
         if (auto it = labels.find(key); it != labels.end())
@@ -51,7 +65,7 @@ struct Overlay::Cache {
         if (!fonts.contains(size)) {
             if (fonts.size() >= 12)
                 fonts.clear();
-            fonts.emplace(size, own<TTF_CloseFont>(TTF_OpenFont(path.c_str(), float(size))));
+            fonts.emplace(size, own<TTF_CloseFont>(open_font(size)));
         }
         auto surface = own<SDL_DestroySurface>(
             TTF_RenderText_Blended(fonts.at(size).get(), str.data(), str.size(), {255, 255, 255, 255}));
@@ -61,6 +75,7 @@ struct Overlay::Cache {
 };
 Overlay::Overlay(SDL_Renderer* renderer, std::string path)
     : renderer_(renderer), cache_(std::make_unique<Cache>()) {
+#ifndef DEF_PLAYER_EMBED_FONT
     if (path.empty()) {
 #ifdef SDL_PLATFORM_ANDROID
         path = "BarlowCondensed-SemiBold.ttf"; // SDL reads packaged assets by relative path.
@@ -70,6 +85,7 @@ Overlay::Overlay(SDL_Renderer* renderer, std::string path)
         path = std::string(base) + "BarlowCondensed-SemiBold.ttf";
 #endif
     }
+#endif
     cache_->path = std::move(path);
     update();
 }

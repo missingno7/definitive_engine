@@ -3,6 +3,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/Runtime.cmake")
 # Opt in per executable. The headless library does not discover SDL or fonts.
 function(def_overlay target)
     find_package(SDL3 3.2 CONFIG REQUIRED)
+    def_windows_player_ttf()
     if(ANDROID AND TTF_SOURCE AND NOT TARGET SDL3_ttf::SDL3_ttf)
         # Use the client's shared/static selection for its Android package.
         set(SDLTTF_VENDORED ON CACHE BOOL "")
@@ -17,6 +18,10 @@ function(def_overlay target)
     set(root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/..")
     target_sources(${target} PRIVATE "${root}/src/sdl_overlay.cpp")
     target_link_libraries(${target} PRIVATE def::engine SDL3::SDL3 SDL3_ttf::SDL3_ttf)
+    if(DEF_WINDOWS_PLAYER)
+        target_compile_definitions(${target} PRIVATE DEF_PLAYER_EMBED_FONT)
+        return()
+    endif()
     set(resources "${root}/assets/fonts/BarlowCondensed-SemiBold.ttf" "${root}/assets/fonts/OFL.txt"
                   "${root}/NOTICE.txt")
     if(WIN32)

@@ -2,8 +2,11 @@
 
 #include "sdl_paths.hpp"
 #include "settings_file.hpp"
+#include "player_files.hpp"
 #include <atomic>
 #include <exception>
+#include <stdexcept>
+#include <string_view>
 
 namespace def::sdl {
 namespace detail {
@@ -34,7 +37,8 @@ struct FolderVideo {
 // Remember the chosen directory so file-based clients can run admission again.
 template<class Admit>
 std::filesystem::path recover_data_folder(const char* title, std::string problem,
-                                          const std::filesystem::path& preferences, Admit admit) {
+                                          const std::filesystem::path& preferences, Admit admit,
+                                          bool show_dialog = true) {
 #if !defined(__ANDROID__) && !defined(__vita__) && !defined(__SWITCH__)
     const auto remembered = preferences.empty() ? preferences : preferences / "game-folder.txt";
     if (!remembered.empty()) {
@@ -47,7 +51,7 @@ std::filesystem::path recover_data_folder(const char* title, std::string problem
             }
         }
     }
-    if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) return {};
+    if (!show_dialog || !SDL_InitSubSystem(SDL_INIT_VIDEO)) return {};
     const detail::FolderVideo video;
     const char* driver = SDL_GetCurrentVideoDriver();
     if (!driver || SDL_strcmp(driver, "dummy") == 0 || SDL_strcmp(driver, "offscreen") == 0) return {};
@@ -80,7 +84,41 @@ std::filesystem::path recover_data_folder(const char* title, std::string problem
     static_cast<void>(problem);
     static_cast<void>(preferences);
     static_cast<void>(admit);
+    static_cast<void>(show_dialog);
     return {};
 #endif
+}
+
+// Admission may return a path to a file or directory and retain loaded data.
+template<class Admit>
+std::filesystem::path player_data(const char* title, std::string_view required,
+                                  const std::filesystem::path& selection,
+                                  const std::filesystem::path& preferences, bool show_dialog,
+                                  Admit admit, const std::filesystem::path& previous = {}) {
+    const auto message = "Choose a folder containing a valid copy of " + std::string(required) + ".";
+    const auto probe = [&](const std::filesystem::path& path) {
+        try {
+            if (auto result = admit(path); !result.empty()) return result;
+        } catch (const std::exception&) {
+        }
+        return std::filesystem::path{};
+    };
+    if (!selection.empty()) {
+        if (auto result = probe(selection); !result.empty()) return result;
+        if (show_dialog) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, message.c_str(), nullptr);
+        return {};
+    }
+    if (const auto base = base_path(); !base.empty()) {
+        if (auto result = probe(base); !result.empty()) return result;
+        for (const auto* name : {"game_data", "gamedata", "data"})
+            if (auto candidate = player_child(base, name); !candidate.empty())
+                if (auto result = probe(candidate); !result.empty()) return result;
+    }
+    if (!previous.empty())
+        if (auto result = probe(previous); !result.empty()) return result;
+    return recover_data_folder(title, message, preferences, [&](const auto& folder) {
+        if (auto result = probe(folder); !result.empty()) return result;
+        throw std::runtime_error(message);
+    }, show_dialog);
 }
 } // namespace def::sdl

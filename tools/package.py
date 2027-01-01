@@ -1,6 +1,8 @@
 """Build data-free Android APKs and Windows desktop ZIPs from a game description."""
 
 import argparse
+import copy
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -179,19 +181,20 @@ def manifest(cfg, apk_id, debug, output):
 
 
 def licenses(cfg, ttf, sdl_license):
-    files = {"licenses/SDL3.txt": sdl_license, "licenses/Definitive-Engine.txt": ENGINE / "LICENSE"}
-    files["NOTICE.txt"] = ENGINE / "NOTICE.txt"
+    engine = cfg.get("engine", ENGINE)
+    files = {"licenses/SDL3.txt": sdl_license, "licenses/Definitive-Engine.txt": engine / "LICENSE"}
+    files["NOTICE.txt"] = engine / "NOTICE.txt"
     for name in cfg.get("notices", []):
         files["licenses/" + Path(name).name] = source(cfg["root"], name)
     if "licence" in cfg:
         name = cfg["licence"]["notice"]
         files["licenses/" + Path(name).name] = source(cfg["root"], name)
     if ttf:
-        files.update(entries(ENGINE / "assets/fonts", ("BarlowCondensed-SemiBold.ttf", "OFL.txt")))
+        files.update(entries(engine / "assets/fonts", ("BarlowCondensed-SemiBold.ttf", "OFL.txt")))
         files["licenses/SDL_ttf.txt"] = ttf / "LICENSE.txt"
         files["licenses/FTL.txt"] = ttf / "external/freetype/docs/FTL.TXT"
-    if CHIP in cfg["android"].get("libraries", []):
-        folder = ENGINE / "third_party/nuked-opl3"
+    if CHIP in cfg.get("android", {}).get("libraries", []):
+        folder = engine / "third_party/nuked-opl3"
         for name in ("CMakeLists.txt", "README.md", "LICENSE", "chip.c", "chip.h", "opl3.c", "opl3.h"):
             files["licenses/nuked-opl3/" + name] = folder / name
     return files
@@ -322,6 +325,7 @@ def inspect_entry(name, path, cfg):
     specs = import_specs(cfg["import"])
     data_names = {PurePosixPath(spec[0]).name.casefold() for spec in specs}
     data_names.update(item.casefold() for item in cfg.get("private_files", []))
+    data_names.update(item.casefold() for item in cfg.get("desktop", {}).get("original_names", []))
     if any(part.casefold() in data_names for part in PurePosixPath(name).parts):
         raise ValueError(f"Game data in package: {name}")
     size = path.stat().st_size
@@ -336,6 +340,11 @@ def inspect_entry(name, path, cfg):
             raise ValueError(f"Renamed game data in package: {name}")
     if identities and digest(path) in identities:
         raise ValueError(f"Renamed game data in package: {name}")
+
+
+def check_release_data(cfg):
+    if components := cfg.get("bundled_original"):
+        raise ValueError("The build still embeds original game data from " + ", ".join(components))
 
 
 def write_entries(archive, files, cfg, prefix=""):
@@ -379,6 +388,7 @@ def staged_licence_report(cfg, files, extra):
 
 
 def staged_archive(cfg, args, build):
+    check_release_data(cfg)
     root = args.stage
     layouts = cfg.get("release_layouts", {})
     if not root or args.layout not in layouts:
@@ -455,28 +465,24 @@ def staged_archive(cfg, args, build):
         archive.replace(output)
 
 
-def native_build(cfg, args, work, cmake, sdl, ttf, abi=None):
-    options = cfg["android" if abi else "desktop"]
+def native_build(cfg, args, work, cmake, sdl, ttf, abi):
+    options = cfg["android"]
     lto = options.get("lto", True)
     generator = "MinGW Makefiles" if os.name == "nt" else "Ninja"
     configure = [cmake, "-S", cfg["root"], "-B", work, "-G", generator, "-DCMAKE_BUILD_TYPE=Release",
                  f"-DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE={'ON' if lto else 'OFF'}",
-                 "-DBUILD_TESTING=OFF", f"-DDEF_ENGINE={ENGINE.as_posix()}",
+                 "-DBUILD_TESTING=OFF", f"-DDEF_ENGINE={cfg.get('engine', ENGINE).as_posix()}",
                  f"-DPython3_EXECUTABLE={Path(sys.executable).as_posix()}", f"-DSDL3_DIR={sdl.as_posix()}"]
-    if abi:
-        ndk = args.sdk / "ndk" / options["ndk"]
-        configure.extend([f"-DANDROID_ABI={abi}", f"-DANDROID_PLATFORM=android-{options.get('min_sdk', 21)}",
-                          f"-DCMAKE_TOOLCHAIN_FILE={(ndk / 'build/cmake/android.toolchain.cmake').as_posix()}",
-                          "-DANDROID_STL=c++_static", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"])
-        configure.append(f"-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=-Wl,--thinlto-jobs={args.jobs}")
-        if generator == "Ninja":
-            configure.append(f"-DCMAKE_MAKE_PROGRAM={binary(cmake.parent, 'ninja').as_posix()}")
-    if abi:
-        configure.append(f"-DTTF_SOURCE={ttf.as_posix() if ttf else ''}")
-        if options.get("ttf_option"):
-            configure.append(f"-D{options['ttf_option']}={'ON' if ttf else 'OFF'}")
-    if ttf and not abi:
-        configure.append(f"-DSDL3_ttf_DIR={(args.ttf_dir.parent / 'lib/cmake/SDL3_ttf').as_posix()}")
+    ndk = args.sdk / "ndk" / options["ndk"]
+    configure.extend([f"-DANDROID_ABI={abi}", f"-DANDROID_PLATFORM=android-{options.get('min_sdk', 21)}",
+                      f"-DCMAKE_TOOLCHAIN_FILE={(ndk / 'build/cmake/android.toolchain.cmake').as_posix()}",
+                      "-DANDROID_STL=c++_static", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
+                      f"-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=-Wl,--thinlto-jobs={args.jobs}",
+                      f"-DTTF_SOURCE={ttf.as_posix() if ttf else ''}"])
+    if generator == "Ninja":
+        configure.append(f"-DCMAKE_MAKE_PROGRAM={binary(cmake.parent, 'ninja').as_posix()}")
+    if options.get("ttf_option"):
+        configure.append(f"-D{options['ttf_option']}={'ON' if ttf else 'OFF'}")
     if cfg.get("build_headers"):
         if not args.headers:
             raise ValueError("Pass --headers with the generated resource interface directory")
@@ -490,10 +496,6 @@ def native_build(cfg, args, work, cmake, sdl, ttf, abi=None):
             store_bytes(destination / name, interface)
         configure.append(f"-D{cfg['build_headers']['option']}={destination.as_posix()}")
     configure.extend("-D" + option for option in options.get("cmake_options", []))
-    if not abi and os.name == "nt":
-        # MinGW's parallel LTO wrapper can start an MSYS shell. Use a single link worker.
-        flag = "-flto=1" if lto else ""
-        configure.extend([f"-DCMAKE_EXE_LINKER_FLAGS_RELEASE={flag}", f"-DCMAKE_SHARED_LINKER_FLAGS_RELEASE={flag}"])
     run(*configure)
     clean = ["--clean-first"] if args.clean else []
     run(cmake, "--build", work, "--parallel", args.jobs, *clean, "--target", options["target"])
@@ -577,7 +579,8 @@ def signing(args, java, build):
     return key, "androiddebugkey", "android", "android"
 
 
-def apk(cfg, args, build):
+def apk(cfg, args, build, key_directory=None):
+    check_release_data(cfg)
     android = cfg["android"]
     debug = args.update_from is None
     if not debug and android.get("debug_only"):
@@ -612,7 +615,7 @@ def apk(cfg, args, build):
         if identity != apk_id or version > cfg["code"]:
             raise ValueError("Update APK reference has a different application ID or a newer version code")
         previous = certificates(signer, args.update_from)
-    key, alias, store_pass, key_pass = signing(args, java, build)
+    key, alias, store_pass, key_pass = signing(args, java, key_directory or build)
     sign_env = dict(os.environ, DEFINITIVE_STORE_PASSWORD=store_pass, DEFINITIVE_KEY_PASSWORD=key_pass)
     output = build / f"{apk_id}-{cfg['version']}-{'_'.join(abis)}.apk"
     with tempfile.TemporaryDirectory(dir=build) as temp:
@@ -640,7 +643,7 @@ def apk(cfg, args, build):
         dex.mkdir()
         own_java = [source(cfg["root"], name) for name in android.get("java", [])]
         run(javac, "--release", "8", "-Xlint:-options", "-cp", os.pathsep.join(map(str, (platform, jar))), "-d", classes,
-            *sorted((ENGINE / "android/src").rglob("*.java")), generated, *own_java)
+            *sorted((cfg.get("engine", ENGINE) / "android/src").rglob("*.java")), generated, *own_java)
         run(java, "-cp", tools / "lib/d8.jar", "com.android.tools.r8.D8", "--min-api", android.get("min_sdk", 21),
             "--lib", platform, "--output", dex, jar, *sorted(classes.rglob("*.class")))
         files["classes.dex"] = dex / "classes.dex"
@@ -671,109 +674,197 @@ def apk(cfg, args, build):
         verify_zip(signed, expected, signed=True)
         signed.replace(output)
     print(output)
+    return output
 
 
-def authored_pack(options, directory):
-    manifest = source(directory, "pack.json")
-    if manifest.is_symlink() or not manifest.is_file():
-        raise ValueError("The authored pack needs a regular pack.json")
-    pack = json.loads(manifest.read_text(encoding="utf-8-sig"))
-    if pack.get("containsOriginalArt") is not False:
-        raise ValueError("Only authored packs with containsOriginalArt set to false can ship")
-    if pack.get("version") != 1 or pack.get("game") != options["game"] or not pack.get("items"):
-        raise ValueError("Wrong authored pack game or format, or empty pack")
+def export_commit(repo, revision, target):
+    commit = run("git", "-C", repo, "rev-parse", "--verify", revision + "^{commit}", capture=True).strip()
+    target.mkdir()
+    with tempfile.TemporaryFile(dir=target.parent) as stream:
+        subprocess.run(["git", "-C", repo, "archive", commit], check=True, stdout=stream)
+        stream.seek(0)
+        with tarfile.open(fileobj=stream) as archive:
+            for entry in archive:
+                path = source(target, entry.name)
+                if entry.isdir():
+                    path.mkdir(parents=True, exist_ok=True)
+                elif entry.isfile():
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    with archive.extractfile(entry) as data, path.open("wb") as out:
+                        shutil.copyfileobj(data, out)
+                else:
+                    raise ValueError(f"Unexpected commit entry {entry.name}")
+    return commit
 
-    media = set()
-    for item in pack["items"].values():
-        for layer in (item, *item.get("variants", {}).values()):
-            name = layer["file"]
-            path = source(directory, name)
-            if not name.startswith("media/") or path.suffix.lower() != ".png":
-                raise ValueError(f"Expected authored PNG media: {name}")
-            resolved = path.resolve(strict=True)
-            if resolved != path or not resolved.is_relative_to(directory):
-                raise ValueError(f"Linked authored pack media: {name}")
-            with path.open("rb") as stream:
-                if stream.read(8) != b"\x89PNG\r\n\x1a\n":
-                    raise ValueError(f"Invalid PNG media: {name}")
-            media.add(name)
-    actual = {path.relative_to(directory).as_posix() for path in directory.rglob("*")
-              if path.is_file() or path.is_symlink()}
-    if actual != media | {"pack.json"}:
-        raise ValueError("The authored pack has unlisted files")
-    return {options["prefix"] + "/" + name: source(directory, name) for name in sorted(actual)}
+
+def check_windows_exe(path):
+    if os.name != "nt":
+        raise ValueError("Windows player verification needs Windows")
+    objdump = shutil.which("objdump") or shutil.which("llvm-objdump")
+    if not objdump:
+        raise ValueError("Put a PE-capable objdump on PATH")
+    report = run(objdump, "-p", path, capture=True)
+    if not re.search(r"^Subsystem\s+0*2\b", report, re.MULTILINE):
+        raise ValueError(f"{path.name} is not a GUI executable")
+    system = Path(os.environ["SystemRoot"]) / "System32"
+    libraries = re.findall(r"DLL Name:\s*(\S+)", report)
+    if not libraries:
+        raise ValueError("Could not read the game's DLL imports")
+    for library in libraries:
+        name = library.lower()
+        if name.startswith(("libgcc", "libstdc++", "libwinpthread", "msvcp", "vcruntime", "sdl3")) or (
+                not name.startswith(("api-ms-win-", "ext-ms-win-")) and not (system / library).is_file()):
+            raise ValueError(f"{path.name} imports non-system DLL {library}")
+    return libraries
+
+
+def verify_player_folder(cfg, args, executable, scratch):
+    from windows_player_test import verify_starts
+    if not args.smoke_data or not args.smoke_data.exists():
+        raise ValueError("Pass --smoke-data with the original file or folder")
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch) as work:
+        verify_starts(executable, args.smoke_data, Path(work), cfg["desktop"])
+
+
+def verify_original_bytes(cfg, fixture, executable, apk_path):
+    sizes = {size for _, *ids in cfg["import"]["files"] for size, _ in ids}
+    names = {name.casefold() for name in cfg["desktop"]["original_names"]}
+    payloads = [(executable.name, executable.read_bytes())]
+    if apk_path:
+        with ZipFile(apk_path) as archive:
+            payloads.extend((name, archive.read(name)) for name in archive.namelist()
+                            if name.startswith(("lib/", "assets/")) and not name.endswith("/"))
+    limit = max(len(payload) for _, payload in payloads)
+    paths = fixture.rglob("*") if fixture.is_dir() else (fixture,)
+    for path in paths:
+        if not path.is_file():
+            continue
+        size = path.stat().st_size
+        if not 24 <= size <= limit or (size not in sizes and path.name.casefold() not in names):
+            continue
+        original = path.read_bytes()
+        if len(set(original)) < 8:
+            continue
+        for name, payload in payloads:
+            if original in payload:
+                raise ValueError(f"{name} contains the original {path.name}")
+
+
+def replace_latest(staged, output, backup):
+    if output.is_symlink() or (output.exists() and not output.is_dir()):
+        raise ValueError("latest must be a regular directory")
+    if output.exists():
+        output.rename(backup)
+    try:
+        staged.rename(output)
+    except OSError:
+        if backup.exists():
+            backup.rename(output)
+        raise
 
 
 def desktop(cfg, args, build):
-    options = cfg["desktop"]
-    hd = {}
-    if args.hd_pack:
-        if "authored_pack" not in options:
-            raise ValueError("This game has no authored pack description")
-        pack_options = options["authored_pack"]
-        hd = authored_pack(pack_options, args.hd_pack)
-        launcher = pack_options["launcher"]
-        hd[Path(launcher).name] = source(cfg["root"], launcher)
-    if not args.sdl_dir or not args.sdl_license:
-        raise ValueError("Pass --sdl-dir and --sdl-license for the Windows SDL SDK")
-    ttf = args.ttf_source if options.get("ttf") else None
-    if options.get("ttf") and (not ttf or not args.ttf_dir):
-        raise ValueError("Pass --ttf-source for the notices and --ttf-dir for the Windows SDL_ttf SDK")
+    if not all((args.sdl_archive, args.ttf_archive, args.freetype_archive)):
+        raise ValueError("Pass --sdl-archive, --ttf-archive and --freetype-archive with the pinned sources")
+    if not args.smoke_data or not args.smoke_data.exists():
+        raise ValueError("Pass --smoke-data with the original file or folder")
+    repo = cfg["root"]
     if not args.cmake and not args.sdk:
-        raise ValueError("CMake is missing from PATH. Pass --cmake or --sdk.")
+        raise ValueError("Pass --cmake with the path to CMake")
     cmake = args.cmake or binary(args.sdk / "cmake/3.30.4/bin", "cmake")
-    native = build / "windows"
-    native_build(cfg, args, native, cmake, args.sdl_dir, ttf)
-    files = licenses(cfg, ttf, args.sdl_license)
-    files.update(hd)
-    files.update(entries(cfg["root"], options.get("files", [])))
-    for name, path in options.get("staged_files", {}).items():
-        files[name] = source(cfg["root"], path)
-    for name, path in options["binaries"].items():
-        files[name] = source(native, path)
-    if ttf:
-        files["SDL3_ttf.dll"] = args.ttf_dir / "SDL3_ttf.dll"
-    files["SDL3.dll"] = args.sdl_dir.parents[2] / "bin/SDL3.dll"
-    gcc = shutil.which("gcc")
-    if not gcc:
-        raise ValueError("Put the MinGW compiler on PATH for its runtime licences")
-    notice_root = Path(gcc).parent.parent / "share/licenses"
-    runtime_notices = ["gcc-libs/COPYING.RUNTIME", "gcc-libs/COPYING3", "crt/COPYING.MinGW-w64-runtime.txt"]
-    if ttf:
-        runtime_notices.append("harfbuzz/COPYING")
-    for name in runtime_notices:
-        files["licenses/" + name] = source(notice_root, name)
-    folder = options["folder"]
-    stem = options.get("archive", folder)
-    output = build / f"{stem}-{cfg['version']}-windows-x64.zip"
     with tempfile.TemporaryDirectory(dir=build) as temp:
         work = Path(temp)
-        archive = work / output.name
-        licence_manifest(cfg, files, work, ttf)
-        strip = shutil.which("strip")
-        if strip is None:
-            raise ValueError("Put the MinGW strip tool on PATH")
-        for name in files:
-            if Path(name).suffix.lower() in (".exe", ".dll"):
-                inspect_entry(name, files[name], cfg)
-                files[name] = stripped_binary(files[name], strip, work / "player" / name)
-        with ZipFile(archive, "w") as z:
-            write_entries(z, files, cfg, folder + "/")
-        verify_zip(archive, {folder + "/" + name for name in files})
-        if args.smoke or args.smoke_data:
-            with ZipFile(archive) as z:
-                z.extractall(work)
-            env = dict(os.environ, SDL_VIDEO_DRIVER="dummy", SDL_AUDIO_DRIVER="dummy", SDL_RENDER_DRIVER="software",
-                       DEFINITIVE_PREFS_DIR=str(work / "preferences"))
-            if not args.smoke_data and any("{data}" in value for value in options["smoke"]):
-                raise ValueError("This smoke run needs --smoke-data with the player's files")
-            smoke = [value.replace("{data}", str(args.smoke_data)) for value in options["smoke"]]
-            run(work / folder / options["exe"], *smoke, cwd=work / folder, env=env, timeout=60)
-            print("Extracted client passed with SDL dummy video and audio.")
-        archive.replace(output)
-    if options.get("sha256"):
-        output.with_suffix(".zip.sha256").write_text(f"{digest(output)}  {output.name}\n", encoding="ascii")
-    print(output)
+        tree, engine, player, native = (work / part for part in ("game", "engine", "player", "native"))
+        commit = export_commit(repo, args.revision, tree)
+        engine_commit = export_commit(ENGINE, args.engine_revision, engine)
+        if not (engine / "cmake/WindowsPlayer.cmake").is_file():
+            raise ValueError("The engine commit does not contain the Windows player module")
+        cfg = read_game(tree / "android/package.json")
+        cfg["engine"] = engine
+        options = cfg["desktop"]
+        expected = options.get("exe", "")
+        names = options.get("original_names")
+        if not re.fullmatch(r"[a-z0-9]+_definitive\.exe", expected) or not names or any(
+                not name or source(Path(), name).name != name for name in names):
+            raise ValueError("The exported game must declare its definitive executable and original filenames")
+        check_release_data(cfg)
+        run(cmake, "-S", tree, "-B", native, "-G", args.generator, "-DCMAKE_BUILD_TYPE=Release",
+            "-DBUILD_TESTING=OFF", "-DDEF_WINDOWS_PLAYER=ON",
+            f"-DDEF_ENGINE={engine.as_posix()}",
+            f"-DDEF_SDL_ARCHIVE={args.sdl_archive.as_posix()}",
+            f"-DDEF_TTF_ARCHIVE={args.ttf_archive.as_posix()}",
+            f"-DDEF_FREETYPE_ARCHIVE={args.freetype_archive.as_posix()}",
+            f"-DDEF_PLAYER_COMMIT={commit}",
+            f"-DPython3_EXECUTABLE={Path(sys.executable).as_posix()}",
+            *("-D" + option for option in options.get("cmake_options", [])))
+        run(cmake, "--build", native, "--config", "Release", "--parallel", args.jobs, "--target", options["target"])
+        matches = list(native.rglob(expected))
+        if len(matches) != 1:
+            raise ValueError(f"Expected exactly one {expected}")
+        player.mkdir()
+        executable = player / expected
+        shutil.copyfile(matches[0], executable)
+        check_windows_exe(executable)
+        inspect_entry(expected, executable, cfg)
+        verify_player_folder(cfg, args, executable, repo / "build" / "windows-player-check")
+
+        deps = native / "_deps"
+        ttf = deps / "sdl3_ttf-src" if options.get("ttf") else None
+        notices = licenses(cfg, ttf, deps / "sdl3-src" / "LICENSE.txt")
+        notices.setdefault("OFL.txt", engine / "assets/fonts/OFL.txt")
+        gcc = shutil.which("gcc")
+        if "MinGW" in args.generator and gcc:
+            licence_root = Path(gcc).parent.parent / "share/licenses"
+            for name in ("gcc-libs/COPYING.RUNTIME", "gcc-libs/COPYING3", "crt/COPYING.MinGW-w64-runtime.txt"):
+                notices["toolchain/" + name] = licence_root / name
+        bundled = "\n\n".join(f"===== {name} =====\n{path.read_text(encoding='utf-8-sig', errors='replace')}"
+            for name, path in sorted(notices.items()) if path.suffix.lower() not in (".ttf", ".png"))
+        (player / "LICENSES.txt").write_text(bundled + "\n", encoding="utf-8")
+        (player / "VERSION.txt").write_text(
+            f"{cfg['name']} {cfg['version']}\nGame {commit}\nEngine {engine_commit}\n"
+            f"Built {datetime.now(timezone.utc).isoformat(timespec='seconds')}\n", encoding="utf-8")
+        apk_path = None
+        if cfg.get("android"):
+            android_args = copy.copy(args)
+            android_args.abi = ["arm64-v8a", "armeabi-v7a"]
+            android_build = work / "apk"
+            android_build.mkdir()
+            apk_path = apk(cfg, android_args, android_build, build)
+            shutil.copyfile(apk_path, player / executable.with_suffix(".apk").name)
+        verify_original_bytes(cfg, args.smoke_data, executable, apk_path)
+
+        files = {path.name: path for path in player.iterdir()}
+        archive = work / (executable.stem + ".zip")
+        with ZipFile(archive, "w") as zip:
+            write_entries(zip, files, cfg)
+        verify_zip(archive, files)
+        archive.replace(build / archive.name)
+        size = executable.stat().st_size
+        replace_latest(player, repo / "latest", work / "previous")
+        print(f"{repo / 'latest' / expected} ({size} bytes)")
+
+
+def desktop_all(args):
+    if not args.fixtures:
+        raise ValueError("Pass --fixtures with a JSON map of game names to original file or folder paths")
+    roots = ("overkill", "pre2", "aladdin", "dave", "ugh", "vlak", "rayman", "empires")
+    fixtures = json.loads(args.fixtures.read_text(encoding="utf-8"))
+    if set(fixtures) != set(roots):
+        raise ValueError("Supply all eight game fixtures")
+    failures = []
+    for game in roots:
+        try:
+            cfg = read_game(ENGINE.parent / game / "android/package.json")
+            game_args = copy.copy(args)
+            game_args.smoke_data = (args.fixtures.parent / fixtures[game]).resolve()
+            build = cfg["root"] / "build-device"
+            build.mkdir(exist_ok=True)
+            desktop(cfg, game_args, build)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            failures.append(f"{game}: {error}")
+    if failures:
+        raise ValueError("\n".join(failures))
 
 
 def import_test(cfg, args, build):
@@ -795,9 +886,15 @@ def import_test(cfg, args, build):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("platform", choices=("apk", "desktop", "import-test", "stage-archive"))
-    parser.add_argument("description", type=Path)
+    parser.add_argument("platform", choices=("apk", "desktop", "desktop-all", "import-test", "stage-archive"))
+    parser.add_argument("description", type=Path, nargs="?")
     parser.add_argument("--jobs", type=int, choices=range(1, 5), default=4)
+    parser.add_argument("--revision", default="HEAD")
+    parser.add_argument("--engine-revision", default="HEAD")
+    parser.add_argument("--generator", default="MinGW Makefiles")
+    parser.add_argument("--fixtures", type=lambda p: Path(p).resolve())
+    for name in ("sdl", "ttf", "freetype"):
+        parser.add_argument(f"--{name}-archive", type=lambda p: Path(p).resolve())
     parser.add_argument("--clean", action="store_true", help="Clean CMake targets before rebuilding")
     parser.add_argument("--headers", type=lambda p: Path(p).resolve())
     parser.add_argument("--ttf-source", type=lambda p: Path(p).resolve())
@@ -812,18 +909,21 @@ def main():
     keys.add_argument("--legacy-debug-keystore", type=lambda p: Path(p).resolve())
     keys.add_argument("--signing-properties", type=lambda p: Path(p).resolve())
     parser.add_argument("--cmake", type=lambda p: Path(p).resolve(), default=shutil.which("cmake"))
-    parser.add_argument("--sdl-dir", type=lambda p: Path(p).resolve())
-    parser.add_argument("--sdl-license", type=lambda p: Path(p).resolve())
-    parser.add_argument("--ttf-dir", type=lambda p: Path(p).resolve())
     parser.add_argument("--smoke-data", type=lambda p: Path(p).resolve())
-    parser.add_argument("--smoke", action="store_true", help="Run the extracted desktop program with dummy SDL drivers")
-    parser.add_argument("--hd-pack", type=lambda p: Path(p).resolve())
     parser.add_argument("--test-source", type=lambda p: Path(p).resolve())
     parser.add_argument("--stage", type=lambda p: Path(p).resolve())
     parser.add_argument("--layout")
     parser.add_argument("--out", type=lambda p: Path(p).resolve())
     parser.add_argument("--licence-list", type=lambda p: Path(p).resolve(), help="Write the staged licence inventory separately")
     args = parser.parse_args()
+    if args.platform == "desktop-all":
+        try:
+            desktop_all(args)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            parser.exit(1, f"Packaging failed: {error}\n")
+        return
+    if args.description is None:
+        parser.error("Pass a game description")
     cfg = read_game(args.description)
     if args.application_id:
         if args.application_id not in cfg.get("alternate_ids", []):

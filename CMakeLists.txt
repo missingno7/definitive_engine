@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(definitive_engine VERSION 0.1.0 LANGUAGES C CXX)
 set(CMAKE_CXX_EXTENSIONS OFF)
+include(cmake/WindowsPlayer.cmake)
 
 add_library(definitive_hash STATIC src/sha256.cpp)
 add_library(def::hash ALIAS definitive_hash)
@@ -31,7 +32,12 @@ if(DEF_BUILD_OPL3)
     set_target_properties(definitive_opl3 PROPERTIES POSITION_INDEPENDENT_CODE ON)
     target_compile_features(definitive_opl3 PUBLIC cxx_std_20)
     target_include_directories(definitive_opl3 PUBLIC include)
-    target_link_libraries(definitive_opl3 PRIVATE definitive_nuked_opl3)
+    if(DEF_WINDOWS_PLAYER)
+        target_compile_definitions(definitive_opl3 PRIVATE DEF_PLAYER_EMBED_OPL3)
+        target_include_directories(definitive_opl3 PRIVATE third_party/nuked-opl3)
+    else()
+        target_link_libraries(definitive_opl3 PRIVATE definitive_nuked_opl3)
+    endif()
 endif()
 
 # SDL is resolved in the consuming directory (including Android prefab).

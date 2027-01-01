@@ -1,3 +1,9 @@
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME Package_original_names COMMAND Python3::Interpreter -B
+        "${PROJECT_SOURCE_DIR}/tools/test_package.py")
+endif()
+
 add_executable(engine_tests tests.cpp)
 target_link_libraries(engine_tests PRIVATE fixture)
 add_test(NAME A1_headless COMMAND asset_demo --logic)
