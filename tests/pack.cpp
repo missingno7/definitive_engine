@@ -1,5 +1,6 @@
 #include <definitive/pack.hpp>
 #include <definitive/pack_terrain.hpp>
+#include <definitive/scene_text.hpp>
 #include <definitive/sound_emitter.hpp>
 #include <chrono>
 #include <fstream>
@@ -129,16 +130,21 @@ int main() try {
     root.content = def::ContentInstance{1, 1, "carried"};
     def::VisualObject hand{{11, 0}, 2, {1, 1}, {3, 5}, root.id};
     hand.owner = root.id;
+    hand.role = "native hand";
     const def::SceneSnapshot pose{0, {}, {root, hand}};
     def::CatalogAudit audit(catalog);
     def::SoundEmitter emitter;
     emitter.start(&pose, root.id);
     const auto emission = emitter.emission(2);
     audit.observe(pose, {&emission, 1});
+    emitter.start(&pose, hand.id);
+    const auto part_emission = emitter.emission(2);
+    audit.observe(pose, {&part_emission, 1});
     audit.observe({0, {}, {}});
     std::ostringstream audit_text;
     CHECK(audit.report(audit_text, scratch.dir / "route.json") == 0);
     CHECK(audit_text.str().find("cue figure -> tile/2") != std::string::npos);
+    CHECK(audit_text.str().find("cue figure/native hand -> tile/2") != std::string::npos);
     CHECK(audit_text.str().find("1/1 matched at every publication") != std::string::npos);
     std::vector<def::Color> stand_in_pixels;
     def::stand_in(catalog, pose, 64, 48, stand_in_pixels);
@@ -169,6 +175,53 @@ int main() try {
     moving.look_pending = true;
     CHECK(timing.pose(moving, def::AnimationPhase{2, .5}, {&visible, 1}));
     CHECK(!timing.pose(moving, def::AnimationPhase{2, 0.}, {&visible, 1}));
+
+    auto& ordered = catalog.objects[3];
+    ordered.name = "ordered figure";
+    ordered.effects = {{"independent blink", def::EffectKind::Blink}};
+    const def::CatalogPart rear{2, 1, 2, false, "rear"}, front{3, 5, 6, true, "front"};
+    ordered.looks.emplace(1, def::CatalogLook{"turn", def::ContentSource::script,
+        def::CatalogClip{def::Playback::Hold, {{1, {rear, front}}, {1, {front, rear}}}}});
+    def::ContentInstance turn{3, 1};
+    def::CatalogAudit order(catalog);
+    const std::array in_front{front, rear};
+    CHECK(order.pose(turn, def::AnimationPhase{1, 1.}, in_front));
+    CHECK(!order.pose(turn, def::AnimationPhase{1, 0.}, in_front));
+    CHECK(!order.pose(turn, def::AnimationPhase{1, 1.}, std::span(in_front).first(1)));
+    turn.partial_pose = true;
+    CHECK(order.pose(turn, def::AnimationPhase{1, 1.}, std::span(in_front).first(1)));
+    auto incorrect = in_front.front();
+    incorrect.role = rear.role;
+    CHECK(!order.pose(turn, def::AnimationPhase{1, 1.}, {&incorrect, 1}));
+    CHECK(!order.pose(turn, def::AnimationPhase{1, 1.}, {}));
+    root.content = turn;
+    root.content->script_site = 42;
+    root.animation = def::AnimationPhase{1, 1.};
+    hand.asset = front.item;
+    hand.position = {front.x, front.y};
+    hand.role = front.role;
+    hand.mirrored = true;
+    hand.margin_only = true;
+    hand.animation = def::AnimationPhase{2, 0.5};
+    hand.effect_phase = def::EffectPhase{def::EffectKind::Blink, 4, .75};
+    def::CatalogAudit independent(catalog);
+    independent.observe({0, {}, {root, hand}});
+    audit_text.str({});
+    CHECK(independent.report(audit_text, scratch.dir / "partial-route.json") == 0);
+    CHECK(audit_text.str().find("effect clock ordered figure/front blink normal") != std::string::npos);
+    CHECK(audit_text.str().find("part clock ordered figure/front") != std::string::npos);
+    CHECK(audit_text.str().find("margin only ordered figure/front") != std::string::npos);
+    CHECK(audit_text.str().find("script site ordered figure/42") != std::string::npos);
+    root.position.x = -20;
+    hand.position.x = 24;
+    def::stand_in(catalog, {0, {}, {root, hand}}, 64, 48, stand_in_pixels, true);
+    CHECK(stand_in_pixels.size() == 64 * (48 + 3 * 9)); // On-screen child and off-screen root in the legend.
+    const def::SceneText caption{"Score", "HUD", {4, 7}, 8};
+    const auto fixed = def::catalog_scene({0, {}, {}}, {&caption, 1});
+    const auto scrolling = def::catalog_scene({0, {100, 200}, {}}, {&caption, 1});
+    CHECK(scrolling.objects().front().id == fixed.objects().front().id);
+    CHECK(scrolling.objects().front().position == (def::Point2{104, 207}));
+    CHECK(scrolling.objects().front().role == "HUD");
 
     def::PackCatalog large("large");
     for (unsigned id = 1; id <= 5; ++id) {

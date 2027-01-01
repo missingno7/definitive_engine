@@ -161,6 +161,8 @@ struct ContentInstance {
     std::vector<std::pair<std::string_view, double>> parameters{};
     std::optional<VisualId> attachment{}; // observation only, never a drawing transform
     bool look_pending{}; // rules changed state before the presenter adopted its look
+    bool partial_pose{}; // only an ordered subset of the native parts was published
+    std::optional<std::uint32_t> script_site{};
 };
 
 inline Point2 extent_origin(VisualExtent extent, Point2 root, bool mirror_x, bool mirror_y) {
@@ -196,6 +198,7 @@ struct VisualObject {
     std::uint64_t authored{}; // optional level record, independent of render-slot lifetime
     bool mirrored{};
     std::optional<ContentInstance> content{};
+    bool margin_only{}; // a separate aperture in the native presenter
     VisualId visual_owner() const { return owner.value_or(id); }
 };
 

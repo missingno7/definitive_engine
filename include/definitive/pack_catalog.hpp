@@ -14,8 +14,9 @@ namespace def {
 
 struct CatalogPart {
     std::uint64_t item{};
-    double x{}, y{};
+    double x{}, y{}; // Top-left of the drawn part, relative to the pose root.
     bool flipped{};
+    std::string_view role{};
     bool operator==(const CatalogPart&) const = default;
 };
 
@@ -74,6 +75,12 @@ struct CatalogRelation {
     ContentSource source = ContentSource::rule;
 };
 
+struct CatalogEffect {
+    std::string name;
+    EffectKind kind;
+    ContentSource source = ContentSource::rule;
+};
+
 struct CatalogObject {
     std::string name;
     ContentSource source = ContentSource::table;
@@ -81,6 +88,7 @@ struct CatalogObject {
     std::vector<CatalogState> states;
     std::map<std::string, Point2> anchors;
     std::vector<CatalogRelation> relations;
+    std::vector<CatalogEffect> effects{};
 };
 
 struct CatalogView {
@@ -97,6 +105,7 @@ struct CatalogPose {
 };
 struct SceneText;
 
+// Text origins are in the viewport. The extra visual uses the snapshot's coordinates.
 SceneSnapshot catalog_scene(const SceneSnapshot&, std::span<const SceneText>,
                             std::optional<VisualObject> extra = {});
 

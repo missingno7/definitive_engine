@@ -18,7 +18,11 @@ keys usable.
    Carry its selected asset, real state, current animation phase or driver,
    direction and position in the existing scene publication. Use native
    offsets to verify parts before projection. Publish creator and attachment
-   only when the game knows them. Keep the original positions and draw order.
+   only when the game knows them. A child can carry its own animation phase.
+   An effect phase can run alongside that animation on the same node.
+   Keep the part order of each authored pose. Mark an ordered subset only
+   where the native publication omits parts. Margin-only draws, apertures,
+   priority between objects and edge pixels belong to the native scene.
 4. Route existing sound starts to `CatalogAudit::observe` as `SoundEmission`
    records. An unattributed cue can stay unplaced. Record scripted departures,
    fades and early exits through the same scene. Add facts the tables say and

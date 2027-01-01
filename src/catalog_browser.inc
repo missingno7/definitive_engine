@@ -59,7 +59,9 @@ function visible() {
     const last = first + Math.ceil(list.clientHeight / rowHeight) + 1;
     rows.style.transform = 'translateY(' + first * rowHeight + 'px)';
     rows.replaceChildren(...matches.slice(first, last).map(entry => {
-        const button = make('button', entry.folder ? '▸ ' + leaf(entry.folder.slice(0, -1)) : entry.record.name);
+        const label = entry.type === 'Objects' && !entry.folder ? contextualName(entry.record.name) : entry.record?.name;
+        const button = make('button', entry.folder ? '▸ ' + leaf(entry.folder.slice(0, -1)) : label);
+        if (!entry.folder) button.title = entry.record.name;
         if (entry === selected) button.setAttribute('aria-current', 'true');
         button.onclick = () => {
             if (entry.folder) { prefix = entry.folder; refresh(); }
@@ -80,6 +82,18 @@ function showImage(file) {
     image.alt = '';
     image.src = file;
     $('visual').append(image);
+}
+function contextualName(name, look) {
+    const qualifier = /^(primary|alternate|land|water)$/;
+    const path = name.split('/');
+    if (look) {
+        if (!qualifier.test(look)) return look;
+        if (qualifier.test(path.at(-1))) path.pop();
+        path.push(look);
+    }
+    if (path.length < 2 || !qualifier.test(path.at(-1))) return look || name;
+    const count = /^(one|two|three)$/.test(path.at(-2)) ? 3 : 2;
+    return path.slice(-count).join(' ').replaceAll('-', ' ');
 }
 function canvas() {
     const node = make('canvas');
@@ -112,8 +126,8 @@ function play(frames, token, loop = true, stepMs = 100, anchors = []) {
         let loX = 0, loY = 0, hiX = 1, hiY = 1;
         for (const [id, x, y] of parts) {
             const item = catalog.items[id];
-            loX = Math.min(loX, x - item.pivot[0]); loY = Math.min(loY, y - item.pivot[1]);
-            hiX = Math.max(hiX, x - item.pivot[0] + item.width); hiY = Math.max(hiY, y - item.pivot[1] + item.height);
+            loX = Math.min(loX, x); loY = Math.min(loY, y);
+            hiX = Math.max(hiX, x + item.width); hiY = Math.max(hiY, y + item.height);
         }
         for (const [, x, y] of anchors) {
             loX = Math.min(loX, x - 2); loY = Math.min(loY, y - 2);
@@ -127,7 +141,7 @@ function play(frames, token, loop = true, stepMs = 100, anchors = []) {
             if (!image.complete || !image.naturalWidth) continue;
             const w = image.naturalWidth / item.frames;
             ctx.save();
-            ctx.translate(x - item.pivot[0] - loX + (flip ? item.width : 0), y - item.pivot[1] - loY);
+            ctx.translate(x - loX + (flip ? item.width : 0), y - loY);
             ctx.scale(flip ? -1 : 1, 1);
             ctx.drawImage(image, spriteFrame * w, 0, w, image.naturalHeight, 0, 0, item.width, item.height);
             ctx.restore();
@@ -141,7 +155,8 @@ function play(frames, token, loop = true, stepMs = 100, anchors = []) {
     }
     requestAnimationFrame(frame);
 }
-function renderObject(object) {
+)CAT"
+R"CAT(function renderObject(object) {
     if (selected.record.name !== object.name) return;
     $('info').textContent = object.source + ' definition · ' + object.looks.length + ' looks';
     const controls = $('controls'), relations = $('relations');
@@ -156,11 +171,24 @@ function renderObject(object) {
         relations.append(button);
     }
     let choose = () => {};
+    const hasFile = item => item?.file && item.frames && !item.empty;
+    const painted = ([id]) => hasFile(catalog.items[id]);
+    const clipHasArt = look => look?.frames?.some(frame => frame[1].some(painted));
+    const pictures = look => clipHasArt(look) || look.choices?.some(painted) ||
+        look.clips?.some(([, name]) => clipHasArt(object.looks.find(candidate => candidate.name === name))) ||
+        look.slots?.some(slot => slot[3].some(painted));
+    const observed = catalog.observed.filter(([label]) => label.includes(object.name));
+    const start = 'looks ' + object.name + ' -> ';
+    const observedPicture = observed.filter(([label]) => label.startsWith(start))
+        .map(([label, count]) => [names.get(label.slice(start.length))?.record, count])
+        .filter(([item]) => hasFile(item)).sort((a, b) => b[1] - a[1])[0]?.[0];
+    const declaredItem = object.states.map(state => names.get(state.item)?.record).find(hasFile);
     if (object.looks.length) {
         const picker = make('select');
         picker.setAttribute('aria-label', 'Look');
         for (const [i, look] of object.looks.entries())
-            picker.append(new Option(look.name + ' · ' + look.form + (look.seen === false ? ' · never drawn' : ''), i));
+            picker.append(new Option(contextualName(object.name, look.name) + ' · ' + look.form +
+                (look.seen === false ? ' · never drawn' : ''), i));
         const show = () => {
             const look = object.looks[picker.value], token = ++drawToken;
             $('visual').replaceChildren();
@@ -170,7 +198,11 @@ function renderObject(object) {
                 const slider = make('input');
                 const choices = look.clips || look.choices;
                 slider.type = 'range'; slider.min = 0; slider.max = choices.length - 1;
-                slider.value = 0; slider.setAttribute('aria-label', look.driver);
+                const clips = look.clips?.map(([, name]) => object.looks.find(candidate => candidate.name === name));
+                const seen = clips?.findIndex(clip => clip?.seen && clipHasArt(clip)) ?? -1;
+                const paintedChoice = clips ? clips.findIndex(clipHasArt) : look.choices.findIndex(painted);
+                slider.value = Math.max(0, seen >= 0 ? seen : paintedChoice);
+                slider.setAttribute('aria-label', look.driver);
                 controls.append(make('p', look.driver + ' · ' + look.range.join(' to ')), slider);
                 slider.oninput = () => {
                     if (look.clips) {
@@ -191,10 +223,24 @@ function renderObject(object) {
             const index = object.looks.findIndex(look => look.name === name);
             if (index >= 0) { picker.value = index; show(); }
         };
-        const seen = object.looks.findIndex(look => look.seen === true);
-        if (seen >= 0) picker.value = seen;
+        const seen = object.looks.findIndex(look => look.seen === true && pictures(look));
+        const picture = seen >= 0 ? seen : object.looks.findIndex(pictures);
+        if (picture >= 0) picker.value = picture;
         controls.append(picker); picker.onchange = show; show();
     }
+    if (!object.looks.some(pictures)) {
+        const item = observedPicture || declaredItem;
+        if (item) {
+            $('visual').replaceChildren();
+            if (item.frames > 1)
+                play(Array.from({length: item.frames}, (_, i) => [1, [[catalog.items.indexOf(item), 0, 0, 0, i]]]),
+                    ++drawToken, true, (item.periodMs || 800) / item.frames);
+            else showImage(item.file);
+            $('info').append(observedPicture ? ' · Observed item' : ' · Declared item');
+        } else $('info').append(' · No picture look declared or observed');
+    } else if (catalog.routeCoverage && !object.looks.some(look => look.seen && pictures(look)) &&
+               !observedPicture && !declaredItem?.drawn)
+        $('info').append(' · No picture look observed on these routes');
     if (object.states.length) {
         const table = make('table'), head = make('tr'), body = make('tbody');
         for (const title of ['State', 'Follows', 'Parameters']) head.append(make('th', title));
@@ -222,6 +268,7 @@ function renderObject(object) {
         relations.append(table);
     }
     for (const [name, x, y] of object.anchors) relations.append(make('p', 'Anchor · ' + name + ' · ' + x + ', ' + y));
+    for (const [name, source] of object.effects || []) relations.append(make('p', 'Effect · ' + name + ' · ' + source));
     const parts = new Set();
     for (const look of object.looks) {
         const choices = look.frames ? look.frames.flatMap(frame => frame[1]) :
@@ -234,7 +281,6 @@ function renderObject(object) {
         const p = make('p', verb + ' · ' + source + ' ');
         p.append(link(target)); relations.append(p);
     }
-    const observed = catalog.observed.filter(([label]) => label.includes(object.name));
     if (observed.length) relations.append(make('h3', 'Observed on routes'));
     for (const [label, count] of observed) {
         const arrow = label.lastIndexOf(' -> ');
@@ -251,7 +297,8 @@ function catalogObject(object) {
 function select(entry) {
     selected = entry; visible();
     const item = entry.record, token = ++drawToken;
-    $('title').textContent = item.name;
+    $('title').textContent = entry.type === 'Objects' ? contextualName(item.name) : item.name;
+    $('title').title = item.name;
     $('info').textContent = '';
     $('visual').replaceChildren(); $('controls').replaceChildren(); $('relations').replaceChildren();
     if (entry.type === 'Objects') {
