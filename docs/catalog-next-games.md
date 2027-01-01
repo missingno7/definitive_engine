@@ -87,3 +87,27 @@ lookup, so it cannot split the 39 by call site or distinguish retirement
 from a source outside the published aperture. This is a limit of cue
 attribution from those saved publications. The behaviour replay still
 matched the sound requests. [Pickup handling](../../pre2/src/game/effects_contacts.cpp#L143)
+
+### Aladdin actors that had numbered labels
+
+The Palace export listed the following nine decimal kinds. Character names
+with uncertain visual attribution keep their number. The contact handler
+supplies the behavior that can be stated independently of the picture.
+
+| Kind | Catalog label or known behavior |
+| --- | --- |
+| 10 | Sword contact goes through the enemy hit handler. Body contact hurts Aladdin. The tall swordsman identification is tentative. |
+| 12 | A sword strike replaces this actor with dust. The proposed pot-thrower identification is tentative. |
+| 13 | Body contact returns immediately. The proposed pot-thrower identification is tentative. |
+| 31 | Thin palace sword guard. It runs the sword guard's attack and recovery rules. |
+| 46 | Sword-deflectable projectile. A body hit removes it and hurts Aladdin. A sword can turn it into the deflected actor. |
+| 58 | Ruby. Collection increases the gem count and adds score. |
+| 98 | Triggered cave platform. Landing changes its motion and requests a sound. |
+| 103 | Bird platform. Landing starts its alternate animation. |
+| 116 | Landing trap platform. A downward landing in its central span starts the trap and spawns another actor. |
+
+Two other numbered actors appeared outside that export. Kind 84 is the fatal
+contact rock in the carpet route. Kind 124 shares the sword-or-hurt rule. Its
+record has appearances attributed to different dungeon creatures, so it keeps
+its number. The labels come from the contact and pickup rules and the sampled
+identities in the reconstruction's `knowledge/objects/kinds.yaml`.
