@@ -7,6 +7,7 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -118,14 +119,21 @@ final class TreeImport {
             boolean allowOther = otherEditions && !named.isEmpty();
             if ((mayMatch || !named.isEmpty()) && candidates.size() < 5) candidates.add(entry.description());
             if (!mayMatch && !allowOther) continue;
-            DataFiles.Fingerprint fingerprint;
-            try (InputStream input = entry.source.open()) {
-                fingerprint = DataFiles.fingerprint(input, null,
-                    allowOther ? Math.max(maximum, DataFiles.OTHER_LIMIT) : maximum, legacy);
-            } catch (IOException | SecurityException error) {
-                continue;
-            }
+            // Files without places of saved progress share one reading.
+            Map<long[], DataFiles.Fingerprint> read = new IdentityHashMap<>();
             for (DataFiles.Spec spec : required) {
+                if (spec.saved.length != 0 && entry.size >= 0 && !spec.hasSize(entry.size) && !named.containsKey(spec))
+                    continue;
+                DataFiles.Fingerprint fingerprint = read.get(spec.saved);
+                if (fingerprint == null) {
+                    try (InputStream input = entry.source.open()) {
+                        fingerprint = DataFiles.fingerprint(input, null,
+                            allowOther ? Math.max(maximum, DataFiles.OTHER_LIMIT) : maximum, legacy, spec.saved);
+                    } catch (IOException | SecurityException error) {
+                        break;
+                    }
+                    read.put(spec.saved, fingerprint);
+                }
                 boolean matches = spec.matches(fingerprint);
                 if (matches && !exact.containsKey(spec)) exact.put(spec, new Match(entry, true));
                 String path = named.get(spec);

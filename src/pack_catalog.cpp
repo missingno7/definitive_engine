@@ -302,7 +302,7 @@ SceneSnapshot catalog_scene(const SceneSnapshot& scene, std::span<const SceneTex
         VisualId id{UINT32_MAX, (std::uint64_t(y) << 32) | x};
         while (!ids.emplace(id, true).second) --id.slot;
         auto& object = objects.emplace_back(VisualObject{id, 0,
-            run.bounds.value_or(LogicalSize{width * double(cells), double(width)}), run.origin});
+            run.bounds.value_or(LogicalSize{width * double(cells), double(width)}), run.origin, {}});
         object.content = ContentInstance{glyph_run};
     }
     return {scene.epoch(), scene.camera(), std::move(objects), scene.discontinuity()};

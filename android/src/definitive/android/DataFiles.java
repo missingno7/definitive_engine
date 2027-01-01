@@ -11,6 +11,8 @@ import java.util.Locale;
 final class DataFiles {
     static final long OTHER_LIMIT = 64L << 20;
 
+    static final long[] NO_PROGRESS = {};
+
     interface Source {
         InputStream open() throws IOException;
     }
@@ -35,11 +37,18 @@ final class DataFiles {
         final String name;
         final long[] sizes;
         final String[] hashes;
+        // Offset and length of every place where the original keeps the player's progress.
+        final long[] saved;
 
         Spec(String name, long[] sizes, String[] hashes) {
+            this(name, sizes, hashes, NO_PROGRESS);
+        }
+
+        Spec(String name, long[] sizes, String[] hashes, long[] saved) {
             this.name = name;
             this.sizes = sizes;
             this.hashes = hashes;
+            this.saved = saved;
         }
 
         boolean hasSize(long size) {
@@ -112,13 +121,22 @@ final class DataFiles {
         for (long size : spec.sizes) maximum = Math.max(maximum, size);
         boolean legacy = false;
         for (String hash : spec.hashes) legacy |= hash.startsWith("fnv64:");
-        Fingerprint data = fingerprint(input, output, maximum, legacy);
+        Fingerprint data = fingerprint(input, output, maximum, legacy, spec.saved);
         if (!spec.matches(data) && !(allowOther && data.size > 0))
             throw new IOException(spec.hasSize(data.size) ? "Wrong checksum." : "Wrong size.");
     }
 
-    static Fingerprint fingerprint(InputStream input, FileOutputStream output, long maximum, boolean legacy)
-            throws IOException {
+    // Progress counts as zeros, so a file somebody has played with is still the original.
+    private static void clearSaved(byte[] data, int count, long start, long[] saved) {
+        for (int i = 0; i < saved.length; i += 2) {
+            int from = (int) Math.max(0, Math.min(count, saved[i] - start));
+            int to = (int) Math.max(from, Math.min(count, saved[i] + saved[i + 1] - start));
+            java.util.Arrays.fill(data, from, to, (byte) 0);
+        }
+    }
+
+    static Fingerprint fingerprint(InputStream input, FileOutputStream output, long maximum, boolean legacy,
+                                   long[] saved) throws IOException {
         if (input == null) throw new IOException("Cannot open the selected file.");
         MessageDigest sha;
         try {
@@ -131,11 +149,12 @@ final class DataFiles {
         long fnv = 0xcbf29ce484222325L;
         for (int count; (count = input.read(buffer)) != -1;) {
             if (count > maximum - length) throw new IOException("Wrong size.");
+            if (output != null) output.write(buffer, 0, count);
+            clearSaved(buffer, count, length, saved);
             length += count;
             sha.update(buffer, 0, count);
             if (legacy)
                 for (int i = 0; i < count; ++i) fnv = (fnv ^ (buffer[i] & 255)) * 0x100000001b3L;
-            if (output != null) output.write(buffer, 0, count);
         }
         StringBuilder hash = new StringBuilder(64);
         for (byte value : sha.digest()) {

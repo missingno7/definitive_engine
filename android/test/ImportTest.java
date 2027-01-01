@@ -54,6 +54,15 @@ public final class ImportTest {
             throw new AssertionError("Failed import replaced " + spec.name);
         }
         DataFiles.copy(spec, memory("different-name", bytes), destination, false);
+        for (int i = 0; i < spec.saved.length; i += 2) {
+            byte[] played = bytes.clone();
+            for (long at = spec.saved[i]; at < spec.saved[i] + spec.saved[i + 1]; ++at) played[(int) at] ^= 85;
+            DataFiles.copy(spec, memory(spec.name, played), destination, false);
+            if (!Arrays.equals(played, Files.readAllBytes(destination.toPath())))
+                throw new AssertionError("The progress in " + spec.name + " was lost");
+            played[(int) (spec.saved[i] + spec.saved[i + 1])] ^= 1;
+            rejects(() -> DataFiles.copy(spec, memory(spec.name, played), destination, false), "Wrong checksum");
+        }
     }
 
     private static DataFiles.Entry memory(String path, byte[] bytes) {

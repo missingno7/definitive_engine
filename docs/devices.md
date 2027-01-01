@@ -123,6 +123,9 @@ files in the expected layout. It reports the expected files and the files found
 if it cannot complete the import. The Java checks exercise renamed files,
 case variants, ZIPs, folder trees and failed replacements. Overkill checks its
 shared C++ decoder against the earlier Python importer in its test suite.
+A game file can list several editions, each with its size and hash. `saved`
+names the places in a file where the original keeps progress, as offset and
+length. They count as zeros, and the hash in the list is made the same way.
 Pre2 sets `other_editions`: its importer needs every file name and takes
 other contents too, because the game examines the files itself and reports
 what it cannot use. The pinned earlier

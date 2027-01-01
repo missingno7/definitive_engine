@@ -85,6 +85,10 @@ def read_game(description):
         for size, checksum in spec[1:]:
             if not isinstance(size, int) or size <= 0 or not re.fullmatch("[0-9a-f]{64}|fnv64:[0-9a-f]{16}", checksum):
                 raise ValueError(f"Invalid file identity for {spec[0]}")
+    for name, places in data.get("saved", {}).items():
+        sizes = [size for spec in data["files"] if spec[0] == name for size, _ in spec[1:]]
+        if not sizes or any(offset < 0 or length <= 0 or offset + length > min(sizes) for offset, length in places):
+            raise ValueError(f"Invalid places of saved progress in {name}")
     return cfg
 
 
@@ -119,7 +123,9 @@ def java_config(cfg, debug, target):
     def java_spec(name, *identities):
         sizes, hashes = zip(*identities)
         longs = "new long[]{" + ", ".join(f"{size}L" for size in sizes) + "}"
-        return f"new DataFiles.Spec({json.dumps(name)}, {longs}, {java_array(hashes)})"
+        places = data.get("saved", {}).get(name)
+        kept = ", new long[]{" + ", ".join(f"{value}L" for place in places for value in place) + "}" if places else ""
+        return f"new DataFiles.Spec({json.dumps(name)}, {longs}, {java_array(hashes)}{kept})"
 
     legacy = data.get("legacy_file")
     content = ["package definitive.android;", "final class GameConfig {"]
