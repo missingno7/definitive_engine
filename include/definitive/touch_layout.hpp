@@ -2,13 +2,18 @@
 #include "touch_placement.hpp"
 
 namespace def {
+class TouchLayout;
+namespace sdl {
+struct TouchControl;
+inline TouchLayout touch_layout(Box safe, Box picture, std::span<const TouchControl> controls, int opacity = 70);
+}
+
 // Corner-relative touch controls. Input and drawing share projected bounds.
 enum class TouchShape { box, round };
 
 class TouchLayout {
 public:
-    // Corner-relative centers in thousandths of the shorter side. The client
-    // owns the representation on disk and supplies base radii and visibility.
+    // Corner-relative centers in thousandths of the shorter side.
     struct Anchor {
         static constexpr int kMost = 4000, kMinSize = 60, kMaxSize = 200;
         bool right = false, bottom = false;
@@ -17,22 +22,14 @@ public:
         bool hidden = false;
         bool operator==(const Anchor&) const = default;
     };
-    struct Projection { float width, height; bool mirrored; };
-
     TouchLayout(std::span<const Anchor> controls, std::span<const float> radii, int opacity,
                 std::span<const Anchor> stock = {}, bool mirrored = false,
                 std::span<const TouchShape> shapes = {});
     std::size_t size() const { return radii_.size(); }
     std::span<const Anchor> anchors() const { return editing_ ? draft_anchors_ : anchors_; }
-    static touch::Circle project_anchor(Anchor anchor, float radius, Projection area);
-    static Anchor anchor_at(Anchor anchor, float x, float y, Projection area);
-    bool move_anchor(std::size_t control, float x, float y, Projection area, std::span<const bool> obstacles);
-    bool arrange_anchors(std::span<const Anchor> controls, Projection area, std::span<const bool> obstacles);
-    void reset_anchors(std::span<const Anchor> controls);
     bool editing() const { return editing_; }
     bool edit_changed() const { return edit_changed_; }
     bool automatic() const { return automatic_; }
-    void use_automatic_placement() { automatic_ = true; }
     void update_stock(std::span<const Anchor> stock);
     void begin();
     void reset();
@@ -70,6 +67,13 @@ public:
     void screen_move(std::uint64_t id, int x, int y);
 
 private:
+    friend TouchLayout sdl::touch_layout(Box, Box, std::span<const sdl::TouchControl>, int);
+    struct Projection { float width, height; bool mirrored; };
+    static touch::Circle project_anchor(Anchor anchor, float radius, Projection area);
+    static Anchor anchor_at(Anchor anchor, float x, float y, Projection area);
+    bool move_anchor(std::size_t control, float x, float y, Projection area, std::span<const bool> obstacles);
+    bool arrange_anchors(std::span<const Anchor> controls, Projection area, std::span<const bool> obstacles);
+    void update_screen();
     struct Drag {
         std::size_t index;
         int dx, dy;
@@ -85,6 +89,7 @@ private:
     };
     Style style_, draft_style_;
     Box area_;
+    std::vector<Box> screens_;
     std::vector<TouchShape> shapes_;
     std::vector<Anchor> anchors_, draft_anchors_, stock_anchors_;
     std::vector<float> radii_;
@@ -110,7 +115,7 @@ struct TouchControl {
     std::optional<TouchLayout::Anchor> stock{};
 };
 inline constexpr std::string_view menu_control = "menu";
-inline TouchLayout touch_layout(Box safe, Box picture, std::span<const TouchControl> controls, int opacity = 70) {
+inline TouchLayout touch_layout(Box safe, Box picture, std::span<const TouchControl> controls, int opacity) {
     if (safe.w < 1 || safe.h < 1) safe = picture = {0, 0, 1, 1};
     const auto menu = std::ranges::find(controls, menu_control, &TouchControl::id);
     const auto menu_at = std::size_t(menu - controls.begin());
@@ -148,7 +153,7 @@ inline TouchLayout touch_layout(Box safe, Box picture, std::span<const TouchCont
     }
     TouchLayout result(anchors, radii, opacity, {}, false, shapes);
     result.keep(menu_at);
-    result.use_automatic_placement();
+    result.automatic_ = true;
     return result;
 }
 

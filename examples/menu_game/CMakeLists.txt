@@ -1,0 +1,10 @@
+include("../../cmake/Overlay.cmake")
+add_executable(menu_game main.cpp)
+target_link_libraries(menu_game PRIVATE def::engine)
+def_overlay(menu_game)
+def_audio(menu_game)
+if(BUILD_TESTING)
+    add_test(NAME menu_game_headless COMMAND menu_game --smoke)
+    set_tests_properties(menu_game_headless PROPERTIES TIMEOUT 20
+        ENVIRONMENT "SDL_VIDEO_DRIVER=dummy;SDL_AUDIO_DRIVER=dummy;SDL_RENDER_DRIVER=software")
+endif()

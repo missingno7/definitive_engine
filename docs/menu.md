@@ -50,12 +50,22 @@ struct Game {
 };
 ~~~
 
-See the compiled example in [the SDL menu test](../tests/sdl_system_menu.cpp).
+The runnable [jumping game](../examples/menu_game/main.cpp) covers these parts of a program.
+
+- The SDL window, safe area and pointer conversion.
+- Raw events, gamepad registration and action sampling.
+- The pause hook, audio cut and fixed simulation clock.
+
 Return an empty string from `available` for enabled, a reason for disabled, or
 `nullopt` for hidden. Apply effects in `changed`. Declare native pause actions by ID
-and label.
+and label. Resume, Settings and Close stay available. Configuration rejects
+duplicate or reserved IDs when it is constructed. A touch control may share
+its action ID.
 Declare the standard Fullscreen field to get F11 and Alt+Enter in play and in
-the menu. Apply the window change in `changed("fullscreen")`. The engine hides
+the menu outside binding capture. Apply the window change in
+`changed("fullscreen")` and restore the active value if the window refuses it.
+The engine saves the value that remains after the hook. Failed writes are retried
+on the next edit, on close and when Configuration is destroyed. The engine hides
 the row and leaves the hotkeys to the game on fixed displays. Hide game-specific
 window rows in `available` on those platforms.
 
@@ -70,12 +80,19 @@ Call `layout(output, safe, pixels_per_mm, picture, font)` before pointer input a
 when the output, safe area or picture changes. The last three arguments are optional.
 Pass real SDL events to `event` before game input. Give it converted pointer
 positions if the window draws at a different scale. Supply the host's monotonic
-SDL time to `repeat` and use `paused()` at the simulation and audio cuts.
-Keep game actions at their current read points.
+SDL time to `repeat`. Implement `paused(bool)` for the audio and simulation cuts
+on any menu transition. Implement `release_controls()` to clear game-owned touch
+contacts and pending touch actions. The menu calls it when controls disappear,
+the menu opens, geometry changes, or the window loses focus or suspends. It
+also calls the binding table's `cancel_pointers()` when provided.
+Keep game actions at their current read points and use `paused()` to gate simulation.
 Let a game-owned dialog handle Android Back (`SDL_SCANCODE_AC_BACK`) first.
 Otherwise pass it to the menu. It opens Pause or goes back one menu level.
 Use `open(Sheet::settings, "gamepad")` for direct entry by page ID. Settings
 and the editor return to the game if opened from play.
+An action named `menu` may open Pause in play. A declared Menu action must keep a
+pad binding so games can use Start themselves. Inside the menu, factory
+navigation takes priority over that alias. Start toggles the menu.
 
 Render `draw()` with `Overlay::paint` or `Canvas8::paint`. Use the default control
 painter with `paint_control(out, index, held, stick)` in play. The stick view is
@@ -86,13 +103,15 @@ positions or an optional corner anchor. The engine supplies Menu.
 Declare `Standard::touch_controls` against a `TouchControls` member initialized
 to `TouchControls::automatic`. Use `controls_shown()` to paint and accept the
 game's own controls. Auto follows the last input, On always shows them and Off
-hides them. `settings.json` records these as `"auto"`, `"on"` or `"off"` and reads
-an existing boolean as On or Off. Render `draw()` even with the game's controls
+hides them. `settings.json` records these as `"auto"`, `"on"` or `"off"`. Render
+`draw()` even with the game's controls
 off. Menu appears in play when the last input was a finger. Before
 input, Android and iOS start in finger mode and other platforms start in
 keyboard mode. Android Back keeps that mode. Menu follows layout opacity with
 a 40% minimum.
 Back keeps the editor draft and Cancel discards it. Reset all
 restores automatic placement and removes the saved layout when the draft is kept.
+Tab and shoulders select controls. Up and Down focus tools, including Cancel
+and Done. Enter or the pad's Activate button uses the focused tool.
 Pass `Overlay::font_metrics()` when laying out a menu painted by SDL_ttf.
 

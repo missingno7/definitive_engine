@@ -68,15 +68,16 @@ struct StickArea {
 template<class Bindings> constexpr unsigned binding_slots(bool pad) {
     if (pad) {
         if constexpr (requires { Bindings::pad_slots; }) return Bindings::pad_slots;
+        else return 2;
     } else {
         if constexpr (requires { Bindings::key_slots; }) return Bindings::key_slots;
+        else return 2;
     }
-    return 2;
 }
 
 template<class Host, class Code> bool reserved_input(const Host& host, Code code) {
     if constexpr (requires { host.reserved(code); }) return host.reserved(code);
-    return false;
+    else return false;
 }
 
 template <class Action, std::size_t N, unsigned KeySlots = 2, unsigned PadSlots = 2> class Actions {

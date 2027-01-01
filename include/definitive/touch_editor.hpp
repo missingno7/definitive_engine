@@ -64,9 +64,15 @@ public:
         update_tools(layout);
         panel_.avoid(layout.screen(i));
     }
-    void select_next(const TouchLayout& layout) {
+    void select_next(const TouchLayout& layout, int direction = 1) {
         if (layout.size() != 0)
-            select(selected_ ? (*selected_ + 1) % layout.size() : 0, layout);
+            select(selected_ ? (*selected_ + layout.size() + direction) % layout.size() : 0, layout);
+    }
+    void focus_tool(int direction) { panel_.focus(direction); }
+    void clear_focus() { panel_.clear_focus(); }
+    std::optional<Action> focused() const {
+        if (const auto i = panel_.focused()) return Action(*i);
+        return {};
     }
     void lost(TouchLayout& layout) {
         layout.lost();
@@ -82,12 +88,15 @@ private:
         void button(int id, Box bounds, bool action);
         void appearance(int id, std::string_view label, bool enabled);
         Box bounds(int id) const;
+        void focus(int direction);
+        std::optional<int> focused() const { return focused_; }
         void avoid(Box control);
         // Outside the panel the gesture belongs to the layout. Slop is in input pixels.
         bool down(float x, float y);
         bool move(float x, float y);
         std::optional<int> up(float x, float y);
         void lost() { pressed_.reset(); moving_ = outside_ = false; }
+        void clear_focus() { focused_.reset(); }
         std::vector<UiDraw> draw(int button_font) const;
 
     private:
@@ -104,6 +113,7 @@ private:
         Box safe_{}, panel_{}, base_{};
         std::vector<Button> buttons_;
         std::optional<int> pressed_;
+        std::optional<int> focused_;
         bool moving_{}, outside_{};
         int dx_{}, dy_{};
         float grip_x_{}, grip_y_{};

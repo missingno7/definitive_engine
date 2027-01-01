@@ -13,6 +13,7 @@ TouchLayout::TouchLayout(std::span<const Anchor> controls, std::span<const float
     style_.opacity = std::clamp(opacity, 20, 100);
     stock_opacity_ = style_.opacity;
     style_.mirrored = mirrored;
+    update_screen();
 }
 
 touch::Circle TouchLayout::project_anchor(Anchor spot, float radius, Projection area) {
@@ -54,6 +55,7 @@ bool TouchLayout::move_anchor(std::size_t control, float x, float y, Projection 
     }
     if (!candidate) return false;
     draft_anchors_[control] = anchor_at(draft_anchors_[control], candidate->x, candidate->y, area);
+    update_screen();
     return true;
 }
 
@@ -67,15 +69,13 @@ bool TouchLayout::arrange_anchors(std::span<const Anchor> controls, Projection a
     if (!touch::separate(circles, obstacles, area.width, area.height, .004f * std::min(area.width, area.height),
                          300, .25f, {pushed.get(), controls.size()}))
         return false;
-    reset_anchors(controls);
+    draft_anchors_.assign(controls.begin(), controls.end());
     for (std::size_t i = 0; i < controls.size(); ++i)
         if (pushed[i]) draft_anchors_[i] = anchor_at(controls[i], circles[i].x, circles[i].y, area);
+    update_screen();
     return true;
 }
 
-void TouchLayout::reset_anchors(std::span<const Anchor> controls) {
-    if (editing_ && controls.size() == radii_.size()) draft_anchors_.assign(controls.begin(), controls.end());
-}
 bool TouchLayout::restore_anchors(std::span<const Anchor> anchors, int opacity, bool fixed, bool mirrored) {
     if (editing_ || anchors.size() != radii_.size() || opacity < 20 || opacity > 100)
         return false;
@@ -87,37 +87,107 @@ bool TouchLayout::restore_anchors(std::span<const Anchor> anchors, int opacity, 
     style_.fixed_stick = fixed;
     style_.mirrored = mirrored;
     automatic_ = false;
+    update_screen();
     return true;
 }
 void TouchLayout::project(Box area) {
     if (area.w <= 0 || area.h <= 0 || std::int64_t(area.x) + area.w > INT32_MAX ||
         std::int64_t(area.y) + area.h > INT32_MAX)
         throw std::invalid_argument("invalid control projection");
-    if (area != area_) lost();
+    if (area == area_) return;
+    lost();
     area_ = area;
+    update_screen();
 }
 
 Box TouchLayout::screen(std::size_t index) const {
-    if (index >= size())
-        throw std::out_of_range("control index");
-    const auto c = project_anchor(anchors()[index], radii_[index], anchor_projection());
-    const int d = std::clamp(int(std::lround(2 * c.radius)), 1, std::min(area_.w, area_.h));
-    return {area_.x + std::clamp(int(c.x) - d / 2, 0, area_.w - d),
-            area_.y + std::clamp(int(c.y) - d / 2, 0, area_.h - d), d, d};
+    return screens_.at(index);
+}
+void TouchLayout::update_screen() {
+    std::vector<Box> wanted(size());
+    std::vector<std::size_t> order;
+    if (kept_) order.push_back(*kept_);
+    for (std::size_t i = 0; i < size(); ++i) {
+        const auto c = project_anchor(anchors()[i], radii_[i], anchor_projection());
+        const int d = std::clamp(int(std::lround(2 * c.radius)), 1, std::min(area_.w, area_.h));
+        wanted[i] = {area_.x + std::clamp(int(c.x) - d / 2, 0, area_.w - d),
+                     area_.y + std::clamp(int(c.y) - d / 2, 0, area_.h - d), d, d};
+        if (!kept(i)) order.push_back(i);
+    }
+    screens_.assign(size(), {});
+    for (const auto i : order) {
+        const auto w = wanted[i];
+        std::vector<int> xs{w.x}, ys{w.y};
+        for (const auto b : screens_) if (b.w) {
+            xs.insert(xs.end(), {b.x - w.w, b.x + b.w});
+            ys.insert(ys.end(), {b.y - w.h, b.y + b.h});
+        }
+        double distance = std::numeric_limits<double>::max();
+        for (int x : xs) for (int y : ys) {
+            if (x < area_.x || y < area_.y || x > area_.x + area_.w - w.w || y > area_.y + area_.h - w.h)
+                continue;
+            const double dx = double(x) - w.x, dy = double(y) - w.y, d = dx * dx + dy * dy;
+            if (d >= distance || std::ranges::any_of(screens_, [&](Box b) {
+                return b.w && x < b.x + b.w && x + w.w > b.x && y < b.y + b.h && y + w.h > b.y;
+            })) continue;
+            distance = d;
+            screens_[i] = {x, y, w.w, w.h};
+        }
+        if (!screens_[i].w) break;
+    }
+    if (std::ranges::all_of(screens_, [](Box b) { return b.w > 0; })) return;
+
+    // A dense or tiny viewport can need smaller controls. Use the largest
+    // square cells that fit everyone and keep the nearest available cell.
+    screens_.assign(size(), {});
+    int lo = 1, hi = std::min(area_.w, area_.h);
+    while (lo < hi) {
+        const int mid = lo + (hi - lo + 1) / 2;
+        if (std::int64_t(area_.w / mid) * (area_.h / mid) >= std::ssize(order)) lo = mid;
+        else hi = mid - 1;
+    }
+    const int cols = area_.w / lo, rows = area_.h / lo;
+    const int reach = static_cast<int>(order.size());
+    std::vector<std::pair<int, int>> used;
+    for (const auto i : order) {
+        const auto w = wanted[i];
+        const int cx = (w.x - area_.x + w.w / 2) / lo, cy = (w.y - area_.y + w.h / 2) / lo;
+        std::pair<int, int> best{};
+        double distance = std::numeric_limits<double>::max();
+        for (int y = std::max(0, cy - reach); y < std::min(rows, cy + reach + 1); ++y)
+            for (int x = std::max(0, cx - reach); x < std::min(cols, cx + reach + 1); ++x) {
+                const double dx = double(x) - cx, dy = double(y) - cy, d = dx * dx + dy * dy;
+                if (d < distance && std::ranges::find(used, std::pair{x, y}) == used.end()) {
+                    best = {x, y};
+                    distance = d;
+                }
+            }
+        if (distance == std::numeric_limits<double>::max()) break;
+        const int side = std::min(lo, w.w);
+        const int pad = (lo - side) / 2;
+        screens_[i] = {area_.x + best.first * lo + pad, area_.y + best.second * lo + pad, side, side};
+        used.push_back(best);
+    }
 }
 std::optional<std::size_t> TouchLayout::screen_hit(int x, int y) const {
     if (kept_ && contains(*kept_, screen(*kept_), x, y)) return kept_;
-    for (std::size_t i = 0; i < size(); ++i)
-        if ((editing_ || !hidden(i)) && contains(i, screen(i), x, y))
-            return i;
-    return {};
+    std::optional<std::size_t> nearest;
+    double distance = std::numeric_limits<double>::max();
+    for (std::size_t i = 0; i < size(); ++i) {
+        const auto b = screen(i);
+        if (!b.w || (!editing_ && hidden(i)) || !contains(i, b, x, y)) continue;
+        const double dx = double(x) - b.x - b.w * .5, dy = double(y) - b.y - b.h * .5;
+        const auto d = dx * dx + dy * dy;
+        if (d < distance) { distance = d; nearest = i; }
+    }
+    return nearest;
 }
 bool TouchLayout::screen_grab(std::uint64_t id, int x, int y) {
     auto i = screen_hit(x, y);
     if (!editing_ || capture_.active() || !i || !capture_.acquire(id))
         return false;
-    const auto c = project_anchor(anchors()[*i], radii_[*i], anchor_projection());
-    drag_ = Drag{*i, x - area_.x - int(c.x), y - area_.y - int(c.y)};
+    const auto b = screen(*i);
+    drag_ = Drag{*i, x - b.x - b.w / 2, y - b.y - b.h / 2};
     return true;
 }
 
@@ -154,6 +224,7 @@ void TouchLayout::reset() {
     if (editing_) {
         draft_style_ = {stock_opacity_};
         draft_anchors_ = stock_anchors_;
+        update_screen();
     }
 }
 
@@ -172,6 +243,7 @@ void TouchLayout::finish(bool apply) {
         anchors_ = draft_anchors_;
     }
     editing_ = false;
+    update_screen();
 }
 
 void TouchLayout::update_stock(std::span<const Anchor> stock) {
@@ -179,6 +251,7 @@ void TouchLayout::update_stock(std::span<const Anchor> stock) {
     stock_anchors_.assign(stock.begin(), stock.end());
     if (automatic_) anchors_ = stock_anchors_;
     if (draft_at_stock) draft_anchors_ = stock_anchors_;
+    update_screen();
 }
 
 void TouchLayout::release(std::uint64_t id) {
@@ -198,7 +271,10 @@ void TouchLayout::toggle(std::size_t i) {
 
 void TouchLayout::mirror() {
     lost();
-    if (editing_) draft_style_.mirrored = !draft_style_.mirrored;
+    if (editing_) {
+        draft_style_.mirrored = !draft_style_.mirrored;
+        update_screen();
+    }
 }
 
 bool TouchLayout::resize(std::size_t i, int percent) {

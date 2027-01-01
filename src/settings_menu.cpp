@@ -133,7 +133,17 @@ void Menu::layout_panel() {
     const int max_width = std::max(1, safe.w - 2 * outer);
     const int max_height = std::max(1, safe.h - 2 * outer);
     const int physical = style_.touch && style_.pixels_per_mm > 0 ? int(std::lround(7 * style_.pixels_per_mm)) : 0;
-    const int base = physical ? std::max(1, std::min(physical, max_height / 8)) : std::clamp(max_height / 10, 22, 64);
+    int base = physical ? std::max(1, std::min(physical, max_height / 8)) : std::clamp(max_height / 10, 22, 64);
+    if (physical && !style_.list) {
+        const int columns_heading = std::ranges::any_of(pages_, &MenuPage::binding_columns) ? 1 : 0;
+        const auto room = [&](int row) {
+            const int heading = std::max(16, 2 * row / 3);
+            return (max_height - (2 + columns_heading + style_.footer_rows) * heading -
+                    2 * std::max(4, heading / 6)) / row;
+        };
+        for (int shorter = base - 1; shorter > 0 && shorter * 100 >= base * 90; --shorter)
+            if (room(shorter) > room(base)) { base = shorter; break; }
+    }
     header_height_ = std::max(16, 2 * base / 3);
     const int pad = std::max(4, header_height_ / 6);
     const int arrow = std::max(12, header_height_ / 2);

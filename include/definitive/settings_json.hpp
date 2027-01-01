@@ -37,7 +37,8 @@ bool parse_setting_number(std::string_view text, double& value);
 
 class SettingsJsonWriter {
 public:
-    explicit SettingsJsonWriter(int version, int depth = 0);
+    explicit SettingsJsonWriter(int version = 0, int depth = 0);
+    static SettingsJsonWriter nested(int depth) { return SettingsJsonWriter(0, depth); }
     void add(std::string_view key, std::string_view value, bool quote_value);
     std::string finish() &&;
 

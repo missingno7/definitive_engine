@@ -47,6 +47,167 @@ struct Game {
 void check(bool value, std::source_location at = std::source_location::current()) {
     if (!value) throw std::runtime_error("system menu regression at line " + std::to_string(at.line()));
 }
+int review_regressions() {
+    struct Host {
+        std::optional<std::string_view> available(std::string_view id) const {
+            if (id == "resume") return {};
+            if (id == "settings") return "Hidden by game";
+            return "";
+        }
+        void changed(std::string_view) {}
+    } host;
+    constexpr Box out{0, 0, 1000, 500}, portrait{0, 0, 500, 1000};
+    using PadKeys = Actions<Action, 2>;
+    Configuration<Values, PadKeys> config({}, Values{}, std::span{fields}.first<3>(), PadKeys(std::array{
+        ActionBinding{"Jump", SDL_SCANCODE_SPACE, SDL_SCANCODE_UNKNOWN, SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_INVALID, "jump"},
+        ActionBinding{"Menu", SDL_SCANCODE_M, SDL_SCANCODE_UNKNOWN, SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_INVALID, "menu"}
+    }), controls);
+    SystemMenu menu(host, config);
+    using Sheet = decltype(menu)::Sheet;
+    int failures = 0;
+    const auto expect = [&](bool pass, const char* name) {
+        if (!pass) { ++failures; std::cerr << name << '\n'; }
+    };
+    const auto key = [&](SDL_Scancode code, Uint16 mod = 0) {
+        SDL_Event e{};
+        e.type = SDL_EVENT_KEY_DOWN; e.key.scancode = code; e.key.mod = mod;
+        const bool consumed = menu.event(e);
+        e.type = SDL_EVENT_KEY_UP; menu.event(e);
+        return consumed;
+    };
+    const auto pad = [&](SDL_GamepadButton code, SDL_JoystickID which = 1) {
+        SDL_Event e{};
+        e.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN; e.gbutton.button = Uint8(code); e.gbutton.which = which;
+        menu.event(e);
+        e.type = SDL_EVENT_GAMEPAD_BUTTON_UP; menu.event(e);
+    };
+    menu.layout(out, out);
+    pad(SDL_GAMEPAD_BUTTON_SOUTH);
+    expect(menu.selected() == "resume", "Review: Resume cannot be hidden");
+    pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    pad(SDL_GAMEPAD_BUTTON_SOUTH);
+    expect(menu.sheet() == Sheet::settings, "Review 1: rebound Menu opens play and Activate still works inside");
+    menu.open(Sheet::settings, "keys");
+    key(SDL_SCANCODE_RETURN);
+    key(SDL_SCANCODE_F11);
+    expect(!config.active().fullscreen && menu.capturing(), "Review 10: F11 leaves capture active");
+    key(SDL_SCANCODE_RETURN, SDL_KMOD_ALT);
+    expect(!config.active().fullscreen && menu.capturing(), "Review 10: fullscreen chords do nothing in capture");
+    menu.open(Sheet::settings, "gamepad");
+    pad(SDL_GAMEPAD_BUTTON_SOUTH);
+    SDL_Event removed{};
+    removed.type = SDL_EVENT_GAMEPAD_REMOVED; removed.gdevice.which = 2;
+    menu.event(removed);
+    expect(menu.capturing(), "Review 11: unrelated pad does not cancel capture");
+    menu.open(Sheet::settings, "sound");
+    menu.layout({}, {});
+    expect(!key(SDL_SCANCODE_RIGHT) && config.active().volume == 50, "Review 13: hidden sheet cannot change volume");
+    std::array<TouchLayout::Anchor, 2> anchors{{{false, false, 500, 500}, {true, false, 500, 500}}};
+    constexpr std::array radii{.08f, .08f};
+    TouchLayout layout(anchors, radii, 80);
+    layout.project(portrait);
+    const auto a = layout.screen(0), b = layout.screen(1);
+    expect(a != b && std::ranges::equal(layout.anchors(), anchors), "Review 5: portrait keeps both controls and the saved anchors");
+    return failures;
+}
+void release_and_save() {
+    struct Host {
+        Configuration<Values, Keys>* config{};
+        std::vector<bool> stops;
+        int releases{};
+        std::optional<std::string_view> available(std::string_view) const { return ""; }
+        void changed(std::string_view id) { if (id == "fullscreen") config->active().fullscreen = false; }
+        void paused(bool value) { stops.push_back(value); }
+        void release_controls() { ++releases; }
+    } host;
+    const auto file = std::filesystem::current_path() / "system-menu-configuration" / "retry.json";
+    std::filesystem::create_directories(file.parent_path());
+    std::filesystem::remove(file);
+    auto temporary = file;
+    temporary += ".tmp";
+    std::filesystem::create_directory(temporary);
+    {
+        Configuration<Values, Keys> config(file, {}, fields, defaults(), controls);
+        host.config = &config;
+        SystemMenu menu(host, config);
+        using Sheet = decltype(menu)::Sheet;
+        constexpr Box out{0, 0, 1000, 700};
+        const auto key = [&](SDL_Scancode code) {
+            SDL_Event e{};
+            e.type = SDL_EVENT_KEY_DOWN; e.key.scancode = code;
+            menu.event(e);
+            e.type = SDL_EVENT_KEY_UP; menu.event(e);
+        };
+        menu.layout(out, out);
+        auto& actions = config.bindings();
+        const auto b = menu.control_bounds("jump");
+        const def::sdl::Pointer finger{def::sdl::Phase::down, 14, b.x + b.w / 2, b.y + b.h / 2, true};
+        check(!menu.event({}, finger));
+        actions.pointer(finger, *config.layout(), std::array<Keys::Control, 1>{Action::jump});
+        check(actions.held(Action::jump));
+        key(SDL_SCANCODE_Z);
+        check(!actions.held(Action::jump) && host.releases == 2);
+        menu.open(Sheet::touch);
+        key(SDL_SCANCODE_TAB); key(SDL_SCANCODE_RIGHT);
+        check(config.layout()->editing());
+        key(SDL_SCANCODE_UP); key(SDL_SCANCODE_UP); key(SDL_SCANCODE_RETURN);
+        check(!menu.paused() && config.layout()->automatic());
+        menu.open(Sheet::touch);
+        menu.edit(decltype(menu)::Tool::opacity_down);
+        for (auto button : {SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_SOUTH}) {
+            SDL_Event e{};
+            e.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN; e.gbutton.button = Uint8(button); e.gbutton.which = 1;
+            check(menu.event(e));
+            e.type = SDL_EVENT_GAMEPAD_BUTTON_UP; check(menu.event(e));
+        }
+        check(!menu.paused() && config.layout()->opacity() == 70);
+        menu.open(Sheet::touch);
+        menu.edit(decltype(menu)::Tool::opacity_down);
+        menu.edit(decltype(menu)::Tool::apply);
+        check(!menu.paused() && !config.save_problem().empty() && !std::filesystem::exists(file));
+        std::filesystem::remove(temporary);
+        menu.open(); key(SDL_SCANCODE_F10);
+        check(config.save_problem().empty() && std::filesystem::exists(file));
+        check(host.stops == std::vector<bool>({true, false, true, false, true, false, true, false}));
+        key(SDL_SCANCODE_F11);
+        check(!config.active().fullscreen && read_text_file(file, kSettingsMaxBytes).text.find("fullscreen") == std::string::npos);
+        menu.open(Sheet::settings, "picture");
+        check(std::ranges::any_of(menu.draw(), [](const UiDraw& draw) { return draw.label.find("Off") != std::string::npos; }));
+        std::filesystem::create_directory(temporary);
+        config.active().volume = 70;
+        check(!config.commit("volume") && !config.save_problem().empty());
+        std::filesystem::remove(temporary);
+    }
+    Configuration<Values, Keys> reload(file, {}, fields, defaults(), controls);
+    reload.load();
+    check(reload.active().volume == 70 && reload.layout()->opacity() == 60);
+    std::filesystem::remove(file);
+    const auto invalid = [&](std::span<const TouchControl> declarations, std::string_view id) {
+        try { Configuration<Values, Keys> bad({}, {}, fields, defaults(), declarations); }
+        catch (const std::invalid_argument& error) { return std::string_view(error.what()).find(id) != std::string_view::npos; }
+        return false;
+    };
+    check(invalid(std::array{controls.front(), controls.front()}, "jump"));
+    check(invalid(std::array{TouchControl{"settings", "Reserved"}}, "settings"));
+    check(invalid(std::array{TouchControl{"large", "Large", false, 1.f}}, "large"));
+}
+void seven_phone_rows() {
+    constexpr auto row = [](const char* id) {
+        return MenuField<Values>{Standard::custom,
+            SettingField<Values>::member<&Values::hard>(id, "Option", {SettingNumber::toggle})};
+    };
+    const std::array items{row("one"), row("two"), row("three"), row("four"), row("five"), row("six"), row("seven")};
+    struct Host {
+        std::optional<std::string_view> available(std::string_view) const { return ""; }
+        void changed(std::string_view) {}
+    } host;
+    Configuration<Values, Keys> config({}, {}, items, defaults(), controls);
+    SystemMenu menu(host, config);
+    menu.layout({0, 0, 2400, 1080}, {110, 0, 2180, 1080}, 16);
+    menu.event({}, def::sdl::Pointer{def::sdl::Phase::move, 1, 0, 0, true});
+    menu.open(decltype(menu)::Sheet::settings, "game");
+    check(menu.bounds("seven").h > 100);
+}
 int reported_faults() {
     Game game;
     auto& menu = game.menu;
@@ -127,7 +288,9 @@ void run(int paints) {
     };
     menu.layout({}, {}, 0);
     key(SDL_SCANCODE_F10);
+    check(!menu.paused());
     menu.layout(screen, screen, 0);
+    key(SDL_SCANCODE_F10);
     tap(menu.bounds("settings"));
     key(SDL_SCANCODE_RETURN);
     check(!game.settings.fullscreen && game.changes == 0);
@@ -356,7 +519,7 @@ void navigation_details() {
     menu.layout(phone, {110, 0, 2180, 1080}, 16);
     menu.event({}, def::sdl::Pointer{def::sdl::Phase::move, 10, -1, -1, true});
     menu.open(Sheet::settings, "game");
-    check(menu.bounds("f").h >= 108);
+    check(menu.bounds("f").h > 100);
     menu.layout(out, out);
     const auto first = menu.bounds("a");
     SDL_Event wheel{};
@@ -659,7 +822,7 @@ void touch_default_on_restart() {
     std::ofstream(file) << "{\"touch_controls\": false}";
     Configuration previous(file, Options{}, std::span<const MenuField<Options>>(items), defaults());
     previous.load();
-    check(previous.active().touch == TouchControls::off && previous.warnings().empty());
+    check(previous.active().touch == TouchControls::automatic && previous.warnings().size() == 1);
 }
 
 void final_menu_contract() {
@@ -833,6 +996,9 @@ void thumb_sizes() {
 } // namespace
 
 int main(int argc, char** argv) try {
+    check(!review_regressions());
+    release_and_save();
+    seven_phone_rows();
     check(!reported_faults());
     run(0); run(1); run(3); run(-1);
     painters();

@@ -4,11 +4,13 @@
 #include "setting_fields.hpp"
 #include "scaler.hpp"
 #include <map>
+#include <set>
+#include <utility>
 
 namespace def::sdl {
 enum class Standard {
     fullscreen, filter, scale, pixel_shape, vsync, frame_cap, interpolation, pack_artwork, widescreen,
-    volume, music, effects, mute, directional_sound, pack_sounds, touch_controls, touch_layout, custom, hidden
+    volume, music, effects, mute, directional_sound, pack_sounds, touch_controls, custom, hidden
 };
 inline constexpr const char* picture_scales[]{"fit", "integer", "stretch"};
 inline constexpr const char* pixel_shapes[]{"original", "square"};
@@ -32,8 +34,7 @@ inline constexpr StandardRow standard_rows[]{
     {SettingsPage::sound, "mute", "Mute", "Silence audio"},
     {SettingsPage::sound, "directional_sound", "Directional sound", "Place sounds around the listener"},
     {SettingsPage::sound, "pack_sounds", "Pack sounds", "Use replacement audio"},
-    {SettingsPage::touch, "touch_controls", "Touch controls", "Auto shows controls after finger input", SettingNumber::choices_of(touch_modes)},
-    {SettingsPage::touch, "touch_layout", "Touch layout", "Move or resize controls", {}},
+    {SettingsPage::touch, "touch_controls", "Touch controls", "Auto follows touch", SettingNumber::choices_of(touch_modes)},
 };
 template<class Values> struct MenuField {
     Standard standard;
@@ -72,10 +73,21 @@ public:
           controls_(controls), opacity_(opacity) {
         if constexpr (requires { bindings_.use_values(active_); }) bindings_.use_values(active_);
         for (std::size_t i = 0; i < Bindings::count; ++i) default_bindings_[i] = bindings_.binding(i);
+        validate();
         if (!controls.empty()) touch_ = touch_layout({0, 0, 800, 600}, {0, 0, 800, 600}, controls, opacity);
     }
     Configuration(const Configuration&) = delete;
     Configuration& operator=(const Configuration&) = delete;
+    ~Configuration() {
+        try { save_pending(); } catch (...) {} // An exit retry cannot report through the closed menu.
+    }
+
+    void validate_pause(std::span<const PauseItem> rows) const {
+        std::set<std::string_view> ids;
+        for (const auto& field : items_) ids.insert(field.field.key);
+        for (const auto& binding : default_bindings_) ids.insert(binding.id);
+        for (const auto& row : rows) require_id(ids, row.id);
+    }
 
     Values& active() { return active_; }
     const Values& active() const { return active_; }
@@ -124,10 +136,7 @@ public:
                 if (read_layout(entry)) saved_[entry.key] = {encode_layout(), false};
                 else invalid(entry.key);
             } else if (const auto* field = item(items_, entry.key); field && entry.key == field->key) {
-                // The same preference used a boolean before Auto was added.
-                const bool touch_flag = entry.key == "touch_controls" && entry.kind == JsonKind::boolean;
-                const auto value = touch_flag ? (entry.scalar() == "true" ? "on" : "off") : entry.scalar();
-                if ((touch_flag || field->number.json_kind() == entry.kind) && field->set(active_, value)) remember(*field);
+                if (field->number.json_kind() == entry.kind && field->set(active_, entry.scalar())) remember(*field);
                 else {
                     field->copy(active_, defaults_);
                     saved_.erase(entry.key);
@@ -145,19 +154,56 @@ public:
         else if (const auto* field = item(items_, id)) remember(*field);
         else return false;
         if (file_.empty()) return false;
-        std::string notice;
+        pending_ = true;
+        return save_pending();
+    }
+    bool save_pending() {
+        if (!pending_) return true;
         if (unreadable_) {
-            if (!move_aside(notice)) return false;
+            if (!move_aside(backup_notice_)) return false;
             unreadable_ = false;
         }
-        SettingsJsonWriter writer(0);
+        SettingsJsonWriter writer;
         for (const auto& [key, output] : saved_) writer.add(key, output.text, output.quoted);
         if (!write_settings_text(file_, std::move(writer).finish(), problem_)) return false;
-        problem_ = std::move(notice);
+        pending_ = false;
+        problem_ = std::exchange(backup_notice_, {});
         return true;
     }
 
 private:
+    static void require_id(std::set<std::string_view>& ids, std::string_view id, bool allow_menu = false) {
+        constexpr std::string_view reserved[]{"resume", "settings", "close", "quit", "touch_layout", "bindings", "reset_keys", "reset_gamepad"};
+        if (id.empty() || (id == menu_control && !allow_menu) || std::ranges::find(reserved, id) != std::end(reserved) ||
+            !ids.insert(id).second) throw std::invalid_argument("Invalid or duplicate menu id: " + std::string(id));
+    }
+    void validate() const {
+        std::set<std::string_view> ids;
+        for (const auto& item : items_) {
+            const auto& field = item.field;
+            const std::string_view id = field.key ? field.key : "";
+            require_id(ids, id);
+            const bool numeric = field.get && field.put;
+            const bool hidden_text = item.standard == Standard::hidden && field.encode && field.decode &&
+                field.copy_text && field.same_text;
+            if ((!numeric && !hidden_text) || (item.standard != Standard::hidden && !field.label) ||
+                (item.standard < Standard::custom && id != standard_rows[unsigned(item.standard)].id))
+                throw std::invalid_argument("Invalid setting declaration: " + std::string(id));
+        }
+        for (const auto& row : default_bindings_) {
+            require_id(ids, row.id, true);
+            if (row.id == menu_control && row.button == SDL_GAMEPAD_BUTTON_INVALID &&
+                row.alternate_button == SDL_GAMEPAD_BUTTON_INVALID)
+                throw std::invalid_argument("Menu action needs a gamepad binding: " + std::string(row.id));
+        }
+        ids.clear(); // A control may share its game's action ID.
+        for (const auto& control : controls_) {
+            require_id(ids, control.id, true);
+            if (ids.size() + !ids.contains(menu_control) > 16 || !std::isfinite(control.diameter) ||
+                control.diameter < .02f || control.diameter > .5f)
+                throw std::invalid_argument("Touch control does not fit: " + std::string(control.id));
+        }
+    }
     struct Encoded { std::string text; bool quoted{}; };
     static const JsonMember* member(const SettingsJson& json, std::string_view key) {
         const auto match = std::find_if(json.members.rbegin(), json.members.rend(),
@@ -208,12 +254,12 @@ private:
         return true;
     }
     void remember_bindings() {
-        SettingsJsonWriter out(0, 1);
+        auto out = SettingsJsonWriter::nested(1);
         bool has_edits = false;
         for (std::size_t i = 0; i < Bindings::count; ++i) {
             const auto a = bindings_.binding(i);
             const auto d = default_bindings_[i];
-            SettingsJsonWriter row(0, 2);
+            auto row = SettingsJsonWriter::nested(2);
             bool edited = false;
             const auto store = [&](const char* name, int current, int baseline) {
                 if (current != baseline) { put(row, name, current); edited = true; }
@@ -255,13 +301,14 @@ private:
     }
     std::string_view control_id(std::size_t i) const { return i < controls_.size() ? controls_[i].id : menu_control; }
     std::string encode_layout() const {
-        SettingsJsonWriter out(0, 1), controls(0, 2);
+        auto out = SettingsJsonWriter::nested(1);
+        auto controls = SettingsJsonWriter::nested(2);
         put(out, "opacity", touch_->opacity());
         put_flag(out, "fixed", touch_->fixed_stick());
         put_flag(out, "mirrored", touch_->mirrored());
         for (std::size_t i = 0; i < touch_->size(); ++i) {
             const auto a = touch_->anchors()[i];
-            SettingsJsonWriter row(0, 3);
+            auto row = SettingsJsonWriter::nested(3);
             put(row, "x", a.x); put(row, "y", a.y);
             put_flag(row, "right", a.right); put_flag(row, "bottom", a.bottom);
             put(row, "size", a.size); put_flag(row, "hidden", touch_->hidden(i));
@@ -312,8 +359,8 @@ private:
     std::array<ActionBinding, Bindings::count> default_bindings_;
     std::map<std::string, Encoded> saved_;
     std::vector<std::string> warnings_;
-    std::string problem_;
-    bool unreadable_{};
+    std::string problem_, backup_notice_;
+    bool unreadable_{}, pending_{};
 };
 } // namespace def::sdl
 

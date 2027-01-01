@@ -88,13 +88,24 @@ std::optional<int> TouchEditor::TouchPanel::up(float x, float y) {
     return result;
 }
 
+void TouchEditor::TouchPanel::focus(int direction) {
+    const int count = int(buttons_.size());
+    if (!count) return;
+    const auto current = focused_ ? std::ranges::find(buttons_, *focused_, &Button::id) : buttons_.end();
+    int i = current == buttons_.end() ? (direction > 0 ? -1 : 0) : int(current - buttons_.begin());
+    for (int step = 0; step < count; ++step) {
+        i = (i + direction + count) % count;
+        if (buttons_[i].enabled) { focused_ = buttons_[i].id; return; }
+    }
+}
+
 std::vector<UiDraw> TouchEditor::TouchPanel::draw(int button_font) const {
     std::vector<UiDraw> drawing;
     drawing.reserve(1 + buttons_.size() * 2);
     drawing.push_back(UiDraw::card(panel_, kPanel, UiDraw::Surface::panel, kBorder));
     for (const auto& b : buttons_) {
         const auto r = screen(b.bounds);
-        drawing.push_back(UiDraw::card(r, b.id == pressed_ ? kSelected : kPanel | 0xFF000000,
+        drawing.push_back(UiDraw::card(r, b.id == pressed_ || b.id == focused_ ? kSelected : kPanel | 0xFF000000,
                                        UiDraw::Surface::button, kBorder));
         drawing.push_back({UiDraw::Kind::text, {r.x + 3, r.y, r.w - 6, r.h},
                             !b.enabled ? kMuted : b.action ? kValue : kText, b.label, 0,
