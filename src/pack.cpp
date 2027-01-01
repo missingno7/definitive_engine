@@ -773,7 +773,7 @@ struct ExportMedia {
     std::uint64_t frames;
     int rate = 0;
     unsigned channels = 0;
-    std::optional<std::uint64_t> loop;
+    std::optional<std::uint64_t> loop{};
     int period = 0;
     bool indexed = false;
 };
