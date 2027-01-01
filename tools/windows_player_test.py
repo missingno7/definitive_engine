@@ -52,7 +52,8 @@ def launch(executable, prefs, title, smoke=()):
             while time.monotonic() < deadline:
                 if child.poll() is not None:
                     raise ValueError(f"{executable.name} exited before showing {title!r}")
-                matched = [window for window, caption in windows(child) if caption == title]
+                matched = [window for window, caption in windows(child)
+                           if caption == title or title.endswith("*") and caption.startswith(title[:-1])]
                 if matched:
                     time.sleep(0.7)
                     if child.poll() is not None:
