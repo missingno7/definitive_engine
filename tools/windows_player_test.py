@@ -108,7 +108,8 @@ def verify_starts(executable, fixture, work, options, modes=("empty", "beside", 
         shutil.copyfile(executable, player)
         before = snapshot(folder)
         if mode == "read-only":
-            subprocess.run([acl, data, "/deny", sid + ":(OI)(CI)(WD,AD,WEA,WA,D,DC)"],
+            # Denying D would deny SYNCHRONIZE with it, and then nobody can read either.
+            subprocess.run([acl, data, "/deny", sid + ":(OI)(CI)(WD,AD,WEA,WA,DC)"],
                            check=True, stdout=subprocess.DEVNULL)
         try:
             title = options["data_window"] if mode == "empty" else options["game_window"]
