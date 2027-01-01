@@ -28,6 +28,7 @@ Keys defaults() {
 }
 struct Game {
     bool quit{};
+    bool hide_hard{}, hide_volume{}, disable_volume{};
     int changes{};
     Configuration<Values, Keys> config;
     Values& settings = config.active();
@@ -37,6 +38,8 @@ struct Game {
     explicit Game(std::filesystem::path folder = {})
         : config(folder.empty() ? folder : folder / "settings.json", {}, fields, defaults(), controls) {}
     std::optional<std::string_view> available(std::string_view id) const {
+        if ((id == "hard" && hide_hard) || (id == "volume" && hide_volume)) return {};
+        if (id == "volume" && disable_volume) return "Audio unavailable";
         return id == "fullscreen" ? "Window managed by platform" : "";
     }
     void changed(std::string_view id) { if (id == "quit") quit = true; else ++changes; }
@@ -122,9 +125,9 @@ void run(int paints) {
         e.type = SDL_EVENT_MOUSE_BUTTON_DOWN; menu.event(e); draw_between_events();
         e.type = SDL_EVENT_MOUSE_BUTTON_UP; menu.event(e); draw_between_events();
     };
-    menu.layout({}, {}, true);
+    menu.layout({}, {}, true, 0, {}, {}, {.touchscreen = true});
     key(SDL_SCANCODE_F10);
-    menu.layout(screen, screen, true);
+    menu.layout(screen, screen, true, 0, {}, {}, {.touchscreen = true});
     tap(menu.bounds("settings"));
     key(SDL_SCANCODE_RETURN);
     check(!game.settings.fullscreen && game.changes == 0);
@@ -176,7 +179,7 @@ void run(int paints) {
 void painters() {
     Game game;
     constexpr Box out{0, 0, 800, 600};
-    game.menu.layout(out, {11, 5, 770, 581}, true);
+    game.menu.layout(out, {11, 5, 770, 581}, false, 0, {}, {}, {.touchscreen = true});
     auto b = game.menu.control_bounds(menu_control);
     const auto commands = game.menu.draw();
     check(commands.front().bounds == b);
@@ -245,6 +248,12 @@ void configuration_files() {
     const auto text = read(path);
     check(text.find("79") != std::string::npos && text.find("ignored") == std::string::npos &&
           text.find("fullscreen") == std::string::npos && text.find("version") == std::string::npos);
+    const auto contains = [&](std::string_view fragment) { return text.find(fragment) != std::string::npos; };
+    check(contains("\n  \"bindings\": {\n    \"jump\": {\n      \"key\": ") && contains("\n    }\n  },"));
+    check(contains("\n    \"fixed\": true,\n    \"mirrored\": true,\n    \"controls\": {\n      \"jump\": {") &&
+          (contains("\n        \"right\": true") || contains("\n        \"right\": false")) &&
+          (contains("\n        \"bottom\": true") || contains("\n        \"bottom\": false")) &&
+          contains("\n        \"hidden\": false\n      }"));
     constexpr std::array swapped_actions{actions[1], actions[0]};
     constexpr std::array reordered_controls{original_controls[1], original_controls[0]};
     constexpr std::array reordered_fields{fields[4], fields[3], fields[2], fields[1], fields[0]};
@@ -254,6 +263,7 @@ void configuration_files() {
     check(again.bindings().binding(1).key == SDL_SCANCODE_J && again.bindings().binding(0).key == SDL_SCANCODE_U);
     check(again.layout()->fixed_stick() && again.layout()->mirrored() && again.layout()->opacity() == 50 &&
           again.layout()->anchors()[1] == config.layout()->anchors()[0]);
+    check(again.warnings().empty());
 
     write("{ truncated");
     Game broken(folder);
@@ -515,6 +525,125 @@ void touch_reaches_actions() {
     finger(def::sdl::Phase::down, menu_control); // drawn by the engine, no route of the game
     check(!game.keys.held(Action::jump));
 }
+
+void tablet_regressions() {
+    Game game;
+    auto& menu = game.menu;
+    using Sheet = decltype(game.menu)::Sheet;
+    constexpr Box out{0, 0, 1920, 1200};
+    menu.layout(out, out, false, 8.8, {}, {}, {.touchscreen = true});
+    const auto key = [&](SDL_Scancode code, Uint32 type = SDL_EVENT_KEY_DOWN, bool repeat = false) {
+        SDL_Event e{};
+        e.type = type; e.key.scancode = code; e.key.repeat = repeat;
+        return menu.event(e);
+    };
+    const auto finger = [&](Box box, Uint32 type) {
+        SDL_Event e{};
+        e.type = type; e.tfinger.fingerID = 33;
+        e.tfinger.x = float(box.x + box.w / 2) / out.w;
+        e.tfinger.y = float(box.y + box.h / 2) / out.h;
+        return menu.event(e);
+    };
+    const auto tap = [&](Box box) {
+        check(box.w > 0 && finger(box, SDL_EVENT_FINGER_DOWN));
+        check(finger(box, SDL_EVENT_FINGER_UP));
+    };
+    const auto label = [&](std::string_view text) {
+        const auto drawings = menu.draw();
+        const auto item = std::ranges::find(drawings, text, &UiDraw::label);
+        return item == drawings.end() ? Box{} : item->bounds;
+    };
+    const auto panel = [&] {
+        const auto drawings = menu.draw();
+        const auto item = std::ranges::find(drawings, UiDraw::Surface::panel, &UiDraw::surface);
+        check(item != drawings.end());
+        return item->bounds;
+    };
+
+    check(menu.menu_control_visible() && menu.draw().size() == 4);
+    tap(menu.control_bounds(menu_control));
+    check(menu.sheet() == Sheet::pause && !menu.menu_control_visible());
+    check(key(SDL_SCANCODE_AC_BACK) && key(SDL_SCANCODE_AC_BACK, SDL_EVENT_KEY_UP) && !menu.paused());
+    check(!key(SDL_SCANCODE_AC_BACK, SDL_EVENT_KEY_DOWN, true) && !menu.paused());
+    check(key(SDL_SCANCODE_AC_BACK) && menu.sheet() == Sheet::pause);
+    tap(menu.bounds("settings"));
+    check(key(SDL_SCANCODE_AC_BACK) && menu.sheet() == Sheet::pause && menu.selected() == "settings");
+    check(key(SDL_SCANCODE_AC_BACK, SDL_EVENT_KEY_UP));
+
+    game.disable_volume = true;
+    tap(menu.bounds("settings"));
+    const auto frame = panel(), close = label("Close"), picture = label("Picture"), sound = label("Sound"), keys = label("Keys");
+    tap(keys);
+    check(menu.page() == "keys" && panel() == frame && label("Close") == close && label("Picture") == picture);
+    tap(sound);
+    check(menu.page() == "sound" && menu.selected() == "mute" && panel() == frame && label("Close") == close);
+    key(SDL_SCANCODE_UP);
+    check(menu.selected() == "volume" && label("Audio unavailable").w > 0);
+    game.hide_volume = game.hide_hard = true;
+    menu.layout(out, out, false, 8.8, {}, {}, {.touchscreen = true});
+    check(menu.selected() == "mute" && label("Game").w == 0 && label("Keys") == keys && panel() == frame);
+    game.hide_volume = game.hide_hard = false;
+    menu.layout(out, out, false, 8.8, {}, {}, {.touchscreen = true});
+    check(label("Game").w > 0 && label("Keys") == keys && panel() == frame);
+    tap(close);
+    check(menu.sheet() == Sheet::pause);
+    menu.open(Sheet::closed);
+
+    const auto corner = menu.control_bounds(menu_control);
+    menu.layout(out, out, false, 8.8, {}, {}, {});
+    for (const auto device : {SDL_EVENT_KEY_DOWN, SDL_EVENT_GAMEPAD_BUTTON_DOWN,
+                             SDL_EVENT_GAMEPAD_AXIS_MOTION, SDL_EVENT_MOUSE_MOTION, SDL_EVENT_MOUSE_WHEEL}) {
+        check(!finger({500, 300, 10, 10}, SDL_EVENT_FINGER_DOWN) && menu.menu_control_visible());
+        SDL_Event e{};
+        e.type = SDL_EVENT_MOUSE_MOTION; e.motion.which = SDL_TOUCH_MOUSEID;
+        check(!menu.event(e) && menu.menu_control_visible());
+        e = {}; e.type = device;
+        if (device == SDL_EVENT_KEY_DOWN) e.key.scancode = SDL_SCANCODE_SPACE;
+        if (device == SDL_EVENT_GAMEPAD_BUTTON_DOWN) e.gbutton.button = SDL_GAMEPAD_BUTTON_SOUTH;
+        if (device == SDL_EVENT_GAMEPAD_AXIS_MOTION) e.gaxis.value = 23000;
+        check(!menu.event(e) && !menu.menu_control_visible() && menu.draw().empty());
+    }
+    tap(corner); // A first touch can hit Menu even before the first frame draws it.
+    check(menu.sheet() == Sheet::pause);
+    menu.open(Sheet::closed);
+    menu.layout(out, out, false, 8.8, {}, {}, {.fixed = true});
+    menu.open(Sheet::settings);
+    check(menu.page() == "sound" && label("Picture").w == 0 && menu.bounds("fullscreen").w == 0);
+    check(!game.settings.fullscreen);
+}
+
+void touch_default_on_restart() {
+    struct Options { bool touch = true; };
+    constexpr std::array items{standard_field<Standard::touch_controls, &Options::touch, Options>()};
+    const auto file = std::filesystem::current_path() / "system-menu-configuration" / "touch-default.json";
+    std::filesystem::remove(file);
+    Configuration config(file, Options{}, std::span<const MenuField<Options>>(items), defaults());
+    config.load();
+    check(config.active().touch);
+    struct Host {
+        std::optional<std::string_view> available(std::string_view) const { return ""; }
+        void changed(std::string_view) {}
+    } host;
+    SystemMenu menu(host, config);
+    constexpr Box out{0, 0, 800, 600};
+    menu.layout(out, out, true, 0, {}, {}, {.touchscreen = true});
+    menu.open(decltype(menu)::Sheet::settings);
+    check(menu.page() == "keys");
+    SDL_Event event{};
+    event.type = SDL_EVENT_KEY_DOWN;
+    event.key.scancode = SDL_SCANCODE_PAGEUP;
+    check(menu.event(event) && menu.selected() == "touch_controls");
+    event.key.scancode = SDL_SCANCODE_RETURN;
+    check(menu.event(event) && !config.active().touch);
+    menu.open(decltype(menu)::Sheet::closed);
+    menu.layout(out, out, false, 0, {}, {}, {.touchscreen = true});
+    event.type = SDL_EVENT_FINGER_DOWN;
+    event.tfinger.x = event.tfinger.y = .5f;
+    check(!menu.event(event) && menu.menu_control_visible() && !config.active().touch);
+    Configuration restarted(file, Options{}, std::span<const MenuField<Options>>(items), defaults());
+    restarted.load();
+    check(!restarted.active().touch);
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -526,6 +655,8 @@ int main(int argc, char** argv) try {
     touch_reaches_actions();
     reset_layout();
     stacked_rows();
+    tablet_regressions();
+    touch_default_on_restart();
     const auto folder = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{};
     if (!folder.empty()) std::filesystem::create_directories(folder);
     examples(folder);

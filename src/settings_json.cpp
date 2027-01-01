@@ -283,11 +283,17 @@ void preserve_json_member(std::vector<RawJsonMember>& unknown, const JsonMember&
     }
 }
 
-SettingsJsonWriter::SettingsJsonWriter(int version)
-    : text_(version ? "{\n  \"version\": " + std::to_string(version) : "{") {}
+SettingsJsonWriter::SettingsJsonWriter(int version, int depth) : text_("{"), depth_(depth) {
+    if (version) add("version", std::to_string(version), false);
+}
+
+void SettingsJsonWriter::start_member() {
+    text_ += text_.size() == 1 ? "\n" : ",\n";
+    text_.append(2 * (depth_ + 1), ' ');
+}
 
 void SettingsJsonWriter::add(std::string_view key, std::string_view value, bool quote_value) {
-    text_ += text_.size() == 1 ? "\n  " : ",\n  ";
+    start_member();
     quote(text_, key);
     text_ += ": ";
     if (quote_value) {
@@ -298,14 +304,17 @@ void SettingsJsonWriter::add(std::string_view key, std::string_view value, bool 
 }
 
 void SettingsJsonWriter::add_raw(std::string_view key_token, std::string_view value_token) {
-    text_ += text_.size() == 1 ? "\n  " : ",\n  ";
+    start_member();
     text_ += key_token;
     text_ += ": ";
     text_ += value_token;
 }
 
 std::string SettingsJsonWriter::finish() && {
-    text_ += "\n}\n";
+    text_ += '\n';
+    text_.append(2 * depth_, ' ');
+    text_ += '}';
+    if (!depth_) text_ += '\n';
     return std::move(text_);
 }
 

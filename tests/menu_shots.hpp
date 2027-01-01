@@ -87,9 +87,17 @@ void sheets(Menu& menu, std::string_view first_control, bool touch, def::UiFont 
     menu.open();
     record("pause");
     menu.open(Sheet::settings);
+    std::vector<def::Box> settings_header;
     const auto first_page = menu.page();
     do {
         record(menu.page());
+        std::vector<def::Box> header;
+        for (const auto& command : menu.draw()) {
+            if (command.surface == def::UiDraw::Surface::panel || command.text_role == def::UiDraw::TextRole::tab)
+                header.push_back(command.bounds);
+        }
+        if (settings_header.empty()) settings_header = header;
+        if (header != settings_header) throw std::runtime_error("Settings frame moved on " + std::string(menu.page()));
         const auto first_row = menu.selected();
         for (int i = 0; i < 128; ++i) {
             e.type = SDL_EVENT_KEY_DOWN;

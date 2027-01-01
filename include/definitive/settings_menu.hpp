@@ -99,6 +99,9 @@ public:
 private:
     const std::vector<MenuRow>& rows() const;
     bool selectable(int row) const;
+    bool visible_tab(int tab) const;
+    int next_tab(int tab, int direction) const;
+    void first_row();
     void layout_panel();
     void layout_responsive();
     std::vector<UiDraw> draw_responsive(std::string_view title, const MenuHints& hints) const;

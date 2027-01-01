@@ -11,6 +11,7 @@ namespace def::sdl {
 // screen only on first contact. A trackpad reports finger positions in its
 // own coordinate system, which cannot be used for on-screen hit testing.
 inline bool has_touchscreen() {
+    if (!SDL_WasInit(SDL_INIT_VIDEO)) return false;
     int count = 0;
     auto* ids = SDL_GetTouchDevices(&count);
     bool found = false;
@@ -25,6 +26,7 @@ namespace detail {
 inline bool screen_contact(SDL_TouchID id) {
     if (id == SDL_MOUSE_TOUCHID || id == SDL_PEN_TOUCHID)
         return false;
+    if (!SDL_WasInit(SDL_INIT_VIDEO)) return true;
     const auto type = SDL_GetTouchDeviceType(id);
     // Keep unclassified events, including cancellation after device removal.
     return type == SDL_TOUCH_DEVICE_DIRECT || type == SDL_TOUCH_DEVICE_INVALID;

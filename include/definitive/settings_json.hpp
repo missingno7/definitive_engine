@@ -44,13 +44,15 @@ void preserve_json_member(std::vector<RawJsonMember>& unknown, const JsonMember&
 
 class SettingsJsonWriter {
 public:
-    explicit SettingsJsonWriter(int version);
+    explicit SettingsJsonWriter(int version, int depth = 0);
     void add(std::string_view key, std::string_view value, bool quote_value);
     void add_raw(std::string_view key_token, std::string_view value_token);
     std::string finish() &&;
 
 private:
     std::string text_;
+    int depth_;
+    void start_member();
 };
 
 } // namespace def

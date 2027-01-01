@@ -25,6 +25,26 @@ bool Menu::selectable(int row) const {
     return item.selectable() && (!style_.skip_disabled || item.reason.empty());
 }
 
+bool Menu::visible_tab(int tab) const {
+    return !style_.responsive || !pages_[tab].rows.empty();
+}
+
+int Menu::next_tab(int tab, int direction) const {
+    const int count = int(pages_.size());
+    for (int i = 0; i < count; ++i) {
+        tab = step_tab(tab, count, direction);
+        if (visible_tab(tab)) return tab;
+    }
+    return 0;
+}
+
+void Menu::first_row() {
+    const int count = int(rows().size());
+    cursor_.home(count, [&](int i) { return selectable(i) && rows()[i].reason.empty(); });
+    if (cursor_.row == count)
+        cursor_.home(count, [&](int i) { return selectable(i); });
+}
+
 void Menu::pages(std::vector<MenuPage> pages) {
     const auto page = page_id(), selected = row_id();
     const bool geometry_changed = style_.responsive ? pages != pages_ :
@@ -36,12 +56,15 @@ void Menu::pages(std::vector<MenuPage> pages) {
         const auto found = std::ranges::find(pages_, page, &MenuPage::id);
         tab_ = found == pages_.end() ? 0 : int(found - pages_.begin());
         const auto item = std::ranges::find(rows(), selected, &MenuRow::id);
-        cursor_.row = item == rows().end() ? 0 : int(item - rows().begin());
+        if (item != rows().end()) cursor_.row = int(item - rows().begin());
+        else if (style_.responsive) first_row();
+        else cursor_.row = 0;
         if (const auto* row = captured_row(); !capture_id().empty() && (page_id() != page || !row || !row->reason.empty()))
             capture.cancel();
     }
     if (tab_ >= int(pages_.size())) select_tab(0);
-    if (safe_ && geometry_changed) layout_panel();
+    if (style_.responsive && tab_ < int(pages_.size()) && !visible_tab(tab_)) select_tab(next_tab(tab_, 1));
+    if (safe_ && (geometry_changed || !open_)) layout_panel();
     else reveal();
 }
 
@@ -72,7 +95,9 @@ std::vector<Box> Menu::targets() const {
         if (style_.responsive) return {clear_, cancel_};
         return {clear_};
     }
-    auto targets = tabs_;
+    std::vector<Box> targets;
+    for (int i = 0; i < int(tabs_.size()); ++i)
+        if (visible_tab(i)) targets.push_back(tabs_[i]);
     if (!style_.list) targets.push_back(close_);
     for (int i = cursor_.first; i < visible_end(); ++i)
         if (selectable(i)) targets.push_back(row_bounds(i));
@@ -82,10 +107,12 @@ std::vector<Box> Menu::targets() const {
 }
 
 void Menu::select_tab(int tab) {
+    if (style_.responsive && tab < int(pages_.size()) && !visible_tab(tab)) tab = next_tab(tab, 1);
     tab_ = tab;
     capture.cancel();
     capture.slot = 0;
     cursor_ = {};
+    if (style_.responsive) first_row();
     if (style_.responsive && safe_) layout_panel();
     else reveal();
 }
@@ -113,6 +140,7 @@ void Menu::layout(Box safe, MenuStyle style, std::optional<Box> output) {
     safe_ = safe;
     style_ = style;
     output_ = full;
+    panel_ = {};
     layout_panel();
 }
 
@@ -183,13 +211,13 @@ void Menu::layout_responsive() {
         if (!style_.list) for (const auto& page : pages_) width += type.extent(page.title, px).w + 2 * pad;
         return width;
     };
-    const auto measure_rows = [&](int px) {
+    const auto measure_rows = [&](const MenuPage& page, int px) {
         std::array<int, 3> widths{};
         const auto add = [&](int col, std::string_view text) {
             widths[col] = std::max(widths[col], type.extent(text, px).w);
         };
-        if (bindings) { add(0, "Action"); add(1, "Primary"); add(2, "Secondary"); }
-        for (const auto& row : rows()) {
+        if (page.binding_columns) { add(0, "Action"); add(1, "Primary"); add(2, "Secondary"); }
+        for (const auto& row : page.rows) {
             add(0, row.label);
             if (row.kind == MenuRowKind::binding) {
                 add(1, row.value); add(2, row.secondary);
@@ -198,35 +226,64 @@ void Menu::layout_responsive() {
         return widths;
     };
     const int padding = 6 * pad + arrow;
-    const auto needed = [&](int px, bool stack) {
-        const auto [label, value, secondary] = measure_rows(px);
+    const auto needed = [&](const MenuPage& page, int px, bool stack) {
+        const auto [label, value, secondary] = measure_rows(page, px);
         return padding + (stack ? std::max(label, value + secondary + pad) : label + value + secondary);
     };
     const int min = type.minimum();
-    const int width = std::min(max_width, std::max({style_.max_width, tab_width(min), needed(min, false)}));
-    stacked_ = needed(min, false) > width;
+    const bool keep_panel = open_ && panel_.w > 0;
+    int width = panel_.w;
+    if (!keep_panel) {
+        width = std::max(style_.max_width, tab_width(min));
+        for (const auto& page : pages_) width = std::max(width, needed(page, min, false));
+        width = std::min(max_width, width);
+    }
+    const MenuPage empty{};
+    const auto& active = tab_ < int(pages_.size()) ? pages_[tab_] : empty;
+    stacked_ = needed(active, min, false) > width;
     title_font_ = type.largest(std::max(min, header_height_ * 3 / 5), [&](int px) {
         return type.extent("Settings", px).h <= header_height_ - 2;
     });
     tab_font_ = type.largest(title_font_, [&](int px) {
         return tab_width(px) <= width && type.extent("Gamepad", px).h <= header_height_ - 2;
     });
-    row_font_ = type.largest(title_font_, [&](int px) {
-        return needed(px, stacked_) <= width && type.extent("Primary", px).h <= base - 4;
-    });
-    const auto widths = measure_rows(row_font_);
+    const auto row_font = [&](const MenuPage& page, bool stack) {
+        return type.largest(title_font_, [&](int px) {
+            return needed(page, px, stack) <= width && type.extent("Primary", px).h <= base - 4;
+        });
+    };
+    const auto row_height = [&](bool stack, int font) {
+        return stack ? std::max(base, 2 * type.extent("Primary", font).h + pad) : base;
+    };
+    row_font_ = row_font(active, stacked_);
+    const auto widths = measure_rows(active, row_font_);
     value_start_ = stacked_ ? 0 : widths[0] + 2 * pad;
     primary_width_ = widths[1] + 2;
     secondary_width_ = widths[2] + 2;
-    height_ = stacked_ ? std::max(base, 2 * type.extent("Primary", row_font_).h + pad) : base;
-    const int header = pad + header_height_ * (style_.list ? 1 : 2) + (bindings ? header_height_ : 0);
+    height_ = row_height(stacked_, row_font_);
+    const int main_header = pad + header_height_ * (style_.list ? 1 : 2);
+    const int header = main_header + (bindings ? header_height_ : 0);
     const int foot = style_.footer_rows * header_height_ + pad;
-    const int count = std::min(style_.max_rows, std::max(1, int(rows().size())));
-    lines_ = std::clamp((max_height - header - foot) / row_stride(), 1, count);
-    const int h = header + lines_ * row_stride() + foot;
-    panel_ = {safe.x + (safe.w - width) / 2, safe.y + (safe.h - h) / 2, width, h};
+    if (!keep_panel) {
+        int body = base;
+        for (const auto& page : pages_) {
+            if (page.rows.empty()) {
+                if (page.binding_columns) body = std::max(body, base + header_height_);
+                continue;
+            }
+            const bool stack = needed(page, min, false) > width;
+            const int stride = row_height(stack, row_font(page, stack)) + style_.row_gap;
+            const int column_header = page.binding_columns ? header_height_ : 0;
+            const int room = (max_height - main_header - foot - column_header) / stride;
+            const int count = std::min(style_.max_rows, int(page.rows.size()));
+            body = std::max(body, column_header + std::clamp(room, 1, count) * stride);
+        }
+        const int h = main_header + body + foot;
+        panel_ = {safe.x + (safe.w - width) / 2, safe.y + (safe.h - h) / 2, width, h};
+    }
+    lines_ = std::clamp((panel_.h - header - foot) / row_stride(), 1, style_.max_rows);
     content_ = panel_.y + header;
-    footer_ = content_ + lines_ * row_stride();
+    footer_ = panel_.y + panel_.h - foot;
     const int close_width = type.extent("Close", tab_font_).w + 2 * pad;
     close_ = {panel_.x + width - pad - close_width, panel_.y + pad, close_width, header_height_};
     tabs_.clear();
@@ -241,7 +298,7 @@ void Menu::layout_responsive() {
         }
     }
     up_ = {panel_.x + width - arrow - pad, content_, arrow, arrow};
-    down_ = {up_.x, footer_ - arrow, arrow, arrow};
+    down_ = {up_.x, content_ + lines_ * row_stride() - arrow, arrow, arrow};
     const int prompt_height = 3 * height_ + 2 * pad;
     prompt_ = {panel_.x, panel_.y + (panel_.h - prompt_height) / 2, width, prompt_height};
     const int button_width = (width - 3 * pad) / 2;
@@ -323,7 +380,7 @@ Menu::Result Menu::command(MenuCommand command) {
         cursor_.step(int(rows().size()), command == Up ? -1 : 1, [&](int i) { return selectable(i); });
         return {};
     case NextTab: case PrevTab:
-        select_tab(step_tab(tab_, int(pages_.size()), command == NextTab ? 1 : -1));
+        select_tab(next_tab(tab_, command == NextTab ? 1 : -1));
         return {};
     case Close: return {Kind::close};
     default: return edit(command);
@@ -346,7 +403,7 @@ Menu::Result Menu::tap(int x, int y) {
         scroll(up ? 1 : -1);
         return {};
     }
-    if (auto tab = first_hit(tabs_.size(), x, y, [&](auto i) { return tabs_[i]; })) {
+    if (auto tab = first_hit(tabs_.size(), x, y, [&](auto i) { return visible_tab(int(i)) ? tabs_[i] : Box{}; })) {
         if (tab_ != int(*tab) && *tab < pages_.size()) select_tab(int(*tab));
         return {};
     }
@@ -535,7 +592,7 @@ std::vector<UiDraw> Menu::draw_responsive(std::string_view title, const MenuHint
          style_.list ? center : left, title_font_, Role::title);
     if (!style_.list) button(close_, "Close", false, tab_font_, Role::tab);
     for (std::size_t i = 0; i < tabs_.size(); ++i)
-        button(tabs_[i], pages_[i].title, i == std::size_t(tab_), tab_font_, Role::tab);
+        if (visible_tab(int(i))) button(tabs_[i], pages_[i].title, i == std::size_t(tab_), tab_font_, Role::tab);
 
     const auto binding_columns = [&](Box box, std::string_view label, std::string_view primary,
                                      std::string_view secondary, bool heading, bool focused) {

@@ -112,6 +112,16 @@ private:
         return true;
     }
     static void put(SettingsJsonWriter& out, std::string_view key, int n) { out.add(key, std::to_string(n), false); }
+    static void put_flag(SettingsJsonWriter& out, std::string_view key, bool value) {
+        out.add(key, value ? "true" : "false", false);
+    }
+    static bool flag(const SettingsJson& json, const char* key, bool& value) {
+        const auto* item = member(json, key);
+        if (!item) return true;
+        if (item->kind != JsonKind::boolean) return false;
+        value = item->scalar() == "true";
+        return true;
+    }
     void invalid(std::string_view id) { warnings_.push_back("Invalid value for " + std::string(id) + "; using the default"); }
     void remember(const Field& field) { saved_[field.key] = {field.text(active_), field.number.quoted()}; }
     bool move_aside(std::string& notice) {
@@ -136,12 +146,12 @@ private:
         return true;
     }
     void remember_bindings() {
-        SettingsJsonWriter out(0);
+        SettingsJsonWriter out(0, 1);
         bool has_edits = false;
         for (std::size_t i = 0; i < Bindings::count; ++i) {
             const auto a = bindings_.binding(i);
             const auto d = default_bindings_[i];
-            SettingsJsonWriter row(0);
+            SettingsJsonWriter row(0, 2);
             bool edited = false;
             const auto store = [&](const char* name, int current, int baseline) {
                 if (current != baseline) { put(row, name, current); edited = true; }
@@ -175,16 +185,16 @@ private:
     }
     std::string_view control_id(std::size_t i) const { return i < controls_.size() ? controls_[i].id : menu_control; }
     std::string encode_layout() const {
-        SettingsJsonWriter out(0), controls(0);
+        SettingsJsonWriter out(0, 1), controls(0, 2);
         put(out, "opacity", touch_->opacity());
-        put(out, "fixed", touch_->fixed_stick());
-        put(out, "mirrored", touch_->mirrored());
+        put_flag(out, "fixed", touch_->fixed_stick());
+        put_flag(out, "mirrored", touch_->mirrored());
         for (std::size_t i = 0; i < touch_->size(); ++i) {
             const auto a = touch_->anchors()[i];
-            SettingsJsonWriter row(0);
+            SettingsJsonWriter row(0, 3);
             put(row, "x", a.x); put(row, "y", a.y);
-            put(row, "right", a.right); put(row, "bottom", a.bottom);
-            put(row, "size", a.size); put(row, "hidden", touch_->hidden(i));
+            put_flag(row, "right", a.right); put_flag(row, "bottom", a.bottom);
+            put(row, "size", a.size); put_flag(row, "hidden", touch_->hidden(i));
             controls.add(control_id(i), std::move(row).finish(), false);
         }
         out.add("controls", std::move(controls).finish(), false);
@@ -193,10 +203,11 @@ private:
     bool read_layout(const JsonMember& entry) {
         const auto json = parse_settings_json(entry.raw_value);
         if (!json.warning.empty()) return false;
-        int opacity = opacity_, fixed = 0, mirrored = 0;
+        int opacity = opacity_;
+        bool fixed = false, mirrored = false;
         if (!number(json, "opacity", opacity, 20, 100)) { invalid("opacity"); opacity = opacity_; }
-        if (!number(json, "fixed", fixed, 0, 1)) invalid("fixed");
-        if (!number(json, "mirrored", mirrored, 0, 1)) invalid("mirrored");
+        if (!flag(json, "fixed", fixed)) invalid("fixed");
+        if (!flag(json, "mirrored", mirrored)) invalid("mirrored");
         const auto* group = member(json, "controls");
         if (!group && !member(json, "opacity") && !member(json, "fixed") && !member(json, "mirrored")) return false;
         const auto entries = group ? parse_settings_json(group->raw_value) : SettingsJson{};
@@ -207,15 +218,16 @@ private:
             if (!item) continue;
             const auto row = parse_settings_json(item->raw_value);
             auto& a = anchors[i];
-            int x = a.x, y = a.y, size = a.size, right = a.right, bottom = a.bottom, hidden = a.hidden;
+            int x = a.x, y = a.y, size = a.size;
+            bool right = a.right, bottom = a.bottom, hidden = a.hidden;
             using A = TouchLayout::Anchor;
             if (!row.warning.empty() || !number(row, "x", x, 0, A::kMost) || !number(row, "y", y, 0, A::kMost) ||
-                !number(row, "size", size, A::kMinSize, A::kMaxSize) || !number(row, "right", right, 0, 1) ||
-                !number(row, "bottom", bottom, 0, 1) || !number(row, "hidden", hidden, 0, 1)) {
+                !number(row, "size", size, A::kMinSize, A::kMaxSize) || !flag(row, "right", right) ||
+                !flag(row, "bottom", bottom) || !flag(row, "hidden", hidden)) {
                 invalid(control_id(i));
                 continue;
             }
-            a = {bool(right), bool(bottom), std::uint16_t(x), std::uint16_t(y), std::uint8_t(size), bool(hidden) && !touch_->kept(i)};
+            a = {right, bottom, std::uint16_t(x), std::uint16_t(y), std::uint8_t(size), hidden && !touch_->kept(i)};
         }
         return touch_->restore_anchors(anchors, opacity, fixed, mirrored);
     }
