@@ -473,7 +473,7 @@ def native_build(cfg, args, work, cmake, sdl, ttf, abi):
     generator = "MinGW Makefiles" if os.name == "nt" else "Ninja"
     configure = [cmake, "-S", cfg["root"], "-B", work, "-G", generator, "-DCMAKE_BUILD_TYPE=Release",
                  f"-DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE={'ON' if lto else 'OFF'}",
-                 "-DBUILD_TESTING=OFF", f"-DDEF_ENGINE={cfg.get('engine', ENGINE).as_posix()}",
+                 "-DBUILD_TESTING=OFF", f"-DDEF_ENGINE={cfg.get('engine', ENGINE).as_posix()}", f"-DDEF_ENGINE_COMMIT={cfg.get('engine_commit', '')}",
                  f"-DPython3_EXECUTABLE={Path(sys.executable).as_posix()}", f"-DSDL3_DIR={sdl.as_posix()}"]
     ndk = args.sdk / "ndk" / options["ndk"]
     configure.extend([f"-DANDROID_ABI={abi}", f"-DANDROID_PLATFORM=android-{options.get('min_sdk', 21)}",
@@ -784,6 +784,7 @@ def desktop(cfg, args, build):
             raise ValueError("The engine commit does not contain the Windows player module")
         cfg = read_game(tree / "android/package.json")
         cfg["engine"] = engine
+        cfg["engine_commit"] = engine_commit
         cfg["private"] = args.private and bool(cfg.get("bundled_original"))
         options = cfg["desktop"]
         expected = options.get("exe", "")
@@ -795,6 +796,7 @@ def desktop(cfg, args, build):
         run(cmake, "-S", tree, "-B", native, "-G", args.generator, "-DCMAKE_BUILD_TYPE=Release",
             "-DBUILD_TESTING=OFF", "-DDEF_WINDOWS_PLAYER=ON",
             f"-DDEF_ENGINE={engine.as_posix()}",
+            f"-DDEF_ENGINE_COMMIT={engine_commit}",
             f"-DDEF_SDL_ARCHIVE={args.sdl_archive.as_posix()}",
             f"-DDEF_TTF_ARCHIVE={args.ttf_archive.as_posix()}",
             f"-DDEF_FREETYPE_ARCHIVE={args.freetype_archive.as_posix()}",
