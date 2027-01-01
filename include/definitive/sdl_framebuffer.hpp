@@ -34,10 +34,8 @@ struct FrameProjection {
     FrameBounds bounds;
     int output_w, output_h, logical_w, logical_h;
 
-    // Keep margin coordinates for captured drags.
-    std::optional<FramePoint> window_to_frame(float nx, float ny) const {
-        return bounds.point(logical_w, logical_h, nx * float(output_w), ny * float(output_h));
-    }
+    // From pixels of the output. Points beside the picture stay for captured drags.
+    std::optional<FramePoint> point(float x, float y) const { return bounds.point(logical_w, logical_h, x, y); }
 };
 
 // Draw into the current output. Leave the final swap to the caller so it

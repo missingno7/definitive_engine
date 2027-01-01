@@ -22,6 +22,11 @@ constexpr std::uint32_t xrgb(Color c) {
     return 0xff000000u | (std::uint32_t(c.r) << 16) | (std::uint32_t(c.g) << 8) | c.b;
 }
 
+// Straight alpha over a pixel of an opaque picture.
+inline std::uint32_t over_xrgb(Color color, std::uint32_t below) {
+    return xrgb(over(color, {std::uint8_t(below >> 16), std::uint8_t(below >> 8), std::uint8_t(below)}));
+}
+
 // Fade expanded colors. Round each channel only once. Palette alpha is a
 // cutout flag and stays discrete until the destination publication.
 inline Color fade_color(Color a, Color b, double fraction) {

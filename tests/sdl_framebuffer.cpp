@@ -119,8 +119,8 @@ int main() {
     const XrgbFrame frame{4, 4, pixels, 1., 2, 1};
     const auto projection = screen.layout(2, 2, frame.pixel_aspect, FrameScale::fit);
     if (!projection) return 7;
-    const auto center = projection->window_to_frame(.5f, .5f);
-    const auto margin = projection->window_to_frame(0, 0);
+    const auto center = projection->point(float(projection->output_w) / 2, float(projection->output_h) / 2);
+    const auto margin = projection->point(0, 0);
     if (!center || center->x != 1 || center->y != 1 || !margin || margin->x != -1) return 9;
     auto pixel = [&](int x) {
         SDL_FlushRenderer(renderer.get());
@@ -135,7 +135,7 @@ int main() {
     if (!screen.draw(frame, Filter::Nearest, FrameScale::stretch) || pixel(7) != red) return 11;
     screen.invalidate();
     ui[0] = 0xff000000u | red;
-    if (!projection->window_to_frame(0, 0) || !screen.draw(frame, Filter::Nearest, FrameScale::stretch) ||
+    if (!projection->point(0, 0) || !screen.draw(frame, Filter::Nearest, FrameScale::stretch) ||
         !screen.bitmap(&layer) || pixel(0) != red || pixel(7) != green) return 12;
     if (screen.draw({5, 5, pixels}, Filter::Nearest, FrameScale::fit)) return 13;
     std::array<std::uint32_t, 1> dot{0xff000000u | blue};

@@ -4,7 +4,10 @@
 #include "sdl_bitmap.hpp"
 #include "sdl_paths.hpp"
 #include "settings_file.hpp"
+#include <algorithm>
 #include <array>
+#include <iterator>
+#include <optional>
 
 namespace def::sdl {
 
@@ -57,19 +60,24 @@ inline void append_pack_layers(std::vector<PackLayer>& layers, const PackCatalog
     });
 }
 
-// Where a player puts packs without naming them: the folder beside the program.
-inline std::filesystem::path installed_pack() { return base_path() / "hd"; }
+// The folder beside the program, where a player puts packs without naming them, if there is something.
+inline std::optional<std::filesystem::path> installed_pack() {
+    auto folder = base_path() / "hd";
+    std::error_code error;
+    return std::filesystem::exists(folder, error) ? std::optional(std::move(folder)) : std::nullopt;
+}
 
-// Whatever is wrong with that folder is said in the log, and the game goes on without it. False if it was of no use.
-inline bool append_installed_pack(std::vector<PackLayer>& layers, const PackCatalog& base, const char* empty_detail = "") {
-    const auto before = static_cast<std::ptrdiff_t>(layers.size());
+// For packs nobody asked for by name. What is wrong with one is said in the log, and the game goes on without it: false.
+inline bool append_optional_pack(std::vector<PackLayer>& layers, const PackCatalog& base,
+                                 const std::filesystem::path& directory, const char* empty_detail = "") {
+    std::vector<PackLayer> found;
     try {
-        append_pack_layers(layers, base, std::array{installed_pack()}, empty_detail);
-        return true;
+        append_pack_layers(found, base, std::array{directory}, empty_detail);
     } catch (const std::exception& error) {
-        SDL_Log("The pack in the folder hd cannot be used: %s", error.what());
-        layers.erase(layers.begin() + before, layers.end());
+        SDL_Log("The pack cannot be used: %s", error.what());
         return false;
     }
+    std::ranges::move(found, std::back_inserter(layers));
+    return true;
 }
 } // namespace def::sdl

@@ -376,16 +376,17 @@ int main() {
             ~Scratch() { std::error_code error; std::filesystem::remove_all(path, error); }
         } scratch;
         export_test_packs(catalog, scratch.path);
-        {
-            Scratch beside{sdl::installed_pack()};
-            std::filesystem::create_directories(beside.path);
-            std::ofstream(beside.path / "pack.json") << "{";
-            std::vector<PackLayer> found;
-            if (sdl::append_installed_pack(found, catalog) || !found.empty()) return 190;
-            std::filesystem::remove_all(beside.path);
-            std::filesystem::copy(scratch.path / "1x", beside.path, std::filesystem::copy_options::recursive);
-            if (!sdl::append_installed_pack(found, catalog) || found.size() != 1) return 191;
-        }
+        std::filesystem::create_directory(scratch.path / "damaged");
+        std::ofstream(scratch.path / "damaged/pack.json") << "{";
+        std::vector<PackLayer> found;
+        if (sdl::append_optional_pack(found, catalog, scratch.path / "damaged") || !found.empty()) return 190;
+        if (!sdl::append_optional_pack(found, catalog, scratch.path / "1x") || found.size() != 1) return 191;
+        // A list whose second pack is damaged leaves nothing of the first.
+        std::filesystem::create_directory(scratch.path / "listed");
+        std::ofstream(scratch.path / "listed/pack-layers.txt") << "layer-1\nlayer-2\n";
+        std::filesystem::rename(scratch.path / "damaged", scratch.path / "listed/layer-2");
+        std::filesystem::copy(scratch.path / "1x", scratch.path / "listed/layer-1", std::filesystem::copy_options::recursive);
+        if (sdl::append_optional_pack(found, catalog, scratch.path / "listed") || found.size() != 1) return 192;
         for (const int density : {1, 2, 4}) {
             std::array layers{load_pack(catalog, scratch.path / (std::to_string(density) + "x"), sdl::read_pack_png)};
             if (layers[0].replacements.size() != catalog.items().size() || layers[0].contains_original_art) return 84;

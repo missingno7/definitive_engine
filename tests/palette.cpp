@@ -4,6 +4,8 @@
 
 using namespace def;
 int main() {
+    if (over_xrgb({255, 0, 128, 0}, 0xff102030) != 0xff102030 || over_xrgb({1, 2, 3}, 0xff102030) != 0xff010203 ||
+        over_xrgb({255, 0, 128, 128}, 0) != 0xff800040) return 90;
     for (int c = 0; c < 64; ++c) {
         if (expand6(std::uint8_t(c)) != 4 * c + c / 16 ||
             expand6(std::uint8_t(c), Expansion::ScaleFloor) != (c * 255) / 63)
