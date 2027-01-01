@@ -217,18 +217,16 @@ The pilot covers a radial glow. Particle emitters and additional attached
 layer effects can enter when a client needs them. Dave publishes speaker cues.
 # Recorded use
 
-The desktop replay tests can write a TSV with one row per declaration. Set
-`DEF_PACK_USAGE` to an output file. For Overkill's rules readbacks and Dave's
-DOS replay, set `DEF_PACK_PROBE` to a generated pack. For UGH, pass the
-generated directory as `--asset-pack` when running the desktop smoke route.
-For UGH's DOS presenter corpus, set `UGH_TEST_PACK` to that directory and
-`UGH_PACK_USAGE=1`. Each verified replay writes `presenter-pack-usage.tsv`
-beside its readback log.
-Use a different output file for every route. Run
-`python tools/pack_usage.py route1.tsv route2.tsv` to list the items no route
-requested. The TSV also keeps requested items that failed to produce a
-visible draw or reach the audio mix.
-The [round's coverage report](pack-usage.md) records the inputs and results.
+Set `DEF_CATALOG_REPORT` to a JSON path when running a recorded route.
+The report includes the catalog references, items seen in the published
+scene, and items requested, drawn and played by the runtime. Set
+`DEF_CATALOG_ROUTES` to the report paths joined by semicolons when exporting
+the pack. The browser reads the same route evidence.
+
+Overkill's rules readbacks and Dave's DOS replay accept `DEF_PACK_PROBE`
+for a generated pack. UGH! accepts a generated directory as `--asset-pack`
+for a desktop smoke route or `UGH_TEST_PACK` for the DOS presenter replay.
+The [coverage notes](pack-usage.md) explain gaps in the recorded routes.
 
 The counters describe submissions at the renderer and mix. They can count an
 image again on a later picture or a sound again when a new instance starts.

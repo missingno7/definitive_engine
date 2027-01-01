@@ -88,11 +88,13 @@ int main() try {
         CHECK(def::request_pack(layers, 3) == &tile);
         def::PackUsage::record(3, def::PackUse::drawn);
         def::PackUsage::record(4, def::PackUse::played);
-        std::ostringstream result;
-        usage.report(result, catalog);
-        CHECK(result.str() == "name\tkind\trequested\tdrawn\tplayed\n"
-            "tile/1\ttile\t0\t0\t0\ntile/2\ttile\t1\t0\t0\n"
-            "tile/3\ttile\t1\t1\t0\ntile/4\ttile\t0\t0\t1\n");
+        CHECK(usage.counts().size() == 3);
+        CHECK(usage.counts().at(2) == (def::PackUsage::Counts{1, 0, 0}));
+        CHECK(usage.counts().at(3) == (def::PackUsage::Counts{1, 1, 0}));
+        CHECK(usage.counts().at(4) == (def::PackUsage::Counts{0, 0, 1}));
+        CHECK(usage.finish(catalog, scratch.dir / "usage.json") == 0);
+        const auto report = def::read_text_file(scratch.dir / "usage.json", 1024 * 1024).text;
+        CHECK(report.find("\"shown\":0,\"requested\":1,\"drawn\":1,\"played\":0") != std::string::npos);
     }
     CHECK(!def::PackUsage::active());
 
@@ -147,7 +149,8 @@ int main() try {
     audit.capture(pose, 64, 48);
     CHECK(audit.finish(scratch.dir / "sidecars.json") == 0);
     CHECK(std::filesystem::is_regular_file(scratch.dir / "sidecars.png"));
-    CHECK(def::read_text_file(scratch.dir / "sidecars.json", 1024 * 1024).text.find("cue figure -> tile/2\":\"3\"") != std::string::npos);
+    CHECK(def::read_text_file(scratch.dir / "sidecars.json", 1024 * 1024).text
+              .find("\"item\":\"tile/2\",\"source\":\"figure\",\"count\":3") != std::string::npos);
     std::ostringstream audit_text;
     CHECK(audit.report(audit_text, scratch.dir / "route.json") == 0);
     CHECK(audit_text.str().find("cue figure -> tile/2") != std::string::npos);
@@ -164,6 +167,9 @@ int main() try {
     audit.observe({0, {}, {root, hand}});
     audit_text.str({});
     CHECK(audit.report(audit_text, scratch.dir / "wrong-route.json") == 2);
+    const auto wrong = def::read_text_file(scratch.dir / "wrong-route.json", 1024 * 1024).text;
+    CHECK(wrong.find("\"carried\":{\"observed\":3,\"verified\":2,\"partlyVerified\":0,\"conflicting\":1,\"status\":\"conflict\"")
+          != std::string::npos);
 
     auto& driven = catalog.objects[2];
     driven.name = "moving-figure";
@@ -181,12 +187,33 @@ int main() try {
     CHECK(timing.pose(moving, def::AnimationPhase{2, .5}, {&visible, 1}));
     CHECK(timing.finish(scratch.dir / "choices.json") == 0);
     const auto choices = def::read_text_file(scratch.dir / "choices.json", 1024 * 1024).text;
-    for (const auto expected : {"moving-figure/waiting", "frame 1", "selector 2", "direction right"})
+    for (const auto expected : {"\"waiting\":{\"observed\":0", "\"selectors\":[2]", "\"directions\":[\"right\"]"})
         CHECK(choices.find(expected) != std::string::npos);
     catalog.controls.push_back({300, 999, "drives"});
     CHECK(timing.finish(scratch.dir / "bad-control.json") == 2);
     catalog.controls.pop_back();
     CHECK(!timing.pose(moving, def::AnimationPhase{2, 0.}, {&visible, 1}));
+
+    auto& generated_figure = catalog.objects[4];
+    generated_figure.name = "generated figure";
+    generated_figure.states = {{"active", def::ContentSource::rule, 1}};
+    def::catalog_generated(generated_figure, 1, "display", {{{"size", {1, 2}}}});
+    def::CatalogAudit display(catalog);
+    auto panel = root;
+    panel.content = def::ContentInstance{4, 1, "active"};
+    panel.content->parameters = {{"size", 1}};
+    display.observe({7, {}, {panel}});
+    panel.content->parameters.front().second = 3;
+    display.observe({7, {}, {panel}});
+    display.observe({7, {}, {panel}});
+    CHECK(display.finish(scratch.dir / "generated-route.json") == 2);
+    const auto evidence = def::read_text_file(scratch.dir / "generated-route.json", 1024 * 1024).text;
+    CHECK(evidence.find("\"active\":{\"observed\":3,\"verified\":0,\"partlyVerified\":0,\"conflicting\":2")
+          != std::string::npos);
+    CHECK(evidence.find("\"size\":{\"observed\":3,\"verified\":1,\"partlyVerified\":0,\"conflicting\":2")
+          != std::string::npos);
+    CHECK(evidence.find("\"count\":2,\"first\":{\"route\":\"generated-route\",\"epoch\":\"7\",\"publication\":2}")
+          != std::string::npos);
     moving.driver.reset();
     CHECK(!timing.pose(moving, def::AnimationPhase{2, .5}, {&visible, 1}));
     moving.look_pending = true;

@@ -5,6 +5,21 @@ const make = (tag, text) => {
     if (text !== undefined) node.textContent = text;
     return node;
 };
+const routeCoverage = catalogRoutes.length > 0;
+const evidenceKeys = ['observed', 'verified', 'partlyVerified', 'conflicting'];
+function evidence(records) {
+    const counts = Object.fromEntries(evidenceKeys.map(key =>
+        [key, records.reduce((sum, record) => sum + (record?.[key] || 0), 0)]));
+    counts.status = counts.conflicting ? 'conflict' : counts.verified ? 'verified' :
+        counts.partlyVerified ? 'partly verified' : counts.observed ? 'observed' : 'not observed';
+    return counts;
+}
+const itemFacts = name => catalogRoutes.map(route => Object.hasOwn(route.items, name) ? route.items[name] : null);
+const objectFacts = name => catalogRoutes.map(route => Object.hasOwn(route.objects, name) ? route.objects[name] : null);
+const observedLinks = catalogRoutes.flatMap(route => route.links.filter(link => link.observed));
+const routeCues = catalogRoutes.flatMap(route => route.cues);
+const routeEvents = catalogRoutes.flatMap(route => route.events);
+const conflicts = catalogRoutes.flatMap(route => route.conflicts);
 const entries = [];
 const objectNames = new Set(catalog.objects.map(object => object.name));
 const assetCounts = new Map();
@@ -20,7 +35,11 @@ for (const [type, records] of [['Items', catalog.items], ['Objects', catalog.obj
     records.forEach(record => {
         const owner = type === 'Items' ? objectOwner(record.name) : undefined;
         if (owner) assetCounts.set(owner, (assetCounts.get(owner) || 0) + 1);
-        entries.push({type, record, owner, path: type + '/' + record.name, search:
+        const status = !routeCoverage ? undefined : type === 'Objects' ?
+            evidence(objectFacts(record.name).map(object => object?.counts)).status :
+            type === 'Items' && record.frames ?
+                evidence(itemFacts(record.name).map(item => item?.look?.counts)).status : undefined;
+        entries.push({type, record, owner, status, path: type + '/' + record.name, search:
             (type + '/' + record.name + ' ' + (record.legacy || '')).toLowerCase()});
     });
 }
@@ -41,7 +60,7 @@ function refresh() {
     for (const entry of entries) {
         if (entry.owner !== assetOwner) continue;
         if (!entry.path.startsWith(prefix) || (query && !entry.search.includes(query)) ||
-            (flags && !entry.record[flags])) continue;
+            (flags && flags !== entry.status && !entry.record[flags])) continue;
         const tail = entry.path.slice(prefix.length), i = tail.indexOf('/');
         if (query || flags || i === -1) matches.push(entry);
         else folders.add(prefix + tail.slice(0, i + 1));
@@ -177,18 +196,21 @@ R"CAT(function renderObject(object) {
     const pictures = look => clipHasArt(look) || look.choices?.some(painted) ||
         look.clips?.some(([, name]) => clipHasArt(object.looks.find(candidate => candidate.name === name))) ||
         look.slots?.some(slot => slot[3].some(painted));
-    const observed = catalog.observed.filter(([label]) => label.includes(object.name));
-    const start = 'looks ' + object.name + ' -> ';
-    const observedPicture = observed.filter(([label]) => label.startsWith(start))
-        .map(([label, count]) => [names.get(label.slice(start.length))?.record, count])
+    const facts = objectFacts(object.name);
+    const lookFacts = name => facts.map(object => object?.looks?.[name]);
+    const lookCounts = name => evidence(lookFacts(name).map(look => look?.counts));
+    const observed = observedLinks.filter(link => link.source === object.name || link.target === object.name);
+    const observedPicture = observed.filter(link => link.verb === 'shows item' && link.source === object.name)
+        .map(link => [names.get(link.target)?.record, link.observed])
         .filter(([item]) => hasFile(item)).sort((a, b) => b[1] - a[1])[0]?.[0];
+    if (routeCoverage) $('info').append(' · ' + evidence(facts.map(object => object?.counts)).status);
     const declaredItem = object.states.map(state => names.get(state.item)?.record).find(hasFile);
     if (object.looks.length) {
         const picker = make('select');
         picker.setAttribute('aria-label', 'Look');
         for (const [i, look] of object.looks.entries())
             picker.append(new Option(contextualName(object.name, look.name) + ' · ' + look.form +
-                (look.seen === false ? ' · never drawn' : ''), i));
+                (routeCoverage ? ' · ' + lookCounts(look.name).status : ''), i));
         const show = () => {
             const look = object.looks[picker.value], token = ++drawToken;
             $('visual').replaceChildren();
@@ -199,7 +221,7 @@ R"CAT(function renderObject(object) {
                 const choices = look.clips || look.choices;
                 slider.type = 'range'; slider.min = 0; slider.max = choices.length - 1;
                 const clips = look.clips?.map(([, name]) => object.looks.find(candidate => candidate.name === name));
-                const seen = clips?.findIndex(clip => clip?.seen && clipHasArt(clip)) ?? -1;
+                const seen = clips?.findIndex(clip => clip && lookCounts(clip.name).observed && clipHasArt(clip)) ?? -1;
                 const paintedChoice = clips ? clips.findIndex(clipHasArt) : look.choices.findIndex(painted);
                 slider.value = Math.max(0, seen >= 0 ? seen : paintedChoice);
                 slider.setAttribute('aria-label', look.driver);
@@ -217,13 +239,12 @@ R"CAT(function renderObject(object) {
                 token, true, 100, object.anchors);
             if (look.form === 'generated')
                 $('visual').append(make('p', 'Generated · ' + look.parameters.map(p => p[0]).join(', ')));
-            if (look.seen === false) controls.append(make('p', 'Never drawn on the supplied routes'));
         };
         choose = name => {
             const index = object.looks.findIndex(look => look.name === name);
             if (index >= 0) { picker.value = index; show(); }
         };
-        const seen = object.looks.findIndex(look => look.seen === true && pictures(look));
+        const seen = object.looks.findIndex(look => lookCounts(look.name).observed && pictures(look));
         const picture = seen >= 0 ? seen : object.looks.findIndex(pictures);
         if (picture >= 0) picker.value = picture;
         controls.append(picker); picker.onchange = show; show();
@@ -238,9 +259,7 @@ R"CAT(function renderObject(object) {
             else showImage(item.file);
             $('info').append(observedPicture ? ' · Observed item' : ' · Declared item');
         } else $('info').append(' · No picture look declared or observed');
-    } else if (catalog.routeCoverage && !object.looks.some(look => look.seen && pictures(look)) &&
-               !observedPicture && !declaredItem?.drawn)
-        $('info').append(' · No picture look observed on these routes');
+    }
     if (object.states.length) {
         const table = make('table'), head = make('tr'), body = make('tbody');
         for (const title of ['State', 'Follows', 'Parameters']) head.append(make('th', title));
@@ -263,7 +282,7 @@ R"CAT(function renderObject(object) {
                     values.append(button);
                 } else values.append(make('span', key + ' ' + value));
             }
-            if (state.seen === false) label.append(' · never seen');
+            if (routeCoverage) label.append(' · ' + evidence(facts.map(object => object?.states?.[state.name])).status);
             row.append(label, make('td', state.next || ''), values); body.append(row);
         }
         relations.append(table);
@@ -292,11 +311,11 @@ R"CAT(function renderObject(object) {
         const p = make('p', verb + ' · ' + source + ' ');
         p.append(link(target)); relations.append(p);
     }
-    for (const look of object.looks) {
-        if (!look.coverage?.length) continue;
-        const detail = make('details');
-        detail.append(make('summary', look.name + ' · observed choices'), make('p', look.coverage.join(', ')));
-        relations.append(detail);
+    if (routeCoverage) {
+        for (const look of object.looks) showEvidence(relations, look.name, lookFacts(look.name));
+        const implicit = new Set(facts.flatMap(object => Object.keys(object?.itemLooks || {})));
+        for (const name of implicit)
+            showEvidence(relations, name, facts.map(object => object?.itemLooks?.[name]));
     }
     const records = new Map((catalog.records || []).map(([id, name, owner]) => [id, {name, owner}]));
     for (const [from, verb, to] of catalog.controls || []) {
@@ -306,14 +325,38 @@ R"CAT(function renderObject(object) {
         p.append(link(source.owner === object.name ? target.owner : source.owner));
         relations.append(p);
     }
-    if (observed.length) relations.append(make('h3', 'Observed on routes'));
-    for (const [label, count] of observed) {
-        const arrow = label.lastIndexOf(' -> ');
-        const target = label.slice(arrow + 4);
-        const p = make('p', (arrow >= 0 && names.has(target) ? label.slice(0, arrow) : label) + ' · ' + count);
-        if (arrow >= 0 && names.has(target)) p.append(' ', link(target));
+    for (const fact of observed) {
+        const p = make('p', fact.verb + ' · ' + fact.observed + ' ');
+        p.append(link(fact.source === object.name ? fact.target : fact.source));
         relations.append(p);
     }
+    for (const event of routeEvents.filter(event => event.object === object.name))
+        relations.append(make('p', [event.kind, event.detail, event.count].filter(Boolean).join(' · ')));
+    for (const cue of routeCues.filter(cue => cue.source === object.name))
+        relations.append(make('p', 'Cue · ' + cue.item + ' · ' + cue.count));
+    for (const conflict of conflicts.filter(conflict => conflict.object === object.name)) {
+        const {route, epoch, publication} = conflict.first;
+        relations.append(make('p', 'Conflict · ' + conflict.look + ' · ' + route + ' · epoch ' + epoch +
+            ' · publication ' + publication + ' · expected ' + conflict.expected.description +
+            ' · actual ' + conflict.actual.description));
+    }
+}
+function showEvidence(parent, name, records) {
+    const label = counts => counts.status + ' · ' + counts.observed + ' observed, ' + counts.verified +
+        ' verified, ' + counts.partlyVerified + ' partly verified, ' + counts.conflicting + ' conflicting';
+    const detail = make('details');
+    detail.append(make('summary', name + ' · ' + label(evidence(records.map(look => look?.counts)))));
+    const frames = Math.max(0, ...records.map(look => look?.frames?.length || 0));
+    for (let frame = 0; frame < frames; ++frame)
+        detail.append(make('p', 'Frame ' + frame + ' · ' + label(evidence(records.map(look => look?.frames[frame])))));
+    for (const [key, title] of [['selectors', 'Selectors'], ['directions', 'Directions']]) {
+        const values = [...new Set(records.flatMap(look => look?.[key] || []))];
+        if (values.length) detail.append(make('p', title + ' · ' + values.join(', ')));
+    }
+    const parameters = new Set(records.flatMap(look => Object.keys(look?.parameters || {})));
+    for (const name of parameters)
+        detail.append(make('p', name + ' · ' + label(evidence(records.map(look => look?.parameters?.[name])))));
+    parent.append(detail);
 }
 function catalogObject(object) {
     pendingObjects.set(object.name, object);
@@ -333,7 +376,7 @@ function select(entry) {
         showImage(item.file);
     } else {
         $('info').textContent = [item.kind, item.width ? item.width + ' × ' + item.height : '', item.legacy,
-            item.where, item.empty && 'Transparent', item.numbered && 'Numbered', item.unused && 'Unused in definitions']
+            item.where, item.empty && 'Transparent', item.numbered && 'Numbered']
             .filter(Boolean).join(' · ');
         if (item.kind === 'sound' || item.kind === 'music') {
             const audio = make('audio'); audio.src = item.file; audio.controls = true; audio.preload = 'none';
@@ -348,8 +391,15 @@ function select(entry) {
             $('relations').append(make('h3', 'Used by'));
             for (const name of item.usedBy) $('relations').append(link(name));
         }
-        for (const [label, count] of catalog.observed)
-            if (label.endsWith(' -> ' + item.name)) $('relations').append(make('p', label + ' · observed ' + count));
+        const facts = itemFacts(item.name);
+        const usage = ['shown', 'requested', 'drawn', 'played'].map(key =>
+            key + ' ' + facts.reduce((sum, item) => sum + (item?.[key] || 0), 0));
+        const known = item.referenced ? ['Referenced by the description'] : [];
+        if (routeCoverage) known.push(...usage);
+        if (known.length) $('relations').append(make('p', known.join(' · ')));
+        if (routeCoverage && item.frames) showEvidence($('relations'), 'Item look', facts.map(item => item?.look));
+        for (const cue of routeCues.filter(cue => cue.item === item.name))
+            $('relations').append(make('p', 'Cue · ' + cue.source + ' · ' + cue.count));
     }
 }
 $('up').onclick = () => {

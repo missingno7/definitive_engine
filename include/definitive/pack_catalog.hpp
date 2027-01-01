@@ -4,11 +4,13 @@
 #include "media.hpp"
 #include "scene.hpp"
 #include "sound_emitter.hpp"
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <variant>
 
 namespace def {
@@ -113,6 +115,32 @@ struct CatalogView {
 };
 
 class PackCatalog;
+enum class PackUse { requested, drawn, played };
+
+// Opt-in runtime counters. A comparison can use these without checking poses.
+// Registration and enumeration do not count as requests.
+class PackUsage {
+public:
+    using Counts = std::array<std::uint64_t, 3>;
+    using Items = std::map<std::uint64_t, Counts>;
+    PackUsage();
+    ~PackUsage();
+    PackUsage(const PackUsage&) = delete;
+    PackUsage& operator=(const PackUsage&) = delete;
+
+    static bool active();
+    static void record(std::uint64_t binding, PackUse use);
+    Items counts() const;
+    int finish(const PackCatalog&, const std::filesystem::path&) const;
+
+private:
+    Items counts_;
+};
+
+struct CatalogEvidence {
+    std::uint64_t observed{}, verified{}, partly_verified{}, conflicting{};
+};
+
 struct PackPreview;
 struct CatalogPose {
     VisualId id;
@@ -124,11 +152,15 @@ struct SceneText;
 SceneSnapshot catalog_scene(const SceneSnapshot&, std::span<const SceneText>,
                             std::optional<VisualObject> extra = {});
 
-// Each run owns its counters. A report contains the first example of each
-// distinct gap, plus the names of all matched clips.
+// Counts observations even when verification fails. Runtime use is recorded
+// from construction through finish, including on the audio thread.
 class CatalogAudit {
 public:
     explicit CatalogAudit(const PackCatalog&);
+    void route(std::string_view name) {
+        route_ = name;
+        route_start_ = publication_;
+    }
     void queue(SoundEmission cue) { pending_.push_back(std::move(cue)); }
     void capture(const SceneSnapshot&, int width, int height, unsigned rank = 1);
     int finish(const std::filesystem::path& json);
@@ -140,14 +172,44 @@ public:
     int report(std::ostream&, const std::filesystem::path& json) const;
 
 private:
+    friend class PackUsage;
+    CatalogAudit(const PackCatalog&, const PackUsage&);
     const PackCatalog& catalog_;
+    std::optional<PackUsage> owned_usage_;
+    const PackUsage& usage_;
     struct Capture { std::vector<std::uint8_t> png; unsigned rank; };
     std::optional<Capture> capture_;
     std::vector<SoundEmission> pending_;
-    std::set<std::pair<std::uint64_t, std::string>> states_seen_;
-    std::map<std::string, std::set<std::string>> details_;
-    std::set<std::string> seen_;
-    std::map<std::string, std::string> gaps_, observations_;
+    struct LookEvidence {
+        CatalogEvidence counts;
+        std::map<std::size_t, CatalogEvidence> frames;
+        std::map<std::string, CatalogEvidence, std::less<>> parameters;
+        std::set<double> selectors;
+        std::set<std::string, std::less<>> directions;
+    };
+    struct ObjectEvidence {
+        CatalogEvidence counts;
+        std::map<std::string, CatalogEvidence, std::less<>> states;
+        std::map<std::uint64_t, LookEvidence> looks, item_looks;
+    };
+    std::map<std::uint64_t, ObjectEvidence> objects_;
+    std::map<std::uint64_t, LookEvidence> item_looks_;
+    std::map<std::uint64_t, std::uint64_t> shown_;
+    struct Difference {
+        std::uint64_t object, look;
+        std::optional<std::size_t> frame;
+        std::string state, reason, expected, actual, expected_parts, actual_parts;
+        auto operator<=>(const Difference&) const = default;
+    };
+    struct FirstConflict {
+        std::string route, pose;
+        std::uint64_t epoch, publication, count = 1;
+    };
+    std::map<Difference, FirstConflict> conflicts_;
+    std::map<std::uint64_t, std::uint64_t> unknown_;
+    std::string route_;
+    enum class Verdict { observed, verified, partial, conflict };
+    static void count(CatalogEvidence&, Verdict);
     using Identity = std::pair<std::uint64_t, VisualId>;
     struct IdentityLess {
         bool operator()(const Identity&, const Identity&) const;
@@ -161,10 +223,16 @@ private:
     };
     using Instances = std::map<Identity, Instance, IdentityLess>;
     Instances live_;
-    std::uint64_t epoch_{};
+    std::uint64_t epoch_{}, publication_{}, route_start_{};
     void observe_cue(const SoundEmission&, const Instances&, const SceneSnapshot*);
     std::map<Identity, bool, IdentityLess> followed_;
-    std::map<std::string, std::size_t> events_;
+    // Kind, object and the event detail are separate fields.
+    using Event = std::tuple<std::string, std::string, std::string>;
+    std::map<Event, std::size_t> events_;
+    // Kind, source and target are separate, even when a name contains a slash.
+    using Link = std::tuple<std::string, std::string, std::string>;
+    std::map<Link, std::size_t> links_;
+    std::map<std::pair<std::uint64_t, std::string>, std::size_t> cues_;
     std::size_t poses_{}, described_{}, stated_{}, began_{}, ended_{};
 };
 

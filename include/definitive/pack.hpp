@@ -83,26 +83,6 @@ private:
     std::map<std::string, std::uint64_t, std::less<>> names_;
 };
 
-enum class PackUse { requested, drawn, played };
-
-// An opt-in capture covers one presentation run, including its audio worker.
-// Registering textures or enumerating the catalog must not count as a request.
-class PackUsage {
-public:
-    PackUsage();
-    ~PackUsage();
-    PackUsage(const PackUsage&) = delete;
-    PackUsage& operator=(const PackUsage&) = delete;
-
-    static bool active();
-    static void record(std::uint64_t binding, PackUse use);
-    void report(std::ostream& out, const PackCatalog& catalog) const;
-    void report(const std::filesystem::path& path, const PackCatalog& catalog) const;
-
-private:
-    std::map<std::uint64_t, std::array<std::uint64_t, 3>> counts_;
-};
-
 enum class PackStatus { replaced, identical, missing, invalid, unknown };
 struct PackEntryCheck {
     std::string name;

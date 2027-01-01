@@ -1,19 +1,11 @@
 # Pack coverage from recorded routes
 
-The reports use 1× generated packs. Each row gives the item's name, kind and
-counts for requests, draws and play starts. The accompanying unseen lists are
-the rows with zero requests. A video comparison can sample only some published
-frames. A zero in its report also covers items that appeared between its cuts.
+The [catalog report](catalog-port.md) records references, scene publications,
+requests, draws and play starts separately. A picture comparison can sample
+only some publications. An item that appeared between its cuts can have zero
+runtime requests on that route.
 
-| Game | Routes | Never requested | Where to find the full item lists in the worktree |
-| --- | --- | ---: | --- |
-| Overkill | Six-planet episode readback and the front route through name entry. | 967 / 2,581 | `overkill/build-sound-mingw/*-pack-usage.tsv` |
-| Dave | Full VGA DOS campaign. | 1,088 / 1,356 | `dave/build-sound/campaign-pack-usage.tsv` |
-| UGH | Desktop smoke and all 16 recorded DOS presenter cases. The desktop run also mixes audio. | 391 / 680 | `ugh/build/work-sound/opening-pack-usage.tsv` and `presenter-usage-validated/**/presenter-pack-usage.tsv` |
-
-The combined name lists are in `engine/build-sound-mingw/pack-usage`.
-
-## What the zeroes establish
+## Gaps in the generated-pack routes
 
 | Game | Group | Cause and evidence |
 | --- | --- | --- |
@@ -78,7 +70,6 @@ and 56, 74, 88 and 90 have both callers. The other 41 have no stock caller.
 Slots 91 and 93 are supported by the remap for two accents absent from the
 stock strings. The original save loader can display bytes from edited scores.
 
-The per-item outputs are `dave-original-callers.tsv` and
-`ugh-original-callers.tsv` in `engine/build-sound-mingw/pack-usage`. In the prior
-unseen lists, 764 Dave items and 322 UGH items have a stock caller. The other
-324 Dave items and 69 UGH items have no stock caller in this audit.
+Among the items with no runtime request in the generated-pack routes, 764 Dave
+items and 322 UGH items had a stock caller. The other 324 Dave items and 69 UGH
+items had no stock caller in that audit.

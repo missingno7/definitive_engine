@@ -12,7 +12,8 @@ A study of 31 December 2026, revised the same night. It began with a question ab
 | --- | --- |
 | `PackCatalog` | Every replaceable item of a game by name: kind, size, pivot, frames, sound, optional `owner` and `role` |
 | Export, check, test pack | One command for every game. Manifest `pack.json`, PNG and WAV, a gallery `index.html`, layers for large packs |
-| `PackUsage` | Per item: requested, drawn, played during a run |
+| `CatalogAudit` | Route evidence for objects, states, looks, frames and cues. Combines static references and scene observations with the runtime item counts. |
+| `PackUsage` | Opt-in runtime item counts for comparisons that run without a scene audit. |
 | `PackEntryCheck` | Replaced, identical, missing, invalid, unknown, with a reason |
 | `SceneSnapshot` | What the running game shows: object, owner, parent, asset, animation clip and phase |
 | `InspectionWriter` | A captured picture with every part, its source and the reason of a fallback. Only one test of Prehistorik 2 writes it and nothing reads it |
@@ -144,7 +145,7 @@ It is judged by what it opens and not only by the mistakes it finds:
 
 [Instructions for the next port](catalog-port.md) start with Vlak's wall and gate. [Pilot results](catalog-pilot.md) record the route and export measurements.
 
-**After that** the remaining games, reasons for a fallback counted in `PackUsage`, a captured frame opened in the page, and replacement of whole states and objects.
+**After that** the remaining games, fallback reasons, a captured frame opened in the page, and replacement of whole states and objects.
 
 **When somebody draws art.** Original beside replacement, driven by phase from 0 to 1 and not by frame number, so clips of 4 and 12 frames compare. Hot reload of a pack.
 

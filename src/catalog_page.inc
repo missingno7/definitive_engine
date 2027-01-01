@@ -24,9 +24,9 @@ img,canvas{max-height:29vh}}
 <main><nav aria-label="Catalog"><div id="tools">
 <input id="search" type="search" placeholder="Search the catalog" aria-label="Search">
 <div><select id="group" aria-label="Collection"><option value="">All collections</option></select>
-<select id="filter" aria-label="Show"><option value="">All entries</option><option value="numbered">Numbered</option><option value="unused">Unused</option><option value="equal">Equal pictures</option><option value="empty">Transparent</option><option value="neverDrawn">Never drawn</option></select></div>
+<select id="filter" aria-label="Show"><option value="">All entries</option><option value="numbered">Numbered</option><option value="equal">Equal pictures</option><option value="empty">Transparent</option><option value="not observed">Not observed</option><option value="observed">Observed</option><option value="partly verified">Partly verified</option><option value="verified">Verified</option><option value="conflict">Conflict</option></select></div>
 <div><button id="up" type="button">Up</button><small id="count" aria-live="polite"></small></div>
 </div><div id="list"><div id="space"></div><div id="rows"></div></div></nav>
 <section aria-label="Selected entry"><h2 id="title">Select an entry</h2><p id="info" class="muted"></p><div id="visual"></div>
 <div id="controls"></div><div id="relations"></div></section></main>
-<script src="catalog.js"></script><script src="catalog-browser.js"></script></html>)CAT"
+<script src="catalog.js"></script><script src="catalog-routes.js"></script><script src="catalog-browser.js"></script></html>)CAT"

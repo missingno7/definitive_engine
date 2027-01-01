@@ -630,53 +630,36 @@ static PackLayer read_pack(const PackCatalog& base, const fs::path& directory,
 
 namespace {
 std::mutex usage_mutex;
-std::atomic<PackUsage*> current_usage{};
+std::vector<PackUsage*> usage_captures;
+std::atomic<bool> usage_active{};
 }
 
 PackUsage::PackUsage() {
     const std::lock_guard lock(usage_mutex);
-    if (current_usage.load(std::memory_order_relaxed))
-        throw std::logic_error("A pack usage capture is already running");
-    current_usage.store(this, std::memory_order_relaxed);
+    usage_captures.push_back(this);
+    usage_active.store(true, std::memory_order_relaxed);
 }
 
 PackUsage::~PackUsage() {
     const std::lock_guard lock(usage_mutex);
-    current_usage.store(nullptr, std::memory_order_relaxed);
+    std::erase(usage_captures, this);
+    usage_active.store(!usage_captures.empty(), std::memory_order_relaxed);
 }
 
 bool PackUsage::active() {
-    return current_usage.load(std::memory_order_relaxed) != nullptr;
+    return usage_active.load(std::memory_order_relaxed);
 }
 
 void PackUsage::record(std::uint64_t binding, PackUse use) {
     if (!active()) return;
     const std::lock_guard lock(usage_mutex);
-    if (auto* capture = current_usage.load(std::memory_order_relaxed))
+    for (auto* capture : usage_captures)
         ++capture->counts_[binding][static_cast<std::size_t>(use)];
 }
 
-void PackUsage::report(std::ostream& out, const PackCatalog& catalog) const {
+PackUsage::Items PackUsage::counts() const {
     const std::lock_guard lock(usage_mutex);
-    std::vector<const PackItem*> items;
-    for (const auto& [key, item] : catalog.items())
-        items.push_back(&item);
-    std::ranges::sort(items, {}, &PackItem::name);
-    out << "name\tkind\trequested\tdrawn\tplayed\n";
-    for (const auto* item : items) {
-        const auto found = counts_.find(item->binding);
-        const auto counts = found == counts_.end() ? std::array<std::uint64_t, 3>{} : found->second;
-        out << item->name << '\t' << kinds[static_cast<std::size_t>(item->kind)];
-        for (const auto count : counts) out << '\t' << count;
-        out << '\n';
-    }
-}
-
-void PackUsage::report(const std::filesystem::path& path, const PackCatalog& catalog) const {
-    std::ofstream out(path);
-    report(out, catalog);
-    out.close();
-    if (!out) throw std::runtime_error("Cannot write pack usage report: " + path.string());
+    return counts_;
 }
 
 const PackItem* pack_replacement(std::span<const PackLayer> layers, std::uint64_t binding) {

@@ -113,8 +113,42 @@ Remove-Item Env:DEF_CATALOG_ROUTES
 ```
 
 Open `room.png` and `private-room/index.html`. The text and JSON list the
-unseen closed state and attribute the exit cue to the departed door. Join
+closed state as not observed and attribute the exit cue to the departed door. Join
 multiple route paths with semicolons. At the next recorded room, add the
 original picture and event comparisons. Publish the exact cel even when a
 replacement can interpolate between cels. Keep apertures and draw priority
 with the native compositor.
+
+The route JSON has a version, a route name and separate entries for objects,
+items, cues, links and conflicts. The door's generated look and open state
+both have one observation. The relevant fields are shown here.
+
+```json
+{
+  "version": 1,
+  "game": "room",
+  "route": "room",
+  "objects": {
+    "exit door": {
+      "states": {
+        "open": {"observed": 1, "verified": 0, "partlyVerified": 0, "conflicting": 0, "status": "observed"},
+        "closed": {"observed": 0, "verified": 0, "partlyVerified": 0, "conflicting": 0, "status": "not observed"}
+      }
+    }
+  },
+  "items": {
+    "sound/exit": {"binding": "2", "kind": "sound", "referenced": false, "shown": 0, "requested": 0, "drawn": 0, "played": 0}
+  },
+  "cues": [{"binding": "2", "item": "sound/exit", "source": "exit door", "count": 1}],
+  "links": [],
+  "conflicts": []
+}
+```
+
+Each look lists frames in declaration order. It also lists the selectors,
+directions and generated parameters checked on the route. An ordered subset
+can be partly verified. A conflict takes precedence over any successful
+verification and includes the first publication that disagrees. This example
+records cue starts without running a mixer. Runtime use is collected while
+the audit lives. A picture-only comparison can use `PackUsage` and call
+`finish(catalog, path)` to write the same record without checking poses.
