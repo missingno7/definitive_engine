@@ -307,7 +307,7 @@ int CatalogAudit::report(std::ostream& out, const std::filesystem::path& path) c
         for (const auto& [key, look] : object.looks) {
             const auto* clip = std::get_if<CatalogClip>(&look.form);
             const auto* choices = std::get_if<CatalogChoices>(&look.form);
-            looks.emplace(key, std::pair{look.name, clip ? clip->frames.size() : choices ? choices->choices.size() : 0});
+            looks.try_emplace(key, look.name, clip ? clip->frames.size() : choices ? choices->choices.size() : 0);
         }
         const auto add_item = [&](std::uint64_t key) {
             if (const auto* item = catalog_.find(key); item && !item->frames.empty())

@@ -123,8 +123,8 @@ int main() try {
         def::CatalogClip{def::Playback::Hold, {{1, {rear, front}}, {1, {front, rear}}}}});
     auto& display = catalog.objects[20];
     display.name = "display";
-    display.looks.emplace(1, def::CatalogLook{"number", def::CatalogChoices{{{2}, {3}}}});
-    def::catalog_generated(display, 2, "text");
+    display.looks.emplace(1, def::CatalogLook{"digits as the score shows", def::CatalogChoices{{{2}, {3}}}});
+    def::catalog_generated(display, 2, "letters as the page shows");
     catalog.tables.push_back({"example", {"Object", "Item", "Comment"}, {{"figure", "tile/2", "same room"}}});
 
     def::VisualObject root{{10, 0}, 0, {8, 8}, {12, 12}};
@@ -153,7 +153,7 @@ int main() try {
     CHECK(fs::is_regular_file(scratch.dir / "sidecars.png"));
     const auto report = def::read_text_file(scratch.dir / "sidecars.json", 1024 * 1024).text;
     for (const auto* expected : {
-        "\"partlyVerified\":2", "\"directions\":[\"right\"]", "\"nearbyRestarts\":1",
+        "\"partlyVerified\":2", "\"digits as the score shows\":{", "\"directions\":[\"right\"]", "\"nearbyRestarts\":1",
         "\"item\":\"tile/2\",\"source\":\"figure\",\"kind\":\"object\",\"count\":1",
         "\"slot\":10,\"generation\":\"0\",\"epoch\":\"0\",\"x\":12,\"y\":12"})
         CHECK(report.find(expected) != std::string::npos);
