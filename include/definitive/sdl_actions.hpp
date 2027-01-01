@@ -257,7 +257,8 @@ public:
 
     void pointer(const Pointer& p, const TouchLayout& layout, std::span<const Control> controls,
                  std::optional<StickArea> floating = {}) {
-        if (layout.editing() || controls.size() != layout.boxes().size()) return;
+        // A layout may have more places than the game has controls: the engine adds Menu.
+        if (layout.editing() || controls.size() > layout.size()) return;
         if (floating &&
             (floating->control >= controls.size() || floating->area.w <= 0 || floating->area.h <= 0 ||
              !std::isfinite(floating->radius) || floating->radius <= 0 ||
@@ -284,7 +285,7 @@ public:
                 if (layout.hidden(floating->control) || !floating->area.contains(p.x, p.y)) return;
                 hit = floating->control;
             }
-            if (!hit) return;
+            if (!hit || *hit >= controls.size()) return;
             if (auto directions = std::get_if<Directions<Action>>(&controls[*hit])) {
                 if (touch_stick_.active()) return;
                 const auto box = layout.screen(*hit);

@@ -498,6 +498,23 @@ void examples(const std::filesystem::path& folder) {
         });
     }
 }
+// A finger on a control of the configuration's layout reaches the game's action.
+void touch_reaches_actions() {
+    Game game;
+    constexpr Box out{0, 0, 800, 600};
+    game.menu.layout(out, out, true);
+    const std::array<Keys::Control, 1> routes{Action::jump};
+    const auto finger = [&](def::sdl::Phase phase, std::string_view id) {
+        const auto b = game.menu.control_bounds(id);
+        game.keys.pointer({phase, 1, b.x + b.w / 2, b.y + b.h / 2, true}, game.touch, routes);
+    };
+    finger(def::sdl::Phase::down, "jump");
+    check(game.keys.held(Action::jump));
+    finger(def::sdl::Phase::up, "jump");
+    check(!game.keys.held(Action::jump));
+    finger(def::sdl::Phase::down, menu_control); // drawn by the engine, no route of the game
+    check(!game.keys.held(Action::jump));
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -506,6 +523,7 @@ int main(int argc, char** argv) try {
     painters();
     configuration_files();
     navigation_details();
+    touch_reaches_actions();
     reset_layout();
     stacked_rows();
     const auto folder = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{};
