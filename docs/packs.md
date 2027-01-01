@@ -131,6 +131,8 @@ early play in each display mode. Unobserved items have a direct media
 preview and a description of their use.
 
 The checker lists replaced, identical, missing, invalid and unknown items.
+A game can name what it does to the palette of an item (`PackItem::live_colors`). The checker then says it of painted art,
+which cannot follow.
 Missing or invalid items fall through to the next layer or to the faithful
 art. In Dave, repeat `--pack DIR` to add layers. The last valid declaration
 wins. An explicitly included faithful item restores the original at that

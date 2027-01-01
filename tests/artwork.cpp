@@ -12,6 +12,14 @@ int main() {
     auto indices = sprite.image->indices();
     if (indices.size() != 4 || indices[0] || indices[1] != 1 || indices[2] != 1 || indices[3] != 2)
         return 1;
+    // Hidden and clear pixels are not placed, and the others come with their color and index.
+    std::array<Color, 16> placed{};
+    std::array<int, 16> index{};
+    place_art(4, 4, {0, 0, 4, 4, 4, 4}, *sprite.image, [&](std::size_t at, Color color, int i) { placed[at] = color; index[at] = i; });
+    if (index != std::array{0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 1, 1, 2, 2} || placed[8] != original[1] || placed[15] != original[2])
+        return 9;
+    if (over({200, 100, 0, 51}, {0, 0, 100}) != Color{40, 20, 80} || over({1, 2, 3, 40}, {9, 9, 9, 0}) != Color{1, 2, 3, 40})
+        return 10;
     std::array<Color, 3> live{{{90, 90, 90}, {10, 20, 30}, {30, 20, 10}}};
     std::array<Draw, 1> items{{{sprite, 0, 0}}};
     std::array<Color, 4> canvas{};

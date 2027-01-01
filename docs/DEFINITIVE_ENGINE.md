@@ -590,6 +590,13 @@ SDL3 is the proposed platform layer. Select the first graphics backend after a s
 
 For a repeatable 60-second run, report device, build, resolution, refresh rate, p50/p95/p99 frame times, simulation time, GPU time when available, peak memory, uploads and audio underruns. Use 16.67 ms at 60 Hz and 8.33 ms at 120 Hz as frame budgets. Publish supported modes per measured device. Confirm those targets on hardware before advertising support.
 
+### Drawing packed art on a picture of colors
+
+`place_art` in [media.hpp](../include/definitive/media.hpp) puts an `Image`, or a part of it, on a picture of any density.
+It clips, mirrors and finds the nearest pixel, and calls the game for each covered one with its color and palette index.
+The game keeps what it does to a pixel: `over` mixes straight alpha, an index goes through the live palette. The version in
+[bitmap.hpp](../include/definitive/bitmap.hpp) has the geometry alone, for original art that is no `Image`.
+
 ### Drawing indexed sprites
 
 [stamp](../include/definitive/bitmap.hpp) borrows a strided indexed rectangle and writes an `IndexSurface`.

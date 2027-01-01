@@ -50,6 +50,7 @@ struct PackItem {
     int original_number = -1;
     int width = 0, height = 0, pivot_x = 0, pivot_y = 0;
     std::string where, owner, role, legacy;
+    std::string live_colors;  // what the game does to its palette that art in colors of its own cannot follow; the check says it
     // Zero lets the game supply phase. A positive duration runs on presentation time.
     int period_ms = 0;
     bool place_phase = false;

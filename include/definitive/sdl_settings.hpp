@@ -102,6 +102,7 @@ void settings_pages(Menu& menu, std::span<const Tab> tabs, const Actions<Action,
     menu.pages(std::move(pages));
 }
 
+// Where the rows are. A pointer finds them after this, whether they have been painted or not.
 inline void layout_settings(const Overlay& ui, Menu& menu, bool touch = false) {
     auto style = binding_menu_style;
     style.touch = touch;

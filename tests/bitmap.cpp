@@ -55,4 +55,32 @@ int main() {
         !rejects([&] { stamp({out, 3, 2}, 0, 0, {out, 3, 2, 3}); }))
         return 5;
 
+    // Every pixel of a place takes the nearest pixel of its image, whatever the two densities are.
+    for (const int density : {1, 2, 3, 4, 8})
+        for (const int image : {1, 2, 3, 4, 8})
+            for (const bool mirror : {false, true}) {
+                constexpr int w = 6, h = 5, picture = 7;
+                const int side = picture * density;
+                // Two parts that meet in the art, over the left edge of the picture.
+                std::vector<int> seen(std::size_t(side) * side, -1), expected = seen;
+                for (const auto& [from, width] : {std::pair{0, 2}, std::pair{2, 4}})
+                    place_art(side, side, {(from - 1) * density, density, width * density, h * density, w * density, h * density,
+                                           from * density, 0, mirror}, w * image, h * image,
+                              [&](std::size_t at, int column, int row) { seen[at] = row * w * image + column; });
+                for (int y = 0; y < h * density; ++y)
+                    for (int x = density; x < w * density; ++x) {
+                        int column = (2 * x + 1) * image / (2 * density);
+                        if (mirror) column = w * image - 1 - column;
+                        expected[std::size_t((y + density) * side + x - density)] = (2 * y + 1) * image / (2 * density) * w * image + column;
+                    }
+                if (seen != expected) return 6;
+            }
+    int calls = 0;
+    const auto count = [&](std::size_t, int, int) { ++calls; };
+    place_art(4, 4, {4, 0, 2, 2, 2, 2}, 2, 2, count);
+    place_art(4, 4, {0, -2, 2, 2, 2, 2}, 2, 2, count);
+    place_art(4, 4, {0, 0, 2, 2, 0, 2}, 2, 2, count);
+    if (calls) return 7;
+    place_art(4, 4, {0, 0, 3, 3, 2, 2, 1, 1}, 2, 2, count);  // the part is larger than what is left of the art
+    if (calls != 1) return 8;
 }
