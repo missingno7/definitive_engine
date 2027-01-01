@@ -89,6 +89,10 @@ def snapshot(folder):
     return files
 
 
+# Players keep games in folders named in their own language, outside every single code page.
+FOREIGN = " \u017elu\u0165 \u0438\u0433\u0440\u0430"
+
+
 def verify_starts(executable, fixture, work, options, modes=("empty", "beside", "game_data", "read-only")):
     if os.name != "nt":
         raise ValueError("Player starts must be verified on Windows")
@@ -97,7 +101,7 @@ def verify_starts(executable, fixture, work, options, modes=("empty", "beside", 
     sid = "*" + next(csv.reader(identity.strip().splitlines()))[1]
     acl = system / "icacls.exe"
     for mode in modes:
-        folder = work / mode
+        folder = work / (mode + FOREIGN)
         folder.mkdir()
         player = folder / executable.name
         data = folder if mode == "beside" else folder / "game_data"
@@ -113,9 +117,9 @@ def verify_starts(executable, fixture, work, options, modes=("empty", "beside", 
                            check=True, stdout=subprocess.DEVNULL)
         try:
             title = options["data_window"] if mode == "empty" else options["game_window"]
-            launch(player, work / ("prefs-" + mode), title)
+            launch(player, work / ("prefs-" + mode + FOREIGN), title)
             if mode != "empty" and options.get("player_smoke"):
-                launch(player, work / ("smoke-" + mode), title, options["player_smoke"])
+                launch(player, work / ("smoke-" + mode + FOREIGN), title, options["player_smoke"])
             if before != snapshot(folder):
                 raise ValueError(f"{executable.name} wrote to the player folder in the {mode} run")
             print(f"{executable.name}: {mode} passed", flush=True)
