@@ -152,6 +152,11 @@ struct VisualExtent {
 
 // Optional outward-only description. A look key is scoped to its object.
 // Ownership and attachment in VisualObject do not assert creation.
+struct ProgramCursor {
+    std::optional<std::uint32_t> next, loop;
+    unsigned wait_remaining{}, loop_remaining{};
+};
+
 struct ContentInstance {
     std::uint64_t object{}, look{};
     std::string_view state{};
@@ -163,6 +168,7 @@ struct ContentInstance {
     bool look_pending{}; // rules changed state before the presenter adopted its look
     bool partial_pose{}; // only an ordered subset of the native parts was published
     std::optional<std::uint32_t> script_site{};
+    std::optional<ProgramCursor> program{};
 };
 
 inline Point2 extent_origin(VisualExtent extent, Point2 root, bool mirror_x, bool mirror_y) {

@@ -1,7 +1,7 @@
 # Aladdin and Prehistorik 2
 
-These notes record the remaining Aladdin migration and the boundaries
-verified in Prehistorik 2. Preserve the native picture tests.
+These notes record the boundaries verified in Aladdin and Prehistorik 2.
+Preserve the native picture tests.
 
 Rayman's archive coordinates and its projected screen coordinates are
 published side by side. The catalog describes native part offsets and
@@ -14,31 +14,34 @@ published scene to verify the clocks and the compositor's apertures.
 
 ## Aladdin
 
-- `src/app/scene_publication.hpp:33` already exposes an actor's current
-  script site, next site, loop target, waits, producer and carrier. A
-  repeated animation frame can result from different paths through the
-  script. Publish the executed site as `ContentInstance::script_site`.
-  Keep the next site, loop target and waits as authored program facts.
-  Publish the driver independently of the original frame and translate
-  the existing producer and carrier into lifecycle relations.
-- `src/app/scene_publication.hpp:51` retains two apertures for an ordered
-  part. `src/render/README.md:29` describes first-opaque precedence before the
-  plane priorities. A catalog composition can name the pieces and their
-  anchors. Its local slot order cannot describe an interleaved draw pass,
-  priority conflicts between actors or the classic and wide apertures.
-  Keep those facts in the scene publication and review the state-level
-  replacement against that publication. Prehistorik 2 uses an ordered
-  subset when its aperture omits a part. Apply this only when the complete
-  pose still comes from the source program and the compositor explains
-  which pieces were omitted.
-- `src/app/hd_probe.cpp` and `src/app/sprite_probe.cpp:28` can share the
-  catalog's inventory, route counters and reference checking. Their
-  palette, clipping and native-versus-replacement pixel checks still
-  measure different properties from the shape presenter.
-- In the worktree, use `app_shell_models`, `app_input_tape`, the available
-  `app_program_*` cases and the client tests that have their inputs. Run the
-  full reference suite in the main checkout. The long recorded corpora
-  stay there.
+- A prologue names a cel in the ROM. Both interpreters and the catalog
+  use `animation_frame_at` to read it. The catalog lists discovered
+  program sites and their authored looks. The audit records actual next
+  and loop sites and the outstanding waits and repeats. It does not
+  turn the branches into a linear sequence or claim coverage of sites
+  the routes never reached. Raw sites are information beside the labels.
+- Owned pieces are compared in equivalent painter order with native
+  relative offsets. The actual first-opaque test, plane priorities,
+  retained tile contents, mirror flags and classic and wide apertures
+  stay in the native scene and compositor. The shape presenter uses the
+  projected positions. Script, palette changes and immunity flicker
+  remain independent of placement.
+- The model adds the optional program cursor and authored site-to-look
+  references. Prehistorik 2's mirrored pairs were considered for reuse.
+  Aladdin keeps one authored pose and compares canonical offsets.
+  Its texture flip can be set independently of its position reflection,
+  so it has no pair of mirrored linear clips to share. The program and
+  audit additions leave the other clients' code alone.
+- The HD coverage inventory and the sprite pose TSV left the probes.
+  The HD demonstration still has its 17-frame throw retiming map. That
+  map expresses the test replacement's timing. The native script table
+  and recorded waits describe the original visits. The sprite test
+  still checks atomic composition and stale or missing art.
+- Run the full played campaign, differential and trigger matrices,
+  recorded inner modal comparisons, and timed original audio matrices
+  in the main checkout. The worktree ran the app and client tests,
+  selected dependency-free original fixtures and the focused continuous
+  Jafar arena. The original corpora were inputs only.
 
 ## Prehistorik 2
 
@@ -63,3 +66,24 @@ published scene to verify the clocks and the compositor's apertures.
 - The replay's shared report and stand-ins replace its private gallery.
   The gorilla test still checks the exact joints, slot assignments and
   safe and unsafe composites. The render suite still measures pixels.
+
+### The 42 unattributed Prehistorik 2 cues
+
+The report records three starts of effect 2 (`Kill`) and 39 starts of
+effect 8 (`Pickup`) with a source ID absent from the current and previous
+publication. The minotaur program's `Kill` opcode calls
+`start_sound_effect` without a source. Those starts are separately counted
+as unplaced. The three unresolved starts instead come from the weapon hit
+on a creature, just before `kill_creature` moves the target into its
+death handling. [Weapon hit and death](../../pre2/src/game/effects_hits.cpp#L119)
+
+The effect-8 callers use the pickup or tally render slot, or the gorilla
+part hit by the player. Pickup handling can retire the pickup in the
+same step as the cue. The tally explicitly frees the flight slot before
+emitting its landing cue. Freeing the slot increments its generation,
+so the cue then names a generation that never contained the flying item.
+The report retains the effect number after a failed
+lookup, so it cannot split the 39 by call site or distinguish retirement
+from a source outside the published aperture. This is a limit of cue
+attribution from those saved publications. The behaviour replay still
+matched the sound requests. [Pickup handling](../../pre2/src/game/effects_contacts.cpp#L143)

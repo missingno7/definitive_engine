@@ -93,6 +93,9 @@ Messages references(const PackCatalog& catalog) {
         for (const auto& state : object.states)
             if (!state.next.empty() && !states.contains(state.next))
                 errors[object.name + "/" + state.name] = "Invalid next state reference";
+        for (const auto& [site, look] : object.program_poses)
+            if (!object.looks.contains(look) && !item_look(catalog, look))
+                errors[object.name + "/" + std::to_string(site)] = "Invalid program pose reference";
         for (const auto& [id, look] : object.looks) {
             const auto name = look_name(object, look);
             if (look.name.empty() || !looks.insert(look.name).second)
@@ -493,6 +496,13 @@ void CatalogAudit::observe(const SceneSnapshot& scene, std::span<const SoundEmis
         const auto content = object.content.value_or(ContentInstance{object.asset});
         if (content.script_site)
             ++events_["script site " + name + "/" + std::to_string(*content.script_site)];
+        if (content.program) {
+            const auto number = [](auto value) { return value ? std::to_string(*value) : std::string("none"); };
+            const auto& cursor = *content.program;
+            ++events_["program " + name + "/" + number(content.script_site) +
+                " next " + number(cursor.next) + " loop " + number(cursor.loop) +
+                " wait " + std::to_string(cursor.wait_remaining) + " repeats " + std::to_string(cursor.loop_remaining)];
+        }
         const auto look = look_key(content, object.animation);
         const auto parts = groups.find(object.id);
         const auto supplied = published.find(object.id);
@@ -838,6 +848,14 @@ void detail::write_catalog_browser(const PackCatalog& catalog, const fs::path& d
             array(body, object.effects, [&](const auto& effect) {
                 body << '[' << quote(effect.name) << ',' << quote(origin(effect.source)) << ','
                      << quote(effect.kind == EffectKind::Blink ? "blink" : "hit") << ']';
+            });
+        }
+        if (!object.program_poses.empty()) {
+            body << ",\"program\":";
+            array(body, object.program_poses, [&](const auto& entry) {
+                const auto look = object.looks.find(entry.second);
+                const auto& name = look != object.looks.end() ? look->second.name : catalog.find(entry.second)->name;
+                body << '[' << entry.first << ',' << quote(name) << ']';
             });
         }
         const auto part_json = [&](CatalogPart part) {

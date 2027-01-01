@@ -269,6 +269,16 @@ R"CAT(function renderObject(object) {
     }
     for (const [name, x, y] of object.anchors) relations.append(make('p', 'Anchor · ' + name + ' · ' + x + ', ' + y));
     for (const [name, source] of object.effects || []) relations.append(make('p', 'Effect · ' + name + ' · ' + source));
+    if (object.program?.length) {
+        const program = make('details');
+        program.append(make('summary', 'Authored program sites · ' + object.program.length));
+        for (const [site, pose] of object.program) {
+            const button = make('button', site + ' · ' + pose);
+            button.onclick = () => names.has(pose) ? select(names.get(pose)) : choose(pose);
+            program.append(button);
+        }
+        relations.append(program);
+    }
     const parts = new Set();
     for (const look of object.looks) {
         const choices = look.frames ? look.frames.flatMap(frame => frame[1]) :

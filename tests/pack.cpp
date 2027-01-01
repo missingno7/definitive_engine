@@ -182,6 +182,7 @@ int main() try {
     const def::CatalogPart rear{2, 1, 2, false, "rear"}, front{3, 5, 6, true, "front"};
     ordered.looks.emplace(1, def::CatalogLook{"turn", def::ContentSource::script,
         def::CatalogClip{def::Playback::Hold, {{1, {rear, front}}, {1, {front, rear}}}}});
+    ordered.program_poses.emplace(42, 1);
     def::ContentInstance turn{3, 1};
     def::CatalogAudit order(catalog);
     const std::array in_front{front, rear};
@@ -196,6 +197,7 @@ int main() try {
     CHECK(!order.pose(turn, def::AnimationPhase{1, 1.}, {}));
     root.content = turn;
     root.content->script_site = 42;
+    root.content->program = def::ProgramCursor{44, 38, 3, 2};
     root.animation = def::AnimationPhase{1, 1.};
     hand.asset = front.item;
     hand.position = {front.x, front.y};
@@ -212,6 +214,7 @@ int main() try {
     CHECK(audit_text.str().find("part clock ordered figure/front") != std::string::npos);
     CHECK(audit_text.str().find("margin only ordered figure/front") != std::string::npos);
     CHECK(audit_text.str().find("script site ordered figure/42") != std::string::npos);
+    CHECK(audit_text.str().find("program ordered figure/42 next 44 loop 38 wait 3 repeats 2") != std::string::npos);
     root.position.x = -20;
     hand.position.x = 24;
     def::stand_in(catalog, {0, {}, {root, hand}}, 64, 48, stand_in_pixels, true);

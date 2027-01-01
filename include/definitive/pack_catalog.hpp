@@ -89,6 +89,7 @@ struct CatalogObject {
     std::map<std::string, Point2> anchors;
     std::vector<CatalogRelation> relations;
     std::vector<CatalogEffect> effects{};
+    std::map<std::uint32_t, std::uint64_t> program_poses{}; // Authored site to the look it selects.
 };
 
 struct CatalogView {
