@@ -1,6 +1,7 @@
 #include <definitive/pack.hpp>
 #include <definitive/pack_terrain.hpp>
 #include <definitive/scene_text.hpp>
+#include <definitive/settings_file.hpp>
 #include <definitive/sound_emitter.hpp>
 #include <chrono>
 #include <fstream>
@@ -140,7 +141,13 @@ int main() try {
     emitter.start(&pose, hand.id);
     const auto part_emission = emitter.emission(2);
     audit.observe(pose, {&part_emission, 1});
-    audit.observe({0, {}, {}});
+    audit.queue(emission);
+    audit.observe({1, {}, {}}); // The cue keeps the old epoch after the emitter leaves.
+    audit.queue({2, def::VisualId{99, 0}, 1, 1}); // Authored source outside the picture.
+    audit.capture(pose, 64, 48);
+    CHECK(audit.finish(scratch.dir / "sidecars.json") == 0);
+    CHECK(std::filesystem::is_regular_file(scratch.dir / "sidecars.png"));
+    CHECK(def::read_text_file(scratch.dir / "sidecars.json", 1024 * 1024).text.find("cue figure -> tile/2\":\"3\"") != std::string::npos);
     std::ostringstream audit_text;
     CHECK(audit.report(audit_text, scratch.dir / "route.json") == 0);
     CHECK(audit_text.str().find("cue figure -> tile/2") != std::string::npos);
@@ -160,15 +167,25 @@ int main() try {
 
     auto& driven = catalog.objects[2];
     driven.name = "moving-figure";
-    driven.states = {{"moving", def::ContentSource::rule, 1}};
+    driven.states = {{"moving", def::ContentSource::rule, 1}, {"waiting", def::ContentSource::rule, {}}};
+    catalog.records.emplace(300, def::CatalogRecord{1, "Switch in room 1"});
+    catalog.records.emplace(301, def::CatalogRecord{2, "Bridge in room 3"});
+    catalog.controls.push_back({300, 301, "drives"});
     driven.looks.emplace(1, def::CatalogLook{"selection", def::ContentSource::rule,
         def::CatalogDriver{"native index", 2, 2, {}, {{2, 2}}}});
     driven.looks.emplace(2, def::CatalogLook{"stride", def::ContentSource::table,
         def::CatalogClip{def::Playback::Loop, {{1, {{2}}}, {1, {{3}}}}}});
-    def::ContentInstance moving{2, 1, "moving", 2.};
+    def::ContentInstance moving{2, 1, "moving", 2., "right"};
     def::CatalogAudit timing(catalog);
     const def::CatalogPart visible{3};
     CHECK(timing.pose(moving, def::AnimationPhase{2, .5}, {&visible, 1}));
+    CHECK(timing.finish(scratch.dir / "choices.json") == 0);
+    const auto choices = def::read_text_file(scratch.dir / "choices.json", 1024 * 1024).text;
+    for (const auto expected : {"moving-figure/waiting", "frame 1", "selector 2", "direction right"})
+        CHECK(choices.find(expected) != std::string::npos);
+    catalog.controls.push_back({300, 999, "drives"});
+    CHECK(timing.finish(scratch.dir / "bad-control.json") == 2);
+    catalog.controls.pop_back();
     CHECK(!timing.pose(moving, def::AnimationPhase{2, 0.}, {&visible, 1}));
     moving.driver.reset();
     CHECK(!timing.pose(moving, def::AnimationPhase{2, .5}, {&visible, 1}));

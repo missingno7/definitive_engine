@@ -3,6 +3,7 @@
 #include "animation.hpp"
 #include "media.hpp"
 #include "scene.hpp"
+#include "sound_emitter.hpp"
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -92,6 +93,20 @@ struct CatalogObject {
     std::map<std::uint32_t, std::uint64_t> program_poses{}; // Authored site to the look it selects.
 };
 
+struct CatalogRecord {
+    std::uint64_t object;
+    std::string name;
+};
+
+struct CatalogControl {
+    std::uint64_t source, target;
+    std::string verb;
+};
+
+void catalog_states(CatalogObject&, std::span<const std::string_view>, ContentSource = ContentSource::rule);
+void catalog_generated(CatalogObject&, std::uint64_t key, std::string name, CatalogGenerated = {});
+std::filesystem::path catalog_report_path(); // DEF_CATALOG_REPORT
+
 struct CatalogView {
     std::string name;
     std::function<Image()> capture;
@@ -99,7 +114,6 @@ struct CatalogView {
 
 class PackCatalog;
 struct PackPreview;
-struct SoundEmission;
 struct CatalogPose {
     VisualId id;
     std::span<const CatalogPart> parts;
@@ -115,6 +129,11 @@ SceneSnapshot catalog_scene(const SceneSnapshot&, std::span<const SceneText>,
 class CatalogAudit {
 public:
     explicit CatalogAudit(const PackCatalog&);
+    void queue(SoundEmission cue) { pending_.push_back(std::move(cue)); }
+    void capture(const SceneSnapshot&, int width, int height, unsigned rank = 1);
+    int finish(const std::filesystem::path& json);
+    static void capture_file(const PackCatalog&, const SceneSnapshot&, int width, int height,
+                             const std::filesystem::path& png);
     void observe(const SceneSnapshot&, std::span<const SoundEmission> cues = {},
                  std::span<const CatalogPose> poses = {});
     bool pose(const ContentInstance&, std::optional<AnimationPhase>, std::span<const CatalogPart>);
@@ -122,6 +141,11 @@ public:
 
 private:
     const PackCatalog& catalog_;
+    struct Capture { std::vector<std::uint8_t> png; unsigned rank; };
+    std::optional<Capture> capture_;
+    std::vector<SoundEmission> pending_;
+    std::set<std::pair<std::uint64_t, std::string>> states_seen_;
+    std::map<std::string, std::set<std::string>> details_;
     std::set<std::string> seen_;
     std::map<std::string, std::string> gaps_, observations_;
     using Identity = std::pair<std::uint64_t, VisualId>;
@@ -135,7 +159,10 @@ private:
         SpriteEffect effect{};
         std::optional<VisualId> attachment;
     };
-    std::map<Identity, Instance, IdentityLess> live_;
+    using Instances = std::map<Identity, Instance, IdentityLess>;
+    Instances live_;
+    std::uint64_t epoch_{};
+    void observe_cue(const SoundEmission&, const Instances&, const SceneSnapshot*);
     std::map<Identity, bool, IdentityLess> followed_;
     std::map<std::string, std::size_t> events_;
     std::size_t poses_{}, described_{}, stated_{}, began_{}, ended_{};

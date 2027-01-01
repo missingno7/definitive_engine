@@ -263,6 +263,7 @@ R"CAT(function renderObject(object) {
                     values.append(button);
                 } else values.append(make('span', key + ' ' + value));
             }
+            if (state.seen === false) label.append(' · never seen');
             row.append(label, make('td', state.next || ''), values); body.append(row);
         }
         relations.append(table);
@@ -290,6 +291,20 @@ R"CAT(function renderObject(object) {
     for (const [verb, target, source] of object.relations) {
         const p = make('p', verb + ' · ' + source + ' ');
         p.append(link(target)); relations.append(p);
+    }
+    for (const look of object.looks) {
+        if (!look.coverage?.length) continue;
+        const detail = make('details');
+        detail.append(make('summary', look.name + ' · observed choices'), make('p', look.coverage.join(', ')));
+        relations.append(detail);
+    }
+    const records = new Map((catalog.records || []).map(([id, name, owner]) => [id, {name, owner}]));
+    for (const [from, verb, to] of catalog.controls || []) {
+        const source = records.get(from), target = records.get(to);
+        if (source.owner !== object.name && target.owner !== object.name) continue;
+        const p = make('p', source.name + ' ' + verb + ' ' + target.name + ' · ');
+        p.append(link(source.owner === object.name ? target.owner : source.owner));
+        relations.append(p);
     }
     if (observed.length) relations.append(make('h3', 'Observed on routes'));
     for (const [label, count] of observed) {

@@ -1,9 +1,10 @@
 # Describe a new game
 
-Start with one object that you can follow through a short recording. Export
-its faithful art and sound privately. Put the names a player uses on the
-objects. Keep original record numbers as information and keep existing pack
-keys usable.
+Start with one recorded room. Keep native asset keys, frame order, stable
+IDs and the rule clock. An item already supplies its picture or clip. Add
+states, drivers, layers and records only when the game supplies those facts.
+Use `catalog_scene` to bring published text into the audit. Use `queue` at
+sound requests and `observe` at the next published picture.
 
 1. Declare the original items with `PackCatalog::add`. Reuse the game's
    decoded pictures and sounds. An ordinary item is already a look. An item
@@ -37,23 +38,83 @@ keys usable.
    Keep a route for the awkward case, such as a clip interrupted by a state
    change before the animation advances. Check any remaining gaps separately.
 
-Vlak's wall is one tile item. Its publication only needs that item's binding,
-the wall's ID and position. Its gate already has an animation item. The gate
-adds three meaningful states and points each at the same existing clip:
+## A worked example
+
+This empty-room example uses silence for its music and cue so it needs no
+original data. A real port supplies the decoded track and cue. Save this
+as `main.cpp` in a scratch directory with the CMake file below.
 
 ```cpp
-auto& gate = catalog.objects[gate_object];
-gate.name = "gate";
-gate.source = def::ContentSource::rule;
-for (const auto state : {"closed", "opening", "open"})
-    gate.states.push_back({state, def::ContentSource::rule, gate_binding});
+#include <definitive/pack.hpp>
+#include <array>
+#include <iostream>
+
+int main(int argc, char** argv) try {
+    def::PackCatalog catalog("room");
+    const auto sound = [&](auto key, auto name, def::PackKind kind) {
+        def::PackItem item;
+        item.binding = key;
+        item.name = name;
+        item.kind = kind;
+        item.sound = {48000, std::vector<std::int16_t>(4800)};
+        catalog.add(std::move(item));
+    };
+    sound(1, "music/room", def::PackKind::music);
+    sound(2, "sound/exit", def::PackKind::sound);
+    auto& page = catalog.objects[10];
+    page.name = "room page";
+    def::catalog_generated(page, 1, "room display");
+    auto& door = catalog.objects[11];
+    door.name = "exit door";
+    def::catalog_generated(door, 1, "door bounds");
+    const std::array<std::string_view, 2> states{"open", "closed"};
+    def::catalog_states(door, states);
+    def::VisualObject room{{1, 0}, 0, {32, 16}, {2, 2}};
+    room.content = def::ContentInstance{10, 1};
+    def::VisualObject exit{{2, 1}, 0, {10, 16}, {18, 2}};
+    exit.content = def::ContentInstance{11, 1, "open"};
+    const def::SceneSnapshot first{0, {}, {room, exit}};
+    if (const auto report = def::catalog_report_path(); !report.empty()) {
+        def::CatalogAudit audit(catalog);
+        audit.queue({1, room.id, first.epoch()});
+        audit.observe(first);
+        audit.capture(first, 160, 96);
+        audit.queue({2, exit.id, first.epoch()});
+        audit.observe({0, {}, {room}});  // The door has left this picture.
+        if (const auto status = audit.finish(report)) return status;
+    }
+    if (argc == 2) def::export_pack(catalog, argv[1]);
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+}
 ```
 
-The scene supplies the gate's state and existing `AnimationPhase`. A level
-view calls the ordinary renderer to capture the board. The game writes no
-list of pictures the gate uses and no separate gallery.
+```cmake
+cmake_minimum_required(VERSION 3.21)
+project(room LANGUAGES C CXX)
+add_subdirectory("${DEF_ENGINE}" engine EXCLUDE_FROM_ALL)
+add_executable(room main.cpp)
+target_link_libraries(room PRIVATE def::engine)
+if(MINGW)
+  target_link_options(room PRIVATE -static)
+endif()
+```
 
-DuckTales can begin with the named sprite records, one authored sequence and
-one frozen route. Add movement state names at their rule owner and preserve
-the raw numbers for comparison. Add independently timed parts or unusual
-compositor constraints once a scene or replay demonstrates why they matter.
+```powershell
+cmake -S . -B build -G "MinGW Makefiles" -DDEF_ENGINE=PATH/TO/definitive_engine
+cmake --build build --parallel 2
+$env:DEF_CATALOG_REPORT = "room.json"
+./build/room.exe
+Remove-Item Env:DEF_CATALOG_REPORT
+$env:DEF_CATALOG_ROUTES = "room.json"
+./build/room.exe private-room
+Remove-Item Env:DEF_CATALOG_ROUTES
+```
+
+Open `room.png` and `private-room/index.html`. The text and JSON list the
+unseen closed state and attribute the exit cue to the departed door. Join
+multiple route paths with semicolons. At the next recorded room, add the
+original picture and event comparisons. Publish the exact cel even when a
+replacement can interpolate between cels. Keep apertures and draw priority
+with the native compositor.

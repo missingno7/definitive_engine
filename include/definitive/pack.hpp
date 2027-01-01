@@ -73,6 +73,8 @@ public:
     const auto& items() const { return items_; }
     std::string_view game() const { return game_; }
     std::map<std::uint64_t, CatalogObject> objects;
+    std::map<std::uint64_t, CatalogRecord> records;
+    std::vector<CatalogControl> controls;
     std::vector<CatalogView> views;
 
 private:

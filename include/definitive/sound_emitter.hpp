@@ -9,6 +9,7 @@ struct SoundEmission {
     std::uint64_t cue{};
     std::optional<VisualId> source;
     std::optional<std::uint64_t> epoch;
+    std::optional<std::uint64_t> source_object{}; // Definition when the emitter is outside the picture.
 };
 
 // Coordinates use the scene's world space. Clients choose the listener and

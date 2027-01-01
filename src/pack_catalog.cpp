@@ -124,6 +124,13 @@ Messages references(const PackCatalog& catalog) {
             });
         }
     }
+    for (const auto& [id, record] : catalog.records)
+        if (!id || record.name.empty() || !catalog.objects.contains(record.object))
+            errors["record " + std::to_string(id)] = "Invalid authored record";
+    for (const auto& edge : catalog.controls)
+        if (edge.verb.empty() || !catalog.records.contains(edge.source) || !catalog.records.contains(edge.target))
+            errors["control " + std::to_string(edge.source) + " -> " + std::to_string(edge.target)] =
+                "Unresolved control record";
     std::set<std::string> views;
     for (const auto& view : catalog.views)
         if (view.name.empty() || !views.insert(view.name).second || !view.capture)
@@ -245,6 +252,9 @@ Marks mark_items(const PackCatalog& catalog) {
 struct RouteCoverage {
     std::set<std::string> seen;
     std::map<std::string, std::size_t> events;
+    std::set<std::string> states;
+    std::map<std::string, std::set<std::string>> details;
+    bool state_coverage{};
 };
 
 RouteCoverage route_coverage(std::string_view game) {
@@ -262,6 +272,17 @@ RouteCoverage route_coverage(std::string_view game) {
             throw std::runtime_error("Invalid catalog route " + path);
         for (const auto& member : parse_settings_json(clips->raw_value, data.text.size()).members)
             result.seen.insert(member.key);
+        if (const auto states = std::ranges::find(report.members, "statesSeen", &JsonMember::key);
+            states != report.members.end()) {
+            result.state_coverage = true;
+            for (const auto& member : parse_settings_json(states->raw_value, data.text.size()).members)
+                result.states.insert(member.key);
+        }
+        if (const auto looks = std::ranges::find(report.members, "lookCoverage", &JsonMember::key);
+            looks != report.members.end())
+            for (const auto& look : parse_settings_json(looks->raw_value, data.text.size()).members)
+                for (const auto& member : parse_settings_json(look.raw_value, data.text.size()).members)
+                    result.details[look.key].insert(member.key);
         const auto events = std::ranges::find(report.members, "observedRelations", &JsonMember::key);
         if (events != report.members.end())
             for (const auto& member : parse_settings_json(events->raw_value, data.text.size()).members)
@@ -314,6 +335,54 @@ SceneSnapshot catalog_scene(const SceneSnapshot& scene, std::span<const SceneTex
     return {scene.epoch(), scene.camera(), std::move(objects), scene.discontinuity()};
 }
 
+void catalog_states(CatalogObject& object, std::span<const std::string_view> names, ContentSource source) {
+    for (auto name : names) object.states.push_back({std::string(name), source, {}});
+}
+
+void catalog_generated(CatalogObject& object, std::uint64_t key, std::string name, CatalogGenerated form) {
+    object.looks.emplace(key, CatalogLook{std::move(name), ContentSource::rule, std::move(form)});
+}
+
+fs::path catalog_report_path() {
+    const auto* path = std::getenv("DEF_CATALOG_REPORT");
+    return path ? fs::u8path(path) : fs::path{};
+}
+
+static auto stand_in_png(const PackCatalog& catalog, const SceneSnapshot& scene, int width, int height) {
+    std::vector<Color> pixels;
+    stand_in(catalog, scene, width, height, pixels, true);
+    return encode_png(width, int(pixels.size() / width), pixels);
+}
+
+void CatalogAudit::capture(const SceneSnapshot& scene, int width, int height, unsigned rank) {
+    if (rank && (!capture_ || rank > capture_->rank))
+        capture_.emplace(Capture{stand_in_png(catalog_, scene, width, height), rank});
+}
+
+void CatalogAudit::capture_file(const PackCatalog& catalog, const SceneSnapshot& scene, int width, int height,
+                                const fs::path& path) {
+    const auto png = stand_in_png(catalog, scene, width, height);
+    file(path).write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+}
+
+int CatalogAudit::finish(const fs::path& path) {
+    for (const auto& cue : pending_) observe_cue(cue, live_, nullptr);
+    pending_.clear();
+    if (path.empty()) return 0;
+    if (path.extension() == ".txt" || path.extension() == ".png")
+        throw std::invalid_argument("Catalog report path must name the JSON report");
+    if (!path.parent_path().empty()) fs::create_directories(path.parent_path());
+    auto sidecar = path;
+    sidecar.replace_extension(".txt");
+    auto text = file(sidecar);
+    const int status = report(text, path);
+    if (capture_) {
+        sidecar.replace_extension(".png");
+        file(sidecar).write(reinterpret_cast<const char*>(capture_->png.data()), std::streamsize(capture_->png.size()));
+    }
+    return status;
+}
+
 CatalogAudit::CatalogAudit(const PackCatalog& catalog) : catalog_(catalog) {}
 
 bool CatalogAudit::IdentityLess::operator()(const Identity& a, const Identity& b) const {
@@ -345,6 +414,7 @@ bool CatalogAudit::pose(const ContentInstance& instance, std::optional<Animation
     if (state != object.states.end()) ++stated_;
     bool matched = false;
     std::string expected;
+    std::optional<std::size_t> frame_number;
     const auto matches = [](const CatalogPart& declared, const CatalogPart& drawn) {
         return declared.item == drawn.item && declared.x == drawn.x && declared.y == drawn.y &&
                declared.flipped == drawn.flipped && (declared.role.empty() || declared.role == drawn.role);
@@ -368,9 +438,10 @@ bool CatalogAudit::pose(const ContentInstance& instance, std::optional<Animation
         const auto& look = active->second;
         if (const auto* clip = std::get_if<CatalogClip>(&look.form); clip && !clip->frames.empty()) {
             const auto frames = std::span(clip->frames);
-            const auto candidates = phase ? frames.subspan(frame_at(*clip, *phase), 1) : frames;
+            if (phase) frame_number = frame_at(*clip, *phase);
+            const auto candidates = frame_number ? frames.subspan(*frame_number, 1) : frames;
             if (phase) expected = parts_text(catalog_, candidates.front().parts);
-            matched = std::ranges::any_of(candidates, [&](const auto& f) {
+            const auto actual_frame = std::ranges::find_if(candidates, [&](const auto& f) {
                 if (!instance.partial_pose) return std::ranges::equal(f.parts, parts, matches);
                 auto next = f.parts.begin();
                 for (const auto& part : parts) {
@@ -382,12 +453,15 @@ bool CatalogAudit::pose(const ContentInstance& instance, std::optional<Animation
                 }
                 return !parts.empty();
             });
+            matched = actual_frame != candidates.end();
+            if (matched && !frame_number && frames.size() == 1) frame_number = 0;
         } else if (const auto* driver = std::get_if<CatalogDriver>(&look.form); driver && !driver->choices.empty()) {
             if (instance.driver && *instance.driver >= driver->first && *instance.driver <= driver->last) {
                 const auto range = driver->last - driver->first;
                 const auto fraction = range > 0 ? (*instance.driver - driver->first) / range : 0.;
                 const auto i = std::size_t(std::round(fraction * double(driver->choices.size() - 1)));
                 const auto choice = std::span(driver->choices).subspan(i, 1);
+                frame_number = i;
                 expected = parts_text(catalog_, choice);
                 matched = std::ranges::equal(choice, parts, matches);
             } else expected = "driver " + driver->name;
@@ -419,6 +493,7 @@ bool CatalogAudit::pose(const ContentInstance& instance, std::optional<Animation
                                                         phase->playback) : 0;
         matched = actual && (actual == implicit || std::ranges::find(actual->frames, implicit->frames[frame]) != actual->frames.end());
         expected = implicit->name;
+        if (phase) frame_number = frame;
     }
     if ((!object.states.empty() && state == object.states.end()) ||
         (state != object.states.end() && state->look && *state->look != key && !instance.look_pending)) {
@@ -426,12 +501,23 @@ bool CatalogAudit::pose(const ContentInstance& instance, std::optional<Animation
         matched = false;
     }
     if (matched) {
+        if (state != object.states.end()) states_seen_.emplace(instance.object, state->name);
+        const auto covered = [&](const std::string& name, bool frame) {
+            if (frame && frame_number) details_[name].insert("frame " + std::to_string(*frame_number));
+            if (instance.driver) details_[name].insert("selector " + std::to_string(*instance.driver));
+            if (!instance.direction.empty()) details_[name].insert("direction " + std::string(instance.direction));
+        };
         if (selected != object.looks.end()) {
             seen_.insert(look_name(object, selected->second));
-            if (active != selected) seen_.insert(look_name(object, active->second));
+            covered(look_name(object, selected->second), active == selected);
+            if (active != selected) {
+                seen_.insert(look_name(object, active->second));
+                covered(look_name(object, active->second), true);
+            }
         }
         else {
             seen_.insert(implicit->name);
+            covered(implicit->name, true);
             if (stated) ++events_["looks " + object.name + " -> " + implicit->name];
         }
     }
@@ -479,6 +565,8 @@ void CatalogAudit::observe(const SceneSnapshot& scene, std::span<const SoundEmis
     for (const auto& object : scene.objects()) {
         const auto name = label(&object);
         if (object.margin_only) ++events_["margin only " + name];
+        if (object.authored && catalog_.records.contains(object.authored))
+            ++events_["record " + catalog_.records.at(object.authored).name + " -> " + name];
         if (object.effect_phase) {
             const auto phase = *object.effect_phase;
             const auto effect = phase.kind == EffectKind::Blink ? "blink" : "hit";
@@ -541,29 +629,51 @@ void CatalogAudit::observe(const SceneSnapshot& scene, std::span<const SoundEmis
         ++ended_;
         ++events_[(id.first == scene.epoch() ? "left publication " : "scene cut ") + instance.label];
     }
-    for (const auto& cue : cues) {
-        const auto* item = catalog_.find(cue.cue);
-        const auto name = item ? item->name : std::to_string(cue.cue);
-        if (cue.source) {
-            const Identity id{cue.epoch.value_or(scene.epoch()), *cue.source};
-            const auto present = next.find(id), recent = live_.find(id);
-            const auto* part = id.first == scene.epoch() ? scene.find(*cue.source) : nullptr;
-            const auto source = present != next.end() ? present->second.label :
-                                part ? label(part) : recent != live_.end() ? recent->second.label : "unresolved";
-            ++events_["cue " + source + " -> " + name];
-        } else ++events_["cue unplaced -> " + name];
-    }
+    epoch_ = scene.epoch();
+    for (const auto& cue : pending_) observe_cue(cue, next, &scene);
+    for (const auto& cue : cues) observe_cue(cue, next, &scene);
+    pending_.clear();
     live_ = std::move(next);
+}
+
+void CatalogAudit::observe_cue(const SoundEmission& cue, const Instances& next, const SceneSnapshot* scene) {
+    const auto* item = catalog_.find(cue.cue);
+    const auto name = item ? item->name : std::to_string(cue.cue);
+    std::string source = cue.source ? "unresolved" : "unplaced";
+    if (cue.source_object)
+        if (const auto definition = catalog_.objects.find(*cue.source_object); definition != catalog_.objects.end())
+            source = definition->second.name;
+    if (cue.source) {
+        const Identity id{cue.epoch.value_or(epoch_), *cue.source};
+        const auto present = next.find(id);
+        const auto recent = live_.find(id);
+        if (recent != live_.end()) source = recent->second.label;
+        if (present != next.end()) source = present->second.label;
+        else if (const auto* part = scene && id.first == epoch_ ? scene->find(id.second) : nullptr) {
+            const auto* owner = part->owner && !part->content ? scene->find(*part->owner) : nullptr;
+            if (owner && owner->content) {
+                const auto group = catalog_.objects.find(owner->content->object);
+                if (group != catalog_.objects.end()) source = group->second.name + "/" + std::string(part->role);
+            } else if (const auto* pose = catalog_.find(part->animation ? part->animation->clip : part->asset))
+                source = pose->name;
+        }
+    }
+    ++events_["cue " + source + " -> " + name];
 }
 
 int CatalogAudit::report(std::ostream& out, const fs::path& path) const {
     const auto errors = references(catalog_);
     const auto marks = mark_items(catalog_);
-    Messages missed, unused, empty, equal, seen;
+    Messages missed, states, visited_states, unused, empty, equal, seen;
     for (const auto& name : seen_) seen.emplace(name, "");
-    for (const auto& [key, object] : catalog_.objects)
+    for (const auto& [key, object] : catalog_.objects) {
         for (const auto& [id, look] : object.looks)
             if (!seen_.contains(look_name(object, look))) missed.emplace(look_name(object, look), "");
+        for (const auto& state : object.states) {
+            auto& target = states_seen_.contains({key, state.name}) ? visited_states : states;
+            target.emplace(object.name + "/" + state.name, "");
+        }
+    }
     std::size_t numbers = 0;
     for (const auto& [id, item] : catalog_.items()) {
         numbers += numbered(item.name);
@@ -596,6 +706,21 @@ int CatalogAudit::report(std::ostream& out, const fs::path& path) const {
     section("drawnNotDeclared", gaps_);
     section("observedWithoutDefinition", observations_);
     section("declaredNeverDrawn", missed);
+    section("statesNeverSeen", states);
+    json << ",\n\"statesSeen\":";
+    messages(json, visited_states);
+    json << ",\n\"lookCoverage\":";
+    json << '{';
+    bool first_look = true;
+    for (const auto& [name, values] : details_) {
+        json << (std::exchange(first_look, false) ? "" : ",") << quote(name) << ':';
+        json << '{';
+        bool first = true;
+        for (const auto& value : values)
+            json << (std::exchange(first, false) ? "" : ",") << quote(value) << ":true";
+        json << '}';
+    }
+    json << '}';
     section("unusedItems", unused);
     section("equalPictures", equal);
     section("transparentPictures", empty);
@@ -795,6 +920,16 @@ void detail::write_catalog_browser(const PackCatalog& catalog, const fs::path& d
         file(directory / name).write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
         index << "{\"name\":" << quote(view.name) << ",\"file\":" << quote(name) << '}';
     });
+    index << ",\"records\":";
+    array(index, catalog.records, [&](const auto& entry) {
+        index << '[' << quote(std::to_string(entry.first)) << ',' << quote(entry.second.name) << ','
+              << quote(catalog.objects.at(entry.second.object).name) << ']';
+    });
+    index << ",\"controls\":";
+    array(index, catalog.controls, [&](const auto& edge) {
+        index << '[' << quote(std::to_string(edge.source)) << ',' << quote(edge.verb) << ','
+              << quote(std::to_string(edge.target)) << ']';
+    });
     index << ",\"observed\":";
     array(index, routes.events, [&](const auto& entry) {
         index << '[' << quote(entry.first) << ',' << entry.second << ']';
@@ -824,6 +959,8 @@ void detail::write_catalog_browser(const PackCatalog& catalog, const fs::path& d
         body << ",\"states\":";
         array(body, object.states, [&](const auto& state) {
             body << "{\"name\":" << quote(state.name) << ",\"source\":" << quote(origin(state.source));
+            if (routes.state_coverage)
+                body << ",\"seen\":" << (routes.states.contains(object.name + "/" + state.name) ? "true" : "false");
             if (state.look) {
                 if (const auto look = object.looks.find(*state.look); look != object.looks.end())
                     body << ",\"look\":" << quote(look->second.name);
@@ -868,6 +1005,10 @@ void detail::write_catalog_browser(const PackCatalog& catalog, const fs::path& d
             const auto& look = entry.second;
             body << "{\"name\":" << quote(look.name) << ",\"source\":" << quote(origin(look.source));
             if (coverage) body << ",\"seen\":" << (routes.seen.contains(look_name(object, look)) ? "true" : "false");
+            if (const auto found = routes.details.find(look_name(object, look)); found != routes.details.end()) {
+                body << ",\"coverage\":";
+                array(body, found->second, [&](const auto& value) { body << quote(value); });
+            }
             if (const auto* clip = std::get_if<CatalogClip>(&look.form)) {
                 body << ",\"form\":\"clip\",\"loop\":" << (clip->playback == Playback::Loop ? "true" : "false")
                      << ",\"frames\":";
