@@ -7,13 +7,12 @@ a replacement frame, and the vector preserves painter order. A parent defines
 relative coordinates. An owner groups parts that a replacement may claim.
 The engine resolves these relationships. It never writes to the game records.
 
-`SoundEmitter` binds to the same identity. At the cue it takes the published
-world position, including parent offsets. The client can leave it at that
-position or update it with new snapshots. If an observed object disappears,
-is replaced by a new generation or belongs to an old epoch, the emitter holds
-the last point. An unplaced cue stays centered. The client chooses its listener,
-distance curve and pan law. Playback, including replacement tails, never
-changes logical cue lifetimes.
+An object cue carries its slot, generation, epoch, definition and point when
+the rules start the sound. Capture the point in the client's coordinates
+before freeing or reusing the source. `SoundEmitter` starts there and can
+follow matching scene publications. When a seen source disappears or is
+replaced it holds the last point. Interface and music starts carry their own
+kind. The mixer chooses the listener, distance curve and pan law.
 
 ## UGH, Overkill and Dave
 
@@ -78,3 +77,22 @@ world or screen as a whole. The game remains responsible for those effects
 and for advancing their clocks. Use the published scroll origin and scene
 sequence for camera cuts. Screen-space actors keep their own coordinate
 domain when the viewport widens.
+
+## Authored text and native poses
+
+`SceneText` carries UTF-8, native glyph IDs when available, role, font, logical
+origin, advance, ink, optional paper and bounds. Record a reveal as a UTF-8
+byte boundary after the last visible character. Publish native per-glyph
+placement for a variable-width font.
+
+Aladdin's ROM pose helper reads the same program sites as the original rules.
+Compare canonical relative offsets in painter order. The first-opaque scan,
+palette line, plane priority and separate screen apertures remain native.
+A texture flip can be independent of position reflection. Keep uncertain actor
+names numbered until the source resolves them.
+
+Prehistorik 2's hero script clock and blink can overlap. The gorilla's five
+roles use the painter order of each operation. Its rear-margin pass and
+intervening dots constrain the complete replacement. The minotaur is a
+script-selected panel in the camera ring. Verify the byte-shift carry and
+aperture pixels with the native renderer.

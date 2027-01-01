@@ -250,5 +250,10 @@ Dave publishes world and page objects through the shared scene. Vlak publishes
 the board, train and cue sources using shared identities. Its live indexed
 raster still decides which tile, title strip or text cell last wrote a pixel.
 
-The shared pose planning and text publication contracts are documented in
-[Scene publication migration](scene-publication-migration.md).
+See [Objects](objects.md) for whole poses and published text.
+Existing layered exports use `pack-layers.txt` and `layer-N/pack.json`. The
+engine preserves layer order and budgets each layer when writing an export.
+
+Rayman's density exports may carry its native part inventory beside the
+layers. Use the original manifest selection for item lists. Pack checks
+must read the full ordered layer list when several directories form one pack.

@@ -4,21 +4,13 @@ Set `DEF_BUILD_OPL3=ON` before adding the engine in CMake. Link `def::opl3` when
 
 Include `definitive/opl3.hpp` and own a `def::Opl3` at the output rate. `write` submits a buffered chip write immediately. Use `Write::immediate` for a direct register write. `write_at` schedules either form at an absolute output frame since reset and preserves the order of writes at the same frame. Scheduled writes are applied before rendering that frame. Advance the chip to a frame before calling `write` if the client already schedules its own audio clock. `render_stereo` writes interleaved signed 16-bit samples. `render_mono` averages those stereo samples with integer division toward zero. A reset discards scheduled writes and resets the frame cursor. Keep writes and renders on the same thread.
 
-## UGH migration
+## Existing clients
 
-The shared OPL3 integration is already present in `port/sdl/audio.cpp`. See [the sound migration](sound-migration.md#ugh) for the next step from that integration to the shared stream.
-
-Enable the option before adding the engine and link `def::opl3` in the SDL desktop and Android targets. In `port/sdl/backend.h` and `port/sdl/audio.c`, replace the by-value `opl3_chip` with an owned `def::Opl3` behind the existing C service interface. A small C++ audio adapter can retain that interface. Construct the chip at 48 kHz and destroy it with the backend. Replace the chip-wide `memset` with explicit initialization of the remaining service state. Keep the buffered write, elapsed-time remainder, register diagnostics and stereo push callback. Drop the chip linker input from video or input tests that only included the old header through `backend.h`.
-
-Delete `third_party/nuked-opl3/` once the SDL adapter uses the shared target. Update desktop post-build packaging, `android/app/build.gradle`, `GameActivity.java`, `android/README.md` and `THIRD_PARTY.md` for the new runtime library name and engine source location. Keep `UGH_CAPTURE_OPL=1` in the verification backend. It records service traffic and does not need the desktop chip implementation.
-
-## Overkill migration
-
-The OPL3 integration and shared sound stream are in use. See [the sound migration](sound-migration.md#overkill) for the current routing and exactness checks.
-
-Enable the option and link `def::opl3` in `ok_client`. Replace `ok::OplChip` with `def::Opl3` at the existing output rate, use `write` for the buffered events and call `render_stereo` at the same boundaries in `src/rules_audio.hpp` and the live client. Keep the existing stereo-to-float sum and clock scheduling so sample rounding and event order remain the same. A client can explicitly reassert register `0x105` with `Write::immediate` if it retains that startup write.
-
-Delete `src/opl_chip.hpp`, `src/opl_chip.cpp` and `third_party/nuked-opl3/`. Move the differential test job to a standalone engine build with `NUKED_OPL3_REFERENCE` pointing at the untouched pin, then delete `tests/vendor/nuked-opl3-reference/`. Remove the old CMake subdirectory and update the SDL and Android packaging scripts, Android `GameActivity.java`, and provenance records. For `tools/package_game.py` and `tools/package_android.py`, take the runtime file from the shared target's output and the source and licence from the engine's `third_party/nuked-opl3/`.
+UGH! owns the 48 kHz chip behind its C service interface and preserves
+buffered writes, signed stereo samples and register diagnostics.
+Overkill schedules the chip through the shared stream and retains its
+startup write. The engine's differential test uses the untouched pin
+selected by `NUKED_OPL3_REFERENCE`. See [native audio checks](DEFINITIVE_ENGINE.md#native-audio-checks).
 
 ## SM-T580 benchmark
 

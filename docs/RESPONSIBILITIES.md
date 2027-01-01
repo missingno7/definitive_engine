@@ -8,7 +8,7 @@ A game is rules and content. Everything that goes out of it or comes into it is 
 | Time | How long a step is and what happens in it | Clock, pacing, catching up, sampling between steps |
 | What is seen | Publishes objects and layers each step: identity, place, parts, animation and its phase, order, effect, palette | Draws them, moves them smoothly, scales, crops, widens, replaces them from a pack |
 | Text | Publishes what is written: the string, its role, place, width, alignment, colour and how much of it is revealed | Draws it with the original font, or with a bitmap, TrueType or vector font of a pack |
-| What is heard | Says which music plays and which sound starts on which object | Timing, voices, mixing, place, volume, device |
+| What is heard | Publishes each cue with its origin when it starts | Timing, voices, mixing, place, volume, device |
 | Input | Asks for its own actions | Keys, pads, touch, bindings, their editor, dead zones, held and pressed |
 | Menus | The original menus and their flow | The settings pages and their rows, drawn in the game's own menu if it has one, else as an overlay |
 | Settings and files | Its own fields and its original save format | Storage, limits, safe replacement, folders, import of the player's files |
@@ -36,3 +36,8 @@ Before a new game gets its own code for a thing, look for it in the engine and i
 ## Special things a game keeps
 
 Some effects are part of one game's picture and stay there as a named layer or effect that it publishes: water and its tint in UGH!, the dark with fireflies in Rayman, joined tiles with XOR in Dangerous Dave, the iris in Prehistorik 2. When a second game needs the same effect, rule 2 applies.
+
+Rules own gameplay work and its timing. An authored animation or a replacement
+timeline cannot decide when a move hits, a shot fires or a slot is freed.
+The game keeps the original visit order and records what happened at the cut.
+Compare rules, pictures and PCM on separate reference paths.

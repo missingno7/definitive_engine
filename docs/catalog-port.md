@@ -28,7 +28,10 @@ sound requests and `observe` at the next published picture.
    omits parts. Margin-only draws, apertures,
    priority between objects and edge pixels belong to the native scene.
 4. Route existing sound starts to `CatalogAudit::observe` as `SoundEmission`
-   records. An unattributed cue can stay unplaced. Record scripted departures,
+   records. Give each start a `SoundOrigin` at the request. Record the identity,
+   definition and point before retiring an object. Choose interface or music
+   at the call site. Use unknown only when the rules supply no source.
+   Record scripted departures,
    fades and early exits through the same scene. Add facts the tables say and
    let the audit derive use, appearance, changes and disappearance.
 5. Replay a route. Compare its pictures, events and rules with the reference.
@@ -76,10 +79,11 @@ int main(int argc, char** argv) try {
     const def::SceneSnapshot first{0, {}, {room, exit}};
     if (const auto report = def::catalog_report_path(); !report.empty()) {
         def::CatalogAudit audit(catalog);
-        audit.queue({1, room.id, first.epoch()});
+        audit.queue({1, def_sound_origin(DEF_SOUND_MUSIC)});
         audit.observe(first);
         audit.capture(first, 160, 96);
-        audit.queue({2, exit.id, first.epoch()});
+        audit.queue({2, def_sound_object(exit.id.slot, exit.id.generation, first.epoch(),
+                                        exit.content->object, exit.position.x, exit.position.y)});
         audit.observe({0, {}, {room}});  // The door has left this picture.
         if (const auto status = audit.finish(report)) return status;
     }
@@ -125,7 +129,7 @@ both have one observation. The relevant fields are shown here.
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "game": "room",
   "route": "room",
   "objects": {
@@ -139,7 +143,8 @@ both have one observation. The relevant fields are shown here.
   "items": {
     "sound/exit": {"binding": "2", "kind": "sound", "referenced": false, "shown": 0, "requested": 0, "drawn": 0, "played": 0}
   },
-  "cues": [{"binding": "2", "item": "sound/exit", "source": "exit door", "count": 1}],
+  "cues": [{"binding": "2", "item": "sound/exit", "source": "exit door", "kind": "object", "count": 1,
+            "definition": "11", "first": {"slot": 2, "generation": "1", "epoch": "0", "x": 18, "y": 2}}],
   "links": [],
   "conflicts": []
 }

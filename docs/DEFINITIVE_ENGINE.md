@@ -6,6 +6,8 @@ Definitive Engine is a small native framework for modern editions of games whose
 
 **Start here.** [Build and run the examples](#implementation-record), read the [scope](#1-architecture) and see the [local review](#local-review) for evidence and pilot order. The [original kickoff prompt](#codex-kickoff-prompt) is preserved at the end.
 
+See the [document index](README.md) for focused guides.
+
 **First implementation proof.** Run the same short simulation with original-style and replacement media. Swap the image and sound independently, together and during playback. Pixels and samples should change while the consumed input, state and ordered events remain identical.
 
 **Status.** A1–A7, an optional SDL3 example and the Vlak SCR importer are executable. The separate Vlak integration exercises a full campaign. Targets and gates beyond the implementation record remain proposals. “Must” applies within the named milestone.
@@ -198,7 +200,44 @@ Collision helpers are optional. Vlak checks board occupancy, Dave combines tile 
 
 ## 4. Audio
 
-[Sound migration](sound-migration.md) records the current stream, source and device APIs, the first client integrations and the reference checks for the next clients.
+Copy a [sound origin](../include/definitive/sound_origin.h) into the game's
+start event. An object origin supplies slot, generation, epoch, catalog
+definition and position at that moment. Interface and music starts have
+their own kinds. The mixer can read the captured position immediately.
+`SoundEmitter` keeps it when the source has left, and follows a living source
+within the same epoch. Keep the original cue timing and panning policy.
+
+Feed [SoundStream](../include/definitive/sound_stream.hpp) committed time even
+when a picture is skipped. Equal-time events run in submission order before
+their output frame. Drain [SoundWorker](../include/definitive/sound_worker.hpp)
+before accessing or changing the backend from another thread. A job exception
+ends the batch sequence. Reset the source together with its stream.
+
+Keep the exact audio projection used by each independent reference.
+Prehistorik 2 places its original 168-byte blocks at the source sample cut.
+Aladdin retains the analog filter and master-clock boundaries. UGH! retains
+the buffered writes and classic stereo samples. A sample slot borrows its
+clip until it retires. The game owns cue priority, retriggering and completion.
+
+### Native audio checks
+
+- Overkill's OPL reference covers 52,176,195 stereo frames. The mixer
+  retains its timestamped writes, startup register, single speaker channel
+  and listener-relative pan at cue time.
+- Dave's driver retains priorities, the consuming terminator tick and waits.
+  Its rational clock reaches frame 600,000 on the 749th CGA or EGA retrace.
+  The speaker tests compare samples and the campaign compares requests.
+- Prehistorik 2 keeps its block lookahead, overlap handling and 00h DAC
+  silence. Its enhanced trim moves the PCM grid, so keep its queue feedback
+  and native slot admission at the first frame at or after a cue.
+- Aladdin keeps its FM, PSG and DAC source and native output filter. It drains
+  its worker at cuts and scales the host queue for debug speed.
+- UGH! keeps the C service boundary, classic PCM callback and
+  `UGH_CAPTURE_OPL=1` register transport. Compare both service traffic and
+  signed stereo PCM before changing the timeline or output queue.
+- Rayman keeps HMI slot allocation and waits plus CD transport state.
+  Before changing that mix, check nearest source stepping, Q16 rates,
+  finite loops, a wait ending between frames and exact timestamped PCM.
 
 ### Play by cue
 
@@ -330,7 +369,12 @@ A durable reconstruction explains which action, step, part, attachment and effec
 
 Keep three relationships separate. **Ownership** identifies what a replacement can suppress. **Attachment** determines how a part moves. **Draw order** determines occlusion. Two parts may have another actor between them. An effect can follow the same anchor yet survive a costume change. Use epoch, slot and generation for a live actor. Use game-defined object and role keys for authored art. [Spine slots](https://esotericsoftware.com/spine-slots) separate bone transforms from drawing order. [Spine skins](https://esotericsoftware.com/spine-runtime-skins) show how a stable slot can select different art. Automatic fallback to a default skin would be unsafe for an explicitly complete set.
 
-[PoseView](../include/definitive/composition.hpp) describes one pose for inspection. Each part has a role, parent, source asset, resolved logical offset and reflection. The producer supplies painter order before clipping. A root can be drawn between two children. Validation rejects missing parents, cycles, duplicate roles and invalid keys. This borrowed view stays separate from the live immutable scene.
+Publish required parts in native draw order, including offscreen parts.
+Assign a dense role to each part. A root can have no draw slot. Supply native
+clip, palette, depth and coverage. A `CompositeSlice` covers one uninterrupted
+run. The planner checks the entire role set and every run before suppressing
+any original part. Draw the replacement at the first covered slot and retain
+intervening objects at their own slots.
 
 **Policy for future general replacement.** Classic mode skips overrides. In enhanced mode try the complete object, active clip, pose, named part and individual image in that order. Resolve claims before drawing. A complete replacement must account for every required part, setup pose, facing, flash, color variant, mask and attachment in its declared scope. Reject incomplete candidates as a unit at load time. Explicit partial replacements claim only the listed roles. Claimed originals must also disappear from foreground, margin and cached framebuffer passes. Holes reveal independent layers underneath. Report unknown owners and unsupported effects.
 
@@ -361,38 +405,11 @@ Screen effects use the composed game view including HD replacements and the game
 
 #### Inspect a displayed object
 
-Pass an empty vector of [InspectedPart](../include/definitive/inspection.hpp) to [SceneRenderer](../include/definitive/sdl_scene.hpp) for a single draw. The renderer appends submissions in painter order, including suppressed links and culled items. The same selection code that supplies the texture records its source, dimensions, strip index, effective pass and fallback reason. Registered bindings are visible even in classic mode. File discovery and rejected pack files remain client diagnostics. A client with a different renderer can supply records directly. Neither path requires capture during play.
-
-Write the output pixels and records to a new directory with `InspectionWriter`. Finish only after successful verification. The [offline viewer](../tools/inspect_visuals.py) checks completion, pixel counts, identities, attachment chains, whole-object suppression and timing ranges. The HTML embeds game images. Keep captures local. JSON omits pixels and retains 64-bit identifiers as strings. Each frame has one submission per identity. A track and label identify a sample. The slider steps through recorded samples, which may be nonconsecutive. Picking uses projected rectangles before clipping, so it cannot prove that a particular texel reached the screen. Click repeatedly to cycle through overlapping rectangles.
-
-From the engine checkout, with both clients built and their local reference inputs available, run
-
-```powershell
-$env:SDL_VIDEO_DRIVER='dummy'
-$env:SDL_RENDER_DRIVER='software'
-$ok='../overkill_engine/build'
-$pre='../pre2_engine'
-../overkill_engine/build-sdl/overkill.exe --inspect "$ok/data" "$ok/weapon-ground/beam/ega" 333 35 build/beam
-../overkill_engine/build-sdl/overkill.exe --inspect "$ok/data" "$ok/present-fixed/combat/ega" 235 9 build/damage
-& "$pre/build/native/tests/behaviour/pre2-behaviour-test.exe" ../pre2_recon/assets "$pre/tests/behaviour/corpus/boss.txt" --inspect build/gorilla
-python -B tools/inspect_visuals.py build/beam build/damage --compare Classic HD
-python -B tools/inspect_visuals.py Beam=build/beam Damage=build/damage Gorilla=build/gorilla --html build/inspect.html --json build/inspect.json
-python -B -m unittest discover -s tests -p "test_inspect*.py"
-```
-
-Overkill accepts `--pack DIR` and finds installed packs at `hd/pack.json`
-beside the executable. In an earlier Windows fixture run, 44 classic frames
-matched the corrected native reference at 320×200. Its first beam grew from
-2 to 25 links and disappeared on tick 366. Across the two enhanced tracks,
-the renderer claimed 66 whole beams and suppressed 928 link submissions.
-The hull hit at ticks 238–240 selected frames 1, 3 and 5 of its strip and
-intermediate draws selected 2 and 4. The exhaust kept its flight clock.
-
-Prehistorik 2 exported 12 selected planar pages with 138 sprite submissions. All 60 gorilla parts matched by complete pose. The client's `tests/gorilla_shown.hpp` checks all five published anchors, frame numbers and mirror bits against the placement solver. Missing parts or conflicting role assignments leave the slots unresolved. Operations 6 and 15 have the same pose, so a role match does not establish a script position. The test exercises all 76 variants and rejects incomplete or shifted assemblies. This is diagnostic evidence for a future publication of roles, not a per-frame runtime search. The 42 replay comparisons check gameplay facts. These 12 images are illustrative samples.
-
-For automated checks, use `--compare` alone. It exits on the first mismatch in logical submissions, including painter order, attachment, geometry and effect clocks. Texture choice, suppression and output bounds may differ. Only compare tracks sampled at the same time. The two Overkill captures matched across 44 sample pairs and 966 submissions. This check cannot detect a mistake shared by both tracks. Keep independent reference comparisons.
-
-The inspection changes passed 38 engine tests with SDL on MinGW, 28 headless tests on both MinGW and MSVC, six Python checks, 95 SDL and 66 headless Overkill tests, 75 Prehistorik 2 tests, 17 Dave tests and three Vlak tests on Windows.
+The [catalog audit](catalog-port.md) records native parts, exact frames, clocks,
+differences and the stand-in capture. Use the independent picture comparison
+for depth, masks, aperture pixels and the resulting image. Renderer readback
+can also request live `InspectedPart` records for texture dimensions, fallback
+and draw order.
 
 #### Prehistorik 2 evidence
 
@@ -400,30 +417,24 @@ The client's `src/game/boss_pose.cpp` computes joints by parent and child frame 
 
 The hero and overlay retain their hurt countdown and composing step. The expiry step identifies a blink even on a normal pass. The classic blitter still clears covered pixels to palette index zero on black passes and preserves the clipped flash rules. The boss corpus observed 21 shown pages with all five parts flashing together and zero partial flashes, plus 2,443 black and 823 normal player observations inside a blink. These are tick samples of the shown page during gorilla encounters. Prehistorik 2 exposes the effect state but still draws its own planar sprites.
 
-The game and inspector call the same placement function. The structural report contains 380 parts from 19 operations × two facings × two height settings. The 12 scripts reference 34 of these 76 variants. Operation 18 swaps the guard arm and anchor in painter order. Assets 413, 414 and 416 each occur on both arms. Binding by image alone would change both roles.
-
-All 42 boss replay cases matched the reference behaviour corpus. Across 12,756 committed ticks with parts present, the test checked all five placements and observed every one of the 164 named script step and facing combinations. The total includes 104 ticks with no script selected, across six cursor and facing combinations. The close wake-up branch and animation latch in `pre2_recon/c/objects.c` allow the cursor to advance without selecting a script. Keep those observations as `unlatched`. A held pose can outlive a change of facing. A life reset can clear all five slots while retaining workspace data. The report counts placements including offscreen ones. It does not certify screen pixels, attack markers or replacement artwork.
-
-From the engine checkout with Pre2 and its corpus configured, regenerate and inspect the reports with
-
-```powershell
-ctest --test-dir ../pre2_engine/build/native -R 'game_gorilla_pose|behaviour_boss$' --output-on-failure
-python -B tools/inspect_poses.py ../pre2_engine/build/native/gorilla-poses.tsv ../pre2_engine/build/native/gorilla-coverage.tsv --require-observed
-```
-
-The [inspector](../tools/inspect_poses.py) joins object, pose and variant. It reports ordering changes, assets reused by multiple roles and unobserved steps. Coverage is relative to supplied declarations. A missing declaration requires a separate source audit.
+The named scripts reuse some of the same operations. A close wake-up can
+advance the cursor before a script is selected. A held pose can outlive a
+change of facing. A life reset can clear all five slots while retaining
+workspace data. The boss replay checks the joints and script loops and
+writes the shared catalog report. Use the independent renderer tests for
+aperture pixels and unsafe composites.
 
 #### Testing single-draw replacements
 
 `plan_composite` checks a single owner's required roles against the actual draw stream. Supply dense pose-local role indices in draw order, including the positions occupied by unrelated draws when numbering the stream. Only a complete, unique, contiguous run can collapse to one draw. Resolve resource and effect compatibility once for that publication. On success draw the replacement at the first position and suppress the other members. On failure keep the entire original run. An intervening particle or sprite can affect occlusion even when all roles are present.
 
-The clients exercise this decision in inspection tools and tests. Neither faithful renderer suppresses production draws. Prehistorik 2 maps the gorilla's five roles to the shown page, including the arm swap. Aladdin uses the renderer's merged sprite list. Across 600 ticks at each of 13 wide entries, 54,588 observed poses passed the geometry check and 34 were incomplete. This does not certify art compatibility, matching masks or semantic identity across animation frames.
+The clients exercise this decision in renderer tests. Neither faithful renderer suppresses production draws. Prehistorik 2 maps the gorilla's five roles to the shown page, including the arm swap. Aladdin uses the renderer's merged sprite list. Across 600 ticks at each of 13 wide entries, 54,588 observed poses passed the geometry check and 34 were incomplete. This does not certify art compatibility, matching masks or semantic identity across animation frames.
 
 #### Aladdin evidence and remaining reconstruction work
 
 The Aladdin client defines `ActorPieceId` in `src/game/scene.hpp`. In `src/game/scene_build.cpp`, `emit_actor_pieces` records spawn generation and a projected actor anchor, resolves flips, palette, priority and tile sources, and advances pattern offsets even past culled pieces. `src/render/renderer.cpp` interleaves widescreen pieces and lets the first opaque sprite pixel win before plane composition. A conventional last-writer pass would change the result.
 
-The raw frame address and ordinal identify a piece inside a frame. They cannot establish that a later piece represents the same hand, weapon or garment. Preserve actor motion as a unit. Before accepting a complete replacement, trace one action from script selection through art admission, all constituent pieces, independent effects and margin visibility to the winning pixels. Report missing sources, unclassified pieces and unresolved ownership explicitly. Use a pose-local piece key while semantic roles are unknown. The sprite probe checks each observed pose across the viewport and wide margins. A logical root has no asset (TSV `-`). Asset zero remains drawable. Children carry frame-local ordinals. The probe reports partial geometry separately and cannot certify a complete replacement from a clipped observation. Keep palette bank and priority distinct from asset identity. A retained shape can acquire different tile contents, and a palette pulse can change color without any new geometry. Compare actual sprite submissions and palette cuts independently. A scene clear changes the publication number without submitting sprites.
+The raw frame address and ordinal identify a piece inside a frame. They cannot establish that a later piece represents the same hand, weapon or garment. Preserve actor motion as a unit. Before accepting a complete replacement, trace one action from script selection through art admission, all constituent pieces, independent effects and margin visibility to the winning pixels. Report missing sources, unclassified pieces and unresolved ownership explicitly. Use a pose-local piece key while semantic roles are unknown. The sprite probe checks each observed pose across the viewport and wide margins. A logical root has no picture. Asset zero remains drawable. Children carry frame-local ordinals. The probe reports partial geometry separately and cannot certify a complete replacement from a clipped observation. Keep palette bank and priority distinct from asset identity. A retained shape can acquire different tile contents, and a palette pulse can change color without any new geometry. Compare actual sprite submissions and palette cuts independently. A scene clear changes the publication number without submitting sprites.
 
 ### Extension priorities
 

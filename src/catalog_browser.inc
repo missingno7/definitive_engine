@@ -332,7 +332,7 @@ R"CAT(function renderObject(object) {
     }
     for (const event of routeEvents.filter(event => event.object === object.name))
         relations.append(make('p', [event.kind, event.detail, event.count].filter(Boolean).join(' · ')));
-    for (const cue of routeCues.filter(cue => cue.source === object.name))
+    for (const cue of routeCues.filter(cue => cue.kind === 'object' && cue.source === object.name))
         relations.append(make('p', 'Cue · ' + cue.item + ' · ' + cue.count));
     for (const conflict of conflicts.filter(conflict => conflict.object === object.name)) {
         const {route, epoch, publication} = conflict.first;
@@ -398,8 +398,11 @@ function select(entry) {
         if (routeCoverage) known.push(...usage);
         if (known.length) $('relations').append(make('p', known.join(' · ')));
         if (routeCoverage && item.frames) showEvidence($('relations'), 'Item look', facts.map(item => item?.look));
-        for (const cue of routeCues.filter(cue => cue.item === item.name))
-            $('relations').append(make('p', 'Cue · ' + cue.source + ' · ' + cue.count));
+        for (const cue of routeCues.filter(cue => cue.item === item.name)) {
+            const first = cue.first;
+            const origin = first ? ' · first at (' + first.x + ', ' + first.y + ')' : '';
+            $('relations').append(make('p', 'Cue · ' + cue.source + ' · ' + cue.count + origin));
+        }
     }
 }
 $('up').onclick = () => {

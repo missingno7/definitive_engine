@@ -164,8 +164,6 @@ public:
     void queue(SoundEmission cue) { pending_.push_back(std::move(cue)); }
     void capture(const SceneSnapshot&, int width, int height, unsigned rank = 1);
     int finish(const std::filesystem::path& json);
-    static void capture_file(const PackCatalog&, const SceneSnapshot&, int width, int height,
-                             const std::filesystem::path& png);
     void observe(const SceneSnapshot&, std::span<const SoundEmission> cues = {},
                  std::span<const CatalogPose> poses = {});
     bool pose(const ContentInstance&, std::optional<AnimationPhase>, std::span<const CatalogPart>);
@@ -224,7 +222,7 @@ private:
     using Instances = std::map<Identity, Instance, IdentityLess>;
     Instances live_;
     std::uint64_t epoch_{}, publication_{}, route_start_{};
-    void observe_cue(const SoundEmission&, const Instances&, const SceneSnapshot*);
+    void observe_cue(const SoundEmission&);
     std::map<Identity, bool, IdentityLess> followed_;
     // Kind, object and the event detail are separate fields.
     using Event = std::tuple<std::string, std::string, std::string>;
@@ -232,7 +230,11 @@ private:
     // Kind, source and target are separate, even when a name contains a slash.
     using Link = std::tuple<std::string, std::string, std::string>;
     std::map<Link, std::size_t> links_;
-    std::map<std::pair<std::uint64_t, std::string>, std::size_t> cues_;
+    struct CueEvidence {
+        SoundOrigin first;
+        std::size_t count{};
+    };
+    std::map<std::tuple<std::uint64_t, DefSoundOriginKind, std::uint64_t>, CueEvidence> cues_;
     std::size_t poses_{}, described_{}, stated_{}, began_{}, ended_{};
 };
 

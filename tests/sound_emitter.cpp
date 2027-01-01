@@ -29,31 +29,39 @@ int main() {
     };
 
     SoundEmitter sound;
-    sound.start(&first, child, true);
+    const auto origin = def_sound_object(child.slot, child.generation, 4, 2, 13, 15);
+    sound.start(origin, true);
     require(at(sound, 13, 15));
-    sound.update(&second);
+    require(sound.update(&second));
     require(at(sound, 43, 15));
-    sound.update(&missing);
+    require(sound.emission(2).origin.x == 13 && sound.emission(2).origin.y == 15);
+    require(!sound.update(&missing));
     sound.update(&first);
     require(at(sound, 43, 15));
 
-    sound.start(&first, child);
+    sound.start(origin);
     sound.update(&second);
     require(at(sound, 13, 15));
-    sound.start(&first, child, true);
+    sound.start(origin, true);
     sound.update(&other_level);
     sound.update(&second);
     require(at(sound, 13, 15));
 
-    sound.start(&missing, child, true);
-    require(!sound.position());
-    sound.update(&second);
-    require(at(sound, 43, 15));
+    sound.start(def_sound_object(child.slot, child.generation, 4, 2, 19, 21), true);
+    sound.update(&missing);
+    require(at(sound, 19, 21));
+    sound.update(&missing);
+    require(at(sound, 19, 21));
     sound.hold();
-    sound.update(&first);
+    sound.update(&missing);
+    require(at(sound, 19, 21));
+
+    sound.start(origin, true);
+    require(!sound.update(&missing));
+    require(sound.update(&second));
     require(at(sound, 43, 15));
 
-    sound.start(&first, std::nullopt, true);
+    sound.start(def_sound_origin(DEF_SOUND_INTERFACE), true);
     sound.update(&second);
     require(!sound.position());
 }

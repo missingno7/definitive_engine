@@ -1,68 +1,60 @@
 #pragma once
 
 #include "scene.hpp"
+#include "sound_origin.h"
 #include "spatial_audio.hpp"
 
 namespace def {
 
+using SoundOrigin = DefSoundOrigin;
+
 struct SoundEmission {
     std::uint64_t cue{};
-    std::optional<VisualId> source;
-    std::optional<std::uint64_t> epoch;
-    std::optional<std::uint64_t> source_object{}; // Definition when the emitter is outside the picture.
+    SoundOrigin origin{};
 };
 
 // Coordinates use the scene's world space. Clients choose the listener and
 // project those coordinates for their own distance and panning law.
 class SoundEmitter {
 public:
-    void start(const SceneSnapshot* scene, std::optional<VisualId> source, bool follow = false) {
+    void start(SoundOrigin origin, bool follow = false) {
         position_.reset();
-        source_ = source;
-        epoch_ = scene ? std::optional(scene->epoch()) : std::nullopt;
-        follow_ = follow;
-        observe(scene);
+        origin_ = origin;
+        seen_ = false;
+        if (origin.kind == DEF_SOUND_OBJECT)
+            position_ = AudioPoint{origin.x, origin.y};
+        follow_ = follow && position_.has_value();
     }
 
-    void update(const SceneSnapshot* scene) {
-        if (follow_)
-            observe(scene);
-    }
-
-    void hold() {
-        follow_ = false;
-    }
-
-    std::optional<AudioPoint> position() const {
-        return position_;
-    }
-
-    SoundEmission emission(std::uint64_t cue) const { return {cue, source_, epoch_}; }
-
-private:
-    void observe(const SceneSnapshot* scene) {
-        if (!source_)
-            return;
-        if (!scene || (epoch_ && *epoch_ != scene->epoch())) {
-            if (epoch_)
-                hold();
-            return;
+    // True when the current snapshot supplied a new point.
+    bool update(const SceneSnapshot* scene) {
+        if (!follow_)
+            return false;
+        if (!scene || origin_.epoch != scene->epoch()) {
+            hold();
+            return false;
         }
-        epoch_ = scene->epoch();
-        auto* object = scene->find(*source_);
+        const auto* object = scene->find({origin_.slot, origin_.generation});
         if (!object) {
-            if (position_)
-                hold();
-            return;
+            if (seen_) hold();
+            return false;
         }
+        seen_ = true;
         const auto point = scene->world_position(*object);
         position_ = AudioPoint{point.x, point.y};
+        return true;
     }
 
-    std::optional<VisualId> source_;
-    std::optional<std::uint64_t> epoch_;
+    void hold() { follow_ = false; }
+
+    std::optional<AudioPoint> position() const { return position_; }
+
+    SoundEmission emission(std::uint64_t cue) const { return {cue, origin_}; }
+
+private:
+    SoundOrigin origin_{};
     std::optional<AudioPoint> position_;
-    bool follow_{};
+    bool follow_{}, seen_{};
 };
 
 } // namespace def

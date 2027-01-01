@@ -73,7 +73,7 @@ void parts_of(const CatalogLook& look, const std::function<void(CatalogPart)>& u
 }
 
 using Messages = std::map<std::string, std::string>;
-constexpr unsigned report_version = 1;
+constexpr unsigned report_version = 2;
 constexpr std::string_view kinds[]{"image", "animation", "tile", "layer", "glyph", "sound", "music"};
 
 std::string_view verdict_name(const CatalogEvidence& evidence) {
@@ -412,14 +412,8 @@ void CatalogAudit::capture(const SceneSnapshot& scene, int width, int height, un
         capture_.emplace(Capture{stand_in_png(catalog_, scene, width, height), rank});
 }
 
-void CatalogAudit::capture_file(const PackCatalog& catalog, const SceneSnapshot& scene, int width, int height,
-                                const fs::path& path) {
-    const auto png = stand_in_png(catalog, scene, width, height);
-    file(path).write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
-}
-
 int CatalogAudit::finish(const fs::path& path) {
-    for (const auto& cue : pending_) observe_cue(cue, live_, nullptr);
+    for (const auto& cue : pending_) observe_cue(cue);
     pending_.clear();
     if (path.empty()) return conflicts_.empty() && references(catalog_).empty() ? 0 : 2;
     if (path.extension() == ".txt" || path.extension() == ".png")
@@ -735,33 +729,16 @@ void CatalogAudit::observe(const SceneSnapshot& scene, std::span<const SoundEmis
         ++ended_;
         ++events_[{id.first == scene.epoch() ? "left publication" : "scene cut", instance.label, {}}];
     }
-    for (const auto& cue : pending_) observe_cue(cue, next, &scene);
-    for (const auto& cue : cues) observe_cue(cue, next, &scene);
+    for (const auto& cue : pending_) observe_cue(cue);
+    for (const auto& cue : cues) observe_cue(cue);
     pending_.clear();
     live_ = std::move(next);
 }
 
-void CatalogAudit::observe_cue(const SoundEmission& cue, const Instances& next, const SceneSnapshot* scene) {
-    std::string source = cue.source ? "unresolved" : "unplaced";
-    if (cue.source_object)
-        if (const auto definition = catalog_.objects.find(*cue.source_object); definition != catalog_.objects.end())
-            source = definition->second.name;
-    if (cue.source) {
-        const Identity id{cue.epoch.value_or(epoch_), *cue.source};
-        const auto present = next.find(id);
-        const auto recent = live_.find(id);
-        if (recent != live_.end()) source = recent->second.label;
-        if (present != next.end()) source = present->second.label;
-        else if (const auto* part = scene && id.first == epoch_ ? scene->find(id.second) : nullptr) {
-            const auto* owner = part->owner && !part->content ? scene->find(*part->owner) : nullptr;
-            if (owner && owner->content) {
-                const auto group = catalog_.objects.find(owner->content->object);
-                if (group != catalog_.objects.end()) source = group->second.name + "/" + std::string(part->role);
-            } else if (const auto* pose = catalog_.find(part->animation ? part->animation->clip : part->asset))
-                source = pose->name;
-        }
-    }
-    ++cues_[{cue.cue, std::move(source)}];
+void CatalogAudit::observe_cue(const SoundEmission& cue) {
+    const auto& origin = cue.origin;
+    const auto key = std::tuple{cue.cue, origin.kind, origin.definition};
+    ++cues_.try_emplace(key, CueEvidence{origin}).first->second.count;
 }
 
 int CatalogAudit::report(std::ostream& out, const fs::path& path) const {
@@ -875,12 +852,29 @@ int CatalogAudit::report(std::ostream& out, const fs::path& path) const {
 
     json << ",\n\"cues\":";
     array(json, cues_, [&](const auto& entry) {
-        const auto& [cue, source] = entry.first;
+        const auto& [cue, kind, definition] = entry.first;
+        const auto& [first, count] = entry.second;
+        constexpr std::string_view kinds[]{"not known", "object", "interface", "music"};
+        const auto category = kinds[static_cast<std::size_t>(kind)];
+        std::string_view source = category;
+        if (kind == DEF_SOUND_OBJECT) {
+            if (auto object = catalog_.objects.find(definition); object != catalog_.objects.end())
+                source = object->second.name;
+            else if (const auto* art = catalog_.find(definition))
+                source = art->name;
+        }
         const auto* item = catalog_.find(cue);
         const auto name = item ? item->name : std::to_string(cue);
-        out << "cue " << source << " -> " << name << ' ' << entry.second << '\n';
+        out << "cue " << source << " -> " << name << ' ' << count << '\n';
         json << "{\"binding\":" << quote(std::to_string(cue)) << ",\"item\":" << quote(name)
-             << ",\"source\":" << quote(source) << ",\"count\":" << entry.second << '}';
+             << ",\"source\":" << quote(source) << ",\"kind\":" << quote(category) << ",\"count\":" << count;
+        if (kind == DEF_SOUND_OBJECT) {
+            json << ",\"definition\":" << quote(std::to_string(definition))
+                 << ",\"first\":{\"slot\":" << first.slot << ",\"generation\":" << quote(std::to_string(first.generation))
+                 << ",\"epoch\":" << quote(std::to_string(first.epoch))
+                 << ",\"x\":" << first.x << ",\"y\":" << first.y << '}';
+        }
+        json << '}';
     });
 
     json << ",\n\"links\":[";

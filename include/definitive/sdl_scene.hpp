@@ -1,13 +1,32 @@
 #pragma once
-#include "inspection.hpp"
 #include "overlay.hpp"
 #include "pack.hpp"
 #include "scene.hpp"
 #include "sdl_picture.hpp"
 #include "tiles.hpp"
 #include <bitset>
+#include <string>
 #include <unordered_map>
 #include <variant>
+
+namespace def {
+// One original submission, including those suppressed by an owner. The
+// projected rectangle is in output pixels before viewport clipping.
+struct InspectedPart {
+    PresentedObject object;
+    std::string role;
+    std::string source = "original";
+    std::string reason;
+    int x{}, y{}, width{}, height{};
+    int tex_width{}, tex_height{};
+    unsigned frame{}, frames{};
+    SpriteEffect applied = SpriteEffect::Normal;
+    bool mirror{};
+    bool culled{};
+    std::string available;
+};
+
+} // namespace def
 
 namespace def::sdl {
 template <class Draw> void with_scene_clip(SDL_Renderer* renderer, Box clip, Draw draw) {

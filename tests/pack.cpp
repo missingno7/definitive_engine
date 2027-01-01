@@ -137,24 +137,33 @@ int main() try {
     const def::SceneSnapshot pose{0, {}, {root, hand}};
     def::CatalogAudit audit(catalog);
     def::SoundEmitter emitter;
-    emitter.start(&pose, root.id);
+    emitter.start(def_sound_object(root.id.slot, root.id.generation, 0, 1, 12, 12));
     const auto emission = emitter.emission(2);
     audit.observe(pose, {&emission, 1});
-    emitter.start(&pose, hand.id);
+    emitter.start(def_sound_object(hand.id.slot, hand.id.generation, 0, 2, 15, 17));
     const auto part_emission = emitter.emission(2);
     audit.observe(pose, {&part_emission, 1});
     audit.queue(emission);
     audit.observe({1, {}, {}}); // The cue keeps the old epoch after the emitter leaves.
-    audit.queue({2, def::VisualId{99, 0}, 1, 1}); // Authored source outside the picture.
+    audit.queue({2, def_sound_object(99, 8, 1, 1, 32, 45)});
     audit.capture(pose, 64, 48);
     CHECK(audit.finish(scratch.dir / "sidecars.json") == 0);
     CHECK(std::filesystem::is_regular_file(scratch.dir / "sidecars.png"));
     CHECK(def::read_text_file(scratch.dir / "sidecars.json", 1024 * 1024).text
-              .find("\"item\":\"tile/2\",\"source\":\"figure\",\"count\":3") != std::string::npos);
+              .find("\"item\":\"tile/2\",\"source\":\"figure\",\"kind\":\"object\",\"count\":3") != std::string::npos);
+    CHECK(def::read_text_file(scratch.dir / "sidecars.json", 1024 * 1024).text
+              .find("\"slot\":10,\"generation\":\"0\",\"epoch\":\"0\",\"x\":12,\"y\":12") != std::string::npos);
+    def::CatalogAudit departed(catalog);
+    departed.queue({2, def_sound_object(99, 8, 1, 1, 32, 45)});
+    departed.observe({1, {}, {}});
+    CHECK(departed.finish(scratch.dir / "departed.json") == 0);
+    const auto departure = def::read_text_file(scratch.dir / "departed.json", 1024 * 1024).text;
+    CHECK(departure.find("\"source\":\"figure\",\"kind\":\"object\",\"count\":1") != std::string::npos);
+    CHECK(departure.find("\"slot\":99,\"generation\":\"8\",\"epoch\":\"1\",\"x\":32,\"y\":45") != std::string::npos);
     std::ostringstream audit_text;
     CHECK(audit.report(audit_text, scratch.dir / "route.json") == 0);
     CHECK(audit_text.str().find("cue figure -> tile/2") != std::string::npos);
-    CHECK(audit_text.str().find("cue figure/native hand -> tile/2") != std::string::npos);
+    CHECK(audit_text.str().find("cue tile/2 -> tile/2") != std::string::npos);
     CHECK(audit_text.str().find("1/1 matched at every publication") != std::string::npos);
     std::vector<def::Color> stand_in_pixels;
     def::stand_in(catalog, pose, 64, 48, stand_in_pixels);
