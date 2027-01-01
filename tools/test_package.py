@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from package import inspect_entry, replace_latest
+from package import check_release_data, inspect_entry, replace_latest
 
 
 class DesktopPackageTest(unittest.TestCase):
@@ -20,6 +20,12 @@ class DesktopPackageTest(unittest.TestCase):
             payload.write_bytes(b"data")
             with self.assertRaisesRegex(ValueError, "Renamed game data"):
                 inspect_entry("file.bin", payload, cfg)
+
+    def test_original_data_in_the_source_stops_a_release(self):
+        with self.assertRaisesRegex(ValueError, "still embeds original game data"):
+            check_release_data({"bundled_original": ["texts.c"]})
+        check_release_data({"bundled_original": ["texts.c"], "private": True})
+        check_release_data({})
 
     def test_failed_swap_preserves_previous_files(self):
         with TemporaryDirectory() as folder:

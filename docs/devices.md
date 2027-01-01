@@ -46,6 +46,10 @@ directory with the executable, APK where applicable, `LICENSES.txt` and
 `VERSION.txt`. The ZIP in `build-device/` contains the same files.
 A failed build leaves the previous `latest/` in place.
 
+A game that lists `bundled_original` cannot be packaged for others. With
+`--private` its owner still gets `latest/`. `VERSION.txt` says that the build
+is private, and no ZIP is made.
+
 Standalone APKs go to each game's ignored `build-device` directory. Install the
 `.debug` APK with `adb install -r APK`. Extract a Windows archive before
 running its executable. Each game's Android README describes its player files.

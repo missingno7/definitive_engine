@@ -343,6 +343,8 @@ def inspect_entry(name, path, cfg):
 
 
 def check_release_data(cfg):
+    if cfg.get("private"):
+        return
     if components := cfg.get("bundled_original"):
         raise ValueError("The build still embeds original game data from " + ", ".join(components))
 
@@ -782,6 +784,7 @@ def desktop(cfg, args, build):
             raise ValueError("The engine commit does not contain the Windows player module")
         cfg = read_game(tree / "android/package.json")
         cfg["engine"] = engine
+        cfg["private"] = args.private and bool(cfg.get("bundled_original"))
         options = cfg["desktop"]
         expected = options.get("exe", "")
         names = options.get("original_names")
@@ -823,7 +826,9 @@ def desktop(cfg, args, build):
         (player / "LICENSES.txt").write_text(bundled + "\n", encoding="utf-8")
         (player / "VERSION.txt").write_text(
             f"{cfg['name']} {cfg['version']}\nGame {commit}\nEngine {engine_commit}\n"
-            f"Built {datetime.now(timezone.utc).isoformat(timespec='seconds')}\n", encoding="utf-8")
+            f"Built {datetime.now(timezone.utc).isoformat(timespec='seconds')}\n" +
+            ("Private: this build holds original game data and must not be passed on.\n" if cfg["private"] else ""),
+            encoding="utf-8")
         apk_path = None
         if cfg.get("android"):
             android_args = copy.copy(args)
@@ -835,11 +840,12 @@ def desktop(cfg, args, build):
         verify_original_bytes(cfg, args.smoke_data, executable, apk_path)
 
         files = {path.name: path for path in player.iterdir()}
-        archive = work / (executable.stem + ".zip")
-        with ZipFile(archive, "w") as zip:
-            write_entries(zip, files, cfg)
-        verify_zip(archive, files)
-        archive.replace(build / archive.name)
+        if not cfg["private"]:
+            archive = work / (executable.stem + ".zip")
+            with ZipFile(archive, "w") as zip:
+                write_entries(zip, files, cfg)
+            verify_zip(archive, files)
+            archive.replace(build / archive.name)
         size = executable.stat().st_size
         replace_latest(player, repo / "latest", work / "previous")
         print(f"{repo / 'latest' / expected} ({size} bytes)")
@@ -895,6 +901,8 @@ def main():
     parser.add_argument("--fixtures", type=lambda p: Path(p).resolve())
     for name in ("sdl", "ttf", "freetype"):
         parser.add_argument(f"--{name}-archive", type=lambda p: Path(p).resolve())
+    parser.add_argument("--private", action="store_true",
+                        help="Fill latest/ of a game that still holds original data. Makes no ZIP to pass on")
     parser.add_argument("--clean", action="store_true", help="Clean CMake targets before rebuilding")
     parser.add_argument("--headers", type=lambda p: Path(p).resolve())
     parser.add_argument("--ttf-source", type=lambda p: Path(p).resolve())
