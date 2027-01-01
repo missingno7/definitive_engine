@@ -2,7 +2,7 @@
 
 - [Definitive Engine](DEFINITIVE_ENGINE.md) covers architecture, APIs and verification.
 - [Responsibilities](RESPONSIBILITIES.md) defines the game and engine boundary.
-- [Catalog direction](catalog-direction.md) tracks completed work and the remaining order.
+- [Catalog direction](catalog-direction.md) states the boundary for future work.
 - [Catalog port](catalog-port.md) describes the route workflow and worked example.
 - [Catalog browser](CATALOG_BROWSER.md) explains the description and its route evidence.
 - [Objects](objects.md) covers authored parts, movement, animation and effects.

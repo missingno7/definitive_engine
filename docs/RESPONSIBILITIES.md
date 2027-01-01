@@ -4,16 +4,23 @@ A game is rules and content. Everything that goes out of it or comes into it is 
 
 | Subject | The game | The engine |
 | --- | --- | --- |
-| Rules | Records, movement, collisions, random numbers, order of events, scores, original faults a player can meet | Nothing. It never writes into rules |
+| Rules | Records, movement, collisions, random numbers, event order, scores and connections between mechanisms | Presents the results the game publishes |
 | Time | How long a step is and what happens in it | Clock, pacing, catching up, sampling between steps |
-| What is seen | Publishes objects and layers each step: identity, place, parts, animation and its phase, order, effect, palette | Draws them, moves them smoothly, scales, crops, widens, replaces them from a pack |
+| What is seen | Publishes objects and layers each step: identity, pictures, place, parts, parents and owners, phase, order, effect and palette | Draws them, moves them smoothly, scales, crops, widens, replaces them from a pack |
 | Text | Publishes what is written: the string, its role, place, width, alignment, colour and how much of it is revealed | Draws it with the original font, or with a bitmap, TrueType or vector font of a pack |
 | What is heard | Publishes each cue with its origin when it starts | Timing, voices, mixing, place, volume, device |
 | Input | Asks for its own actions | Keys, pads, touch, bindings, their editor, dead zones, held and pressed |
 | Menus | The original menus and their flow | The settings pages and their rows, drawn in the game's own menu if it has one, else as an overlay |
 | Settings and files | Its own fields and its original save format | Storage, limits, safe replacement, folders, import of the player's files |
-| Assets | Decodes the original once and declares every item by name | Catalog, packs, export, checks |
+| Assets | Decodes the original once and declares every item by name | Pack lookup and export |
 | Devices | Nothing | Window, Android, packages, log, screenshots, diagnostics |
+
+## Catalog boundary
+
+The running engine needs pictures, places, clocks, parent and owner
+identities, effects, and sounds with their origins. The browser and tests can
+describe what a thing is, name its looks and states, and check a recorded
+route. The game owns rules, mechanisms and the links between them.
 
 ## Rules
 

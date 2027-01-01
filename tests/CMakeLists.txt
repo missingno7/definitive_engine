@@ -31,6 +31,7 @@ foreach(module sha256 ui_canvas settings_file settings_json diagnostics scene au
     target_link_libraries(${module}_tests PRIVATE def::engine)
     add_test(NAME ${module} COMMAND ${module}_tests)
 endforeach()
+target_link_libraries(pack_tests PRIVATE def::catalog_audit)
 add_executable(music_stream_tests music_stream.cpp)
 target_link_libraries(music_stream_tests PRIVATE def::engine)
 add_test(NAME music_stream COMMAND music_stream_tests "${CMAKE_CURRENT_BINARY_DIR}/music-stream")

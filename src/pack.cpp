@@ -646,23 +646,17 @@ PackUsage::~PackUsage() {
     usage_active.store(!usage_captures.empty(), std::memory_order_relaxed);
 }
 
-bool PackUsage::active() {
-    return usage_active.load(std::memory_order_relaxed);
-}
-
-void PackUsage::record(std::uint64_t binding, PackUse use) {
-    if (!active()) return;
-    const std::lock_guard lock(usage_mutex);
-    for (auto* capture : usage_captures)
-        ++capture->counts_[binding][static_cast<std::size_t>(use)];
-}
-
 PackUsage::Items PackUsage::counts() const {
     const std::lock_guard lock(usage_mutex);
     return counts_;
 }
 
 const PackItem* pack_replacement(std::span<const PackLayer> layers, std::uint64_t binding) {
+    if (!layers.empty() && usage_active.load(std::memory_order_relaxed)) {
+        const std::lock_guard lock(usage_mutex);
+        for (auto* capture : usage_captures)
+            ++capture->counts_[binding];
+    }
     for (auto it = layers.rbegin(); it != layers.rend(); ++it) {
         if (const auto found = it->replacements.find(binding); found != it->replacements.end())
             return &found->second;

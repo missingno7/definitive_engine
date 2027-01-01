@@ -432,8 +432,7 @@ public:
                 }
         }
         SDL_Rect clip{};
-        const bool audit = PackUsage::active();
-        const bool clipped = (inspection || audit) && SDL_RenderClipEnabled(renderer_);
+        const bool clipped = inspection && SDL_RenderClipEnabled(renderer_);
         if (clipped && !SDL_GetRenderClipRect(renderer_, &clip))
             throw std::runtime_error(SDL_GetError());
         for (const auto& item : scene.objects) {
@@ -447,23 +446,6 @@ public:
             }
             auto effect = item.effect;
             auto size = item.size;
-            auto binding = item.asset;
-            if (audit) {
-                if (const auto it = entries_.find(item.asset); it != entries_.end())
-                    binding = it->second.base.pack_binding.value_or(binding);
-                PackUsage::record(binding, PackUse::requested);
-                if (item.extent) PackUsage::record(item.extent->key, PackUse::requested);
-                if (item.animation && item.animation->clip != binding)
-                    PackUsage::record(item.animation->clip, PackUse::requested);
-                if (item.animation) {
-                    if (const auto it = pack_effects_.find(item.animation->clip); it != pack_effects_.end()) {
-                        for (const auto& [trigger, key] : it->second)
-                            if (trigger == EffectTrigger{item.effect} ||
-                                (item.effect_phase && trigger == EffectTrigger{item.effect_phase->kind}))
-                                PackUsage::record(key, PackUse::requested);
-                    }
-                }
-            }
             double x = item.position.x - scene.camera.x;
             double y = item.position.y - scene.camera.y;
             Entry* art;
@@ -476,7 +458,6 @@ public:
                     continue;
                 }
                 art = match->second;
-                binding = item.extent->key;
                 size = item.extent->size;
                 if (record)
                     record->source = "whole";
@@ -522,8 +503,6 @@ public:
                           float(bottom - top)};
             if (!SDL_RenderTexture(renderer_, texture(*art, hd, filter, effect), nullptr, &dst))
                 throw std::runtime_error(SDL_GetError());
-            if (audit && inside_clip)
-                PackUsage::record(art->pack_binding.value_or(binding), PackUse::drawn);
         }
     }
 };

@@ -23,6 +23,10 @@ target_include_directories(definitive PUBLIC include)
 find_package(Threads REQUIRED)
 target_link_libraries(definitive PRIVATE Threads::Threads PUBLIC def::hash)
 
+add_library(definitive_catalog_audit STATIC EXCLUDE_FROM_ALL src/catalog_audit.cpp)
+add_library(def::catalog_audit ALIAS definitive_catalog_audit)
+target_link_libraries(definitive_catalog_audit PUBLIC def::engine)
+
 option(DEF_BUILD_OPL3 "Build the optional Nuked-OPL3 synthesizer" OFF)
 if(DEF_BUILD_OPL3)
     enable_language(C)

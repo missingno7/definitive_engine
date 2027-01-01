@@ -97,8 +97,6 @@ public:
                         }
                         const auto record = [](const PackItem* item) {
                             if (!item) return;
-                            PackUsage::record(item->binding, PackUse::requested);
-                            PackUsage::record(item->binding, PackUse::drawn);
                         };
                         if (tile.connection) {
                             part(*tile.connection, dst, 1, 1, 0, 0, skip, count, cell_size, false, 255, palette);

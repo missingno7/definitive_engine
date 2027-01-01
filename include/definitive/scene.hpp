@@ -150,27 +150,6 @@ struct VisualExtent {
     bool operator==(const VisualExtent&) const = default;
 };
 
-// Optional outward-only description. A look key is scoped to its object.
-// Ownership and attachment in VisualObject do not assert creation.
-struct ProgramCursor {
-    std::optional<std::uint32_t> next, loop;
-    unsigned wait_remaining{}, loop_remaining{};
-};
-
-struct ContentInstance {
-    std::uint64_t object{}, look{};
-    std::string_view state{};
-    std::optional<double> driver{};
-    std::string_view direction{};
-    std::optional<VisualId> creator{};
-    std::vector<std::pair<std::string_view, double>> parameters{};
-    std::optional<VisualId> attachment{}; // observation only, never a drawing transform
-    bool look_pending{}; // rules changed state before the presenter adopted its look
-    bool partial_pose{}; // only an ordered subset of the native parts was published
-    std::optional<std::uint32_t> script_site{};
-    std::optional<ProgramCursor> program{};
-};
-
 inline Point2 extent_origin(VisualExtent extent, Point2 root, bool mirror_x, bool mirror_y) {
     return {root.x - (mirror_x ? extent.size.width - extent.pivot.x : extent.pivot.x),
             root.y - (mirror_y ? extent.size.height - extent.pivot.y : extent.pivot.y)};
@@ -201,10 +180,7 @@ struct VisualObject {
     std::optional<VisualId> owner{};
     std::optional<VisualExtent> extent{};
     std::string_view role{}; // static name of the object's presentation role
-    std::uint64_t authored{}; // optional level record, independent of render-slot lifetime
     bool mirrored{};
-    std::optional<ContentInstance> content{};
-    bool margin_only{}; // a separate aperture in the native presenter
     VisualId visual_owner() const { return owner.value_or(id); }
 };
 
@@ -300,7 +276,6 @@ struct PresentedObject {
     std::optional<VisualExtent> extent{};
     std::optional<VisualId> parent{}; // attachment identity, position is already resolved
     std::string_view role{};
-    std::uint64_t authored{};
     bool mirrored{};
     VisualId visual_owner() const { return owner.value_or(id); }
 };
@@ -319,7 +294,7 @@ SceneSample resolve_scene(const SceneSnapshot& current, Point2 camera, Sample sa
     for (const auto& object : current.objects()) {
         out.objects.push_back({object.id, object.asset, object.size, object.position, object.animation,
                                object.effect, object.effect_phase, object.owner, object.extent, object.parent,
-                               object.role, object.authored, object.mirrored});
+                               object.role, object.mirrored});
         sample(object, out.objects.back());
     }
     std::vector<unsigned char> done(current.objects().size());

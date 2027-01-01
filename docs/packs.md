@@ -217,24 +217,10 @@ The pilot covers a radial glow. Particle emitters and additional attached
 layer effects can enter when a client needs them. Dave publishes speaker cues.
 # Recorded use
 
-Set `DEF_CATALOG_REPORT` to a JSON path when running a recorded route.
-The report includes the catalog references, items seen in the published
-scene, and items requested, drawn and played by the runtime. Set
-`DEF_CATALOG_ROUTES` to the report paths joined by semicolons when exporting
-the pack. The browser reads the same route evidence.
-
-Overkill's rules readbacks and Dave's DOS replay accept `DEF_PACK_PROBE`
-for a generated pack. UGH! accepts a generated directory as `--asset-pack`
-for a desktop smoke route or `UGH_TEST_PACK` for the DOS presenter replay.
-The [coverage notes](pack-usage.md) explain gaps in the recorded routes.
-
-The counters describe submissions at the renderer and mix. They can count an
-image again on a later picture or a sound again when a new instance starts.
-Texture registration, pack loading and catalog enumeration contribute no
-requests. A renderer can submit an item that a later draw covers. Count zero
-establishes that a route never requested the item. Source and route evidence
-determines whether the reason is missing input coverage, missing publication,
-or an unused resource.
+Recorded route tests can report catalog references, items in the scene,
+replacement lookups and cue starts. A lookup counts when the route has pack
+layers, whether it finds a replacement or falls back to original art.
+See the [port guide](catalog-port.md) for recording and exporting reports.
 
 ## Object publication
 
@@ -242,7 +228,7 @@ or an unused resource.
 | --- | --- | --- |
 | UGH | The game publishes ordered objects, attachment offsets and role-specific lifetimes. | Palette-index rendering, water tint and the reveal width of the demo picture. |
 | Overkill | Each flight step publishes ordered draws, stable instances, whole-beam extents and emitter identities. | Cockpit and front raster stamps, the scrolling terrain ring and transition cuts. |
-| Prehistorik 2 | The native scene exposes slot/generation, authored level records, the gorilla's parts, attachments and timed hit and blink passes through `SceneSnapshot`. | Descending planar passes, OR dots, per-sprite foreground, the HUD strip and camera cuts. |
+| Prehistorik 2 | The native scene exposes identity, the gorilla's parts, attachments and timed hit and blink passes through `SceneSnapshot`. | Descending planar passes, OR dots, per-sprite foreground, the HUD strip and camera cuts. |
 | Rayman | Its local adapter already publishes shared roots. | Ordered spans for the renderer's repeated parts, sprite passes, margins and boss meter. |
 | Aladdin | The native scene still uses actor generations and frame-local piece ordinals. | First-opaque sprite arbitration across the Genesis planes, palettes, per-piece flip and the wide merge. |
 

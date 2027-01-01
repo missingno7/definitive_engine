@@ -1,4 +1,4 @@
-#include <definitive/pack.hpp>
+#include <definitive/catalog_audit.hpp>
 #include <definitive/pack_terrain.hpp>
 #include <definitive/scene_text.hpp>
 #include <definitive/settings_file.hpp>
@@ -84,19 +84,11 @@ int main() try {
         def::PackUsage usage;
         const auto layers = std::span(&layer, 1);
         CHECK(def::pack_replacement(layers, 1) == nullptr);
-        CHECK(def::request_pack(layers, 2) == nullptr);
-        CHECK(def::request_pack(layers, 3) == &tile);
-        def::PackUsage::record(3, def::PackUse::drawn);
-        def::PackUsage::record(4, def::PackUse::played);
-        CHECK(usage.counts().size() == 3);
-        CHECK(usage.counts().at(2) == (def::PackUsage::Counts{1, 0, 0}));
-        CHECK(usage.counts().at(3) == (def::PackUsage::Counts{1, 1, 0}));
-        CHECK(usage.counts().at(4) == (def::PackUsage::Counts{0, 0, 1}));
-        CHECK(usage.finish(catalog, scratch.dir / "usage.json") == 0);
-        const auto report = def::read_text_file(scratch.dir / "usage.json", 1024 * 1024).text;
-        CHECK(report.find("\"shown\":0,\"requested\":1,\"drawn\":1,\"played\":0") != std::string::npos);
+        CHECK(def::pack_replacement(layers, 2) == nullptr);
+        CHECK(def::pack_replacement(layers, 3) == &tile);
+        CHECK(def::pack_replacement({}, 4) == nullptr);
+        CHECK(usage.counts() == (def::PackUsage::Items{{1, 1}, {2, 1}, {3, 1}}));
     }
-    CHECK(!def::PackUsage::active());
 
     auto terrain = layer;
     for (const auto key : {5u, 6u, 7u, 8u}) {
@@ -123,161 +115,71 @@ int main() try {
     CHECK(terrain_resolver.at(0, 0).surface == &terrain.replacements.at(6));
     CHECK(terrain_resolver.at(0, 0).repeat && terrain_resolver.at(0, 1).mirror);
 
-    def::CatalogObject figure;
+    auto& figure = catalog.objects[10];
     figure.name = "figure";
-    figure.states = {{"carried", def::ContentSource::rule, 1}};
-    figure.looks.emplace(1, def::CatalogLook{"pose", def::ContentSource::script,
-        def::CatalogComposition{{{"hand", {3, 5}, {{2}}}}}});
-    catalog.objects.emplace(1, std::move(figure));
+    figure.states = {{"carried", 1}};
+    const def::CatalogPart rear{2, 3, 5, false, "hand"}, front{3, 5, 6, true, "front"};
+    figure.looks.emplace(1, def::CatalogLook{"pose",
+        def::CatalogClip{def::Playback::Hold, {{1, {rear, front}}, {1, {front, rear}}}}});
+    auto& display = catalog.objects[20];
+    display.name = "display";
+    display.looks.emplace(1, def::CatalogLook{"number", def::CatalogChoices{{{2}, {3}}}});
+    def::catalog_generated(display, 2, "text");
+    catalog.tables.push_back({"example", {"Object", "Item", "Comment"}, {{"figure", "tile/2", "same room"}}});
+
     def::VisualObject root{{10, 0}, 0, {8, 8}, {12, 12}};
-    root.content = def::ContentInstance{1, 1, "carried"};
+    root.animation = def::AnimationPhase{1, 0.};
     def::VisualObject hand{{11, 0}, 2, {1, 1}, {3, 5}, root.id};
     hand.owner = root.id;
-    hand.role = "native hand";
+    hand.role = rear.role;
     const def::SceneSnapshot pose{0, {}, {root, hand}};
+    def::CatalogInstance carried{root.id, 10, 1, "carried", {}, "right", def::CatalogInstance::Check::partial};
     def::CatalogAudit audit(catalog);
     def::SoundEmitter emitter;
-    emitter.start(def_sound_object(root.id.slot, root.id.generation, 0, 1, 12, 12));
-    const auto emission = emitter.emission(2);
-    audit.observe(pose, {&emission, 1});
-    emitter.start(def_sound_object(hand.id.slot, hand.id.generation, 0, 2, 15, 17));
-    const auto part_emission = emitter.emission(2);
-    audit.observe(pose, {&part_emission, 1});
-    audit.queue(emission);
-    audit.observe({1, {}, {}}); // The cue keeps the old epoch after the emitter leaves.
-    audit.queue({2, def_sound_object(99, 8, 1, 1, 32, 45)});
+    emitter.start(def_sound_object(root.id.slot, root.id.generation, 0, 10, 12, 12));
+    audit.queue(emitter.emission(2));
+    audit.observe({0, {}, {}});
+    audit.observe(pose, {&carried, 1});
+    auto moved = root;
+    moved.id.generation = 1;
+    auto moved_hand = hand;
+    moved_hand.parent = moved_hand.owner = moved.id;
+    carried.id = moved.id;
+    audit.observe({0, {}, {moved, moved_hand}}, {&carried, 1});
     audit.capture(pose, 64, 48);
     CHECK(audit.finish(scratch.dir / "sidecars.json") == 0);
-    CHECK(std::filesystem::is_regular_file(scratch.dir / "sidecars.png"));
-    CHECK(def::read_text_file(scratch.dir / "sidecars.json", 1024 * 1024).text
-              .find("\"item\":\"tile/2\",\"source\":\"figure\",\"kind\":\"object\",\"count\":3") != std::string::npos);
-    CHECK(def::read_text_file(scratch.dir / "sidecars.json", 1024 * 1024).text
-              .find("\"slot\":10,\"generation\":\"0\",\"epoch\":\"0\",\"x\":12,\"y\":12") != std::string::npos);
-    def::CatalogAudit departed(catalog);
-    departed.queue({2, def_sound_object(99, 8, 1, 1, 32, 45)});
-    departed.observe({1, {}, {}});
-    CHECK(departed.finish(scratch.dir / "departed.json") == 0);
-    const auto departure = def::read_text_file(scratch.dir / "departed.json", 1024 * 1024).text;
-    CHECK(departure.find("\"source\":\"figure\",\"kind\":\"object\",\"count\":1") != std::string::npos);
-    CHECK(departure.find("\"slot\":99,\"generation\":\"8\",\"epoch\":\"1\",\"x\":32,\"y\":45") != std::string::npos);
-    std::ostringstream audit_text;
-    CHECK(audit.report(audit_text, scratch.dir / "route.json") == 0);
-    CHECK(audit_text.str().find("cue figure -> tile/2") != std::string::npos);
-    CHECK(audit_text.str().find("cue tile/2 -> tile/2") != std::string::npos);
-    CHECK(audit_text.str().find("1/1 matched at every publication") != std::string::npos);
-    std::vector<def::Color> stand_in_pixels;
-    def::stand_in(catalog, pose, 64, 48, stand_in_pixels);
-    CHECK(stand_in_pixels.size() == 64 * 48);
-    CHECK(std::ranges::find(stand_in_pixels, def::Color{0x72, 0xdf, 0xc4}) != stand_in_pixels.end());
-    def::stand_in(catalog, pose, 64, 48, stand_in_pixels, true);
-    CHECK(stand_in_pixels.size() > 64 * 48);
-    CHECK(stand_in_pixels[48 * 64] == (def::Color{0x13, 0x2c, 0x33}));
-    hand.position.x += 1;
-    audit.observe({0, {}, {root, hand}});
-    audit_text.str({});
-    CHECK(audit.report(audit_text, scratch.dir / "wrong-route.json") == 2);
-    const auto wrong = def::read_text_file(scratch.dir / "wrong-route.json", 1024 * 1024).text;
-    CHECK(wrong.find("\"carried\":{\"observed\":3,\"verified\":2,\"partlyVerified\":0,\"conflicting\":1,\"status\":\"conflict\"")
-          != std::string::npos);
+    CHECK(fs::is_regular_file(scratch.dir / "sidecars.png"));
+    const auto report = def::read_text_file(scratch.dir / "sidecars.json", 1024 * 1024).text;
+    for (const auto* expected : {
+        "\"partlyVerified\":2", "\"directions\":[\"right\"]", "\"nearbyRestarts\":1",
+        "\"item\":\"tile/2\",\"source\":\"figure\",\"kind\":\"object\",\"count\":1",
+        "\"slot\":10,\"generation\":\"0\",\"epoch\":\"0\",\"x\":12,\"y\":12"})
+        CHECK(report.find(expected) != std::string::npos);
 
-    auto& driven = catalog.objects[2];
-    driven.name = "moving-figure";
-    driven.states = {{"moving", def::ContentSource::rule, 1}, {"waiting", def::ContentSource::rule, {}}};
-    catalog.records.emplace(300, def::CatalogRecord{1, "Switch in room 1"});
-    catalog.records.emplace(301, def::CatalogRecord{2, "Bridge in room 3"});
-    catalog.controls.push_back({300, 301, "drives"});
-    driven.looks.emplace(1, def::CatalogLook{"selection", def::ContentSource::rule,
-        def::CatalogDriver{"native index", 2, 2, {}, {{2, 2}}}});
-    driven.looks.emplace(2, def::CatalogLook{"stride", def::ContentSource::table,
-        def::CatalogClip{def::Playback::Loop, {{1, {{2}}}, {1, {{3}}}}}});
-    def::ContentInstance moving{2, 1, "moving", 2., "right"};
-    def::CatalogAudit timing(catalog);
-    const def::CatalogPart visible{3};
-    CHECK(timing.pose(moving, def::AnimationPhase{2, .5}, {&visible, 1}));
-    CHECK(timing.finish(scratch.dir / "choices.json") == 0);
-    const auto choices = def::read_text_file(scratch.dir / "choices.json", 1024 * 1024).text;
-    for (const auto expected : {"\"waiting\":{\"observed\":0", "\"selectors\":[2]", "\"directions\":[\"right\"]"})
-        CHECK(choices.find(expected) != std::string::npos);
-    catalog.controls.push_back({300, 999, "drives"});
-    CHECK(timing.finish(scratch.dir / "bad-control.json") == 2);
-    catalog.controls.pop_back();
-    CHECK(!timing.pose(moving, def::AnimationPhase{2, 0.}, {&visible, 1}));
+    def::CatalogInstance changed_type{moved.id, 20, 1, {}, 1.};
+    moved.asset = 3;
+    audit.observe({0, {}, {moved}}, {&changed_type, 1});
+    CHECK(audit.finish(scratch.dir / "type-change.json") == 2);
+    const auto type_change = def::read_text_file(scratch.dir / "type-change.json", 1024 * 1024).text;
+    CHECK(type_change.find("\"expected\":\"figure\",\"actual\":\"display\"") != std::string::npos);
+    CHECK(type_change.find("\"selectors\":[1]") != std::string::npos);
 
-    auto& generated_figure = catalog.objects[4];
-    generated_figure.name = "generated figure";
-    generated_figure.states = {{"active", def::ContentSource::rule, 1}};
-    def::catalog_generated(generated_figure, 1, "display", {{{"size", {1, 2}}}});
-    def::CatalogAudit display(catalog);
-    auto panel = root;
-    panel.content = def::ContentInstance{4, 1, "active"};
-    panel.content->parameters = {{"size", 1}};
-    display.observe({7, {}, {panel}});
-    panel.content->parameters.front().second = 3;
-    display.observe({7, {}, {panel}});
-    display.observe({7, {}, {panel}});
-    CHECK(display.finish(scratch.dir / "generated-route.json") == 2);
-    const auto evidence = def::read_text_file(scratch.dir / "generated-route.json", 1024 * 1024).text;
-    CHECK(evidence.find("\"active\":{\"observed\":3,\"verified\":0,\"partlyVerified\":0,\"conflicting\":2")
-          != std::string::npos);
-    CHECK(evidence.find("\"size\":{\"observed\":3,\"verified\":1,\"partlyVerified\":0,\"conflicting\":2")
-          != std::string::npos);
-    CHECK(evidence.find("\"count\":2,\"first\":{\"route\":\"generated-route\",\"epoch\":\"7\",\"publication\":2}")
-          != std::string::npos);
-    moving.driver.reset();
-    CHECK(!timing.pose(moving, def::AnimationPhase{2, .5}, {&visible, 1}));
-    moving.look_pending = true;
-    CHECK(timing.pose(moving, def::AnimationPhase{2, .5}, {&visible, 1}));
-    CHECK(!timing.pose(moving, def::AnimationPhase{2, 0.}, {&visible, 1}));
-
-    auto& ordered = catalog.objects[3];
-    ordered.name = "ordered figure";
-    ordered.effects = {{"independent blink", def::EffectKind::Blink}};
-    const def::CatalogPart rear{2, 1, 2, false, "rear"}, front{3, 5, 6, true, "front"};
-    ordered.looks.emplace(1, def::CatalogLook{"turn", def::ContentSource::script,
-        def::CatalogClip{def::Playback::Hold, {{1, {rear, front}}, {1, {front, rear}}}}});
-    ordered.program_poses.emplace(42, 1);
-    def::ContentInstance turn{3, 1};
     def::CatalogAudit order(catalog);
-    const std::array in_front{front, rear};
-    CHECK(order.pose(turn, def::AnimationPhase{1, 1.}, in_front));
-    CHECK(!order.pose(turn, def::AnimationPhase{1, 0.}, in_front));
-    CHECK(!order.pose(turn, def::AnimationPhase{1, 1.}, std::span(in_front).first(1)));
-    turn.partial_pose = true;
-    CHECK(order.pose(turn, def::AnimationPhase{1, 1.}, std::span(in_front).first(1)));
-    auto incorrect = in_front.front();
-    incorrect.role = rear.role;
-    CHECK(!order.pose(turn, def::AnimationPhase{1, 1.}, {&incorrect, 1}));
-    CHECK(!order.pose(turn, def::AnimationPhase{1, 1.}, {}));
-    root.content = turn;
-    root.content->script_site = 42;
-    root.content->program = def::ProgramCursor{44, 38, 3, 2};
-    root.animation = def::AnimationPhase{1, 1.};
-    hand.asset = front.item;
-    hand.position = {front.x, front.y};
-    hand.role = front.role;
-    hand.mirrored = true;
-    hand.margin_only = true;
-    hand.animation = def::AnimationPhase{2, 0.5};
-    hand.effect_phase = def::EffectPhase{def::EffectKind::Blink, 4, .75};
-    def::CatalogAudit independent(catalog);
-    independent.observe({0, {}, {root, hand}});
-    audit_text.str({});
-    CHECK(independent.report(audit_text, scratch.dir / "partial-route.json") == 0);
-    CHECK(audit_text.str().find("effect clock ordered figure/front blink normal") != std::string::npos);
-    CHECK(audit_text.str().find("part clock ordered figure/front") != std::string::npos);
-    CHECK(audit_text.str().find("margin only ordered figure/front") != std::string::npos);
-    CHECK(audit_text.str().find("script site ordered figure/42") != std::string::npos);
-    CHECK(audit_text.str().find("program ordered figure/42 next 44 loop 38 wait 3 repeats 2") != std::string::npos);
-    root.position.x = -20;
-    hand.position.x = 24;
-    def::stand_in(catalog, {0, {}, {root, hand}}, 64, 48, stand_in_pixels, true);
-    CHECK(stand_in_pixels.size() == 64 * (48 + 3 * 9)); // On-screen child and off-screen root in the legend.
-    const def::SceneText caption{"Score", "HUD", {4, 7}, 8};
-    const auto fixed = def::catalog_scene({0, {}, {}}, {&caption, 1});
-    const auto scrolling = def::catalog_scene({0, {100, 200}, {}}, {&caption, 1});
-    CHECK(scrolling.objects().front().id == fixed.objects().front().id);
-    CHECK(scrolling.objects().front().position == (def::Point2{104, 207}));
-    CHECK(scrolling.objects().front().role == "HUD");
+    carried.id = root.id;
+    carried.check = def::CatalogInstance::Check::whole;
+    carried.parts = {front, rear};
+    order.observe(pose, {&carried, 1});
+    CHECK(order.finish(scratch.dir / "wrong-route.json") == 2);
+    root.animation->cycles = 1.;
+    def::CatalogAudit correct(catalog);
+    correct.observe({0, {}, {root}}, {&carried, 1});
+    CHECK(correct.finish({}) == 0);
+
+    const auto sample = scratch.dir / "table";
+    CHECK(def::run_pack_command({def::PackCommand::export_art, sample}, catalog, {}) == 0);
+    CHECK(def::read_text_file(sample / "catalog.json", 1024 * 1024).text.find(
+          "\"tables\":[{\"name\":\"example\",\"columns\":[\"Object\",\"Item\",\"Comment\"],"
+          "\"rows\":[[\"figure\",\"tile/2\",\"same room\"]]}]") != std::string::npos);
 
     def::PackCatalog large("large");
     for (unsigned id = 1; id <= 5; ++id) {

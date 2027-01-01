@@ -1,9 +1,8 @@
 # Pack coverage from recorded routes
 
-The [catalog report](catalog-port.md) records references, scene publications,
-requests, draws and play starts separately. A picture comparison can sample
-only some publications. An item that appeared between its cuts can have zero
-runtime requests on that route.
+The current [catalog report](catalog-port.md) records references, scene
+appearances, replacement lookups and cue starts. The quantities below came
+from earlier routes with renderer counters.
 
 ## Gaps in the generated-pack routes
 

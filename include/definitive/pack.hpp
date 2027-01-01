@@ -73,8 +73,7 @@ public:
     const auto& items() const { return items_; }
     std::string_view game() const { return game_; }
     std::map<std::uint64_t, CatalogObject> objects;
-    std::map<std::uint64_t, CatalogRecord> records;
-    std::vector<CatalogControl> controls;
+    std::vector<CatalogTable> tables;
     std::vector<CatalogView> views;
 
 private:
@@ -132,10 +131,21 @@ void append_pack_layers(std::vector<PackLayer>& layers, const PackCatalog& base,
                         std::span<const std::filesystem::path> directories, const PackImageReader& read_image,
                         const std::function<void(const PackEntryCheck&)>& warn);
 const PackItem* pack_replacement(std::span<const PackLayer> layers, std::uint64_t binding);
-inline const PackItem* request_pack(std::span<const PackLayer> layers, std::uint64_t binding) {
-    PackUsage::record(binding, PackUse::requested);
-    return pack_replacement(layers, binding);
-}
+// Counts replacement lookups for the lifetime of a test capture.
+class PackUsage {
+public:
+    using Items = std::map<std::uint64_t, std::uint64_t>;
+    PackUsage();
+    ~PackUsage();
+    PackUsage(const PackUsage&) = delete;
+    PackUsage& operator=(const PackUsage&) = delete;
+    Items counts() const;
+
+private:
+    friend const PackItem* pack_replacement(std::span<const PackLayer>, std::uint64_t);
+    Items counts_;
+};
+
 std::optional<AnimationPhase> pack_animation(const PackItem& item, double seconds, std::uint64_t place);
 const Image* pack_frame(const PackItem* item, std::optional<AnimationPhase> phase = {});
 
@@ -162,7 +172,7 @@ public:
         std::vector<PoseRun> runs;
         runs.reserve(plan.runs.size());
         for (auto run : plan.runs) {
-            const auto* item = request_pack(layers_, run.extent.key);
+            const auto* item = pack_replacement(layers_, run.extent.key);
             const auto* image = pack_frame(item);
             if (!image || item->width != run.extent.size.width || item->height != run.extent.size.height)
                 return {};
@@ -176,14 +186,14 @@ public:
     const Image* frame(std::uint64_t asset, double width, double height, std::optional<AnimationPhase> phase,
                        double seconds, std::uint64_t place, std::uint64_t* selected = nullptr) const {
         if (phase) {
-            const auto* clip = request_pack(layers_, phase->clip);
+            const auto* clip = pack_replacement(layers_, phase->clip);
             if (clip && clip->width == width && clip->height == height)
                 if (const auto* art = pack_frame(clip, phase)) {
                     if (selected) *selected = phase->clip;
                     return art;
                 }
         }
-        const auto* item = request_pack(layers_, asset);
+        const auto* item = pack_replacement(layers_, asset);
         if (selected) *selected = asset;
         return pack_frame(item, item ? pack_animation(*item, seconds, place) : std::nullopt);
     }

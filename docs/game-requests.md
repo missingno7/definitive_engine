@@ -49,5 +49,5 @@
 | --- | --- |
 | Overkill | Done. `def::le16` is used in `rules/asset_archive.cpp` and `mix_spatial_mono` in the sound source. The shared `tools/package.py` and `android/package.json` cover variant IDs, the shared activity and declared native libraries. The proposal's command-line spelling was superseded by package configuration. |
 | UGH! | Done for the review's input tape, host, PNG, scene sampling, row layout, settings storage, pause reasons and emitters. Its settings use `Menu`, `SettingsFile` and `SoundSettings`. `src/desktop_input.cpp:267` keeps the original read cuts and uses `update_pause`. The byte API, indexed editor frontend and opaque clear optimization remain open in its list. |
-| Aladdin | Done for semantic text, `ProgramCursor` and whole-figure planning. The original per-glyph and per-texel order and audio voice arbitration still belong to Aladdin. See the reduced list. |
+| Aladdin | Done for semantic text and whole-figure planning. The original per-glyph and per-texel order and audio voice arbitration still belong to Aladdin. See the reduced list. |
 | Dave, Prehistorik 2, Vlak | No checked-in engine request list. The request here names Prehistorik 2's short-press policy and the audit checked Vlak's quit behavior. |
