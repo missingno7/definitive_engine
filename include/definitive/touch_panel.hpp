@@ -20,7 +20,7 @@ public:
     void lost() { pressed_.reset(); moving_ = outside_ = moved_ = false; }
     void reset() { lost(); dx_ = dy_ = 0; panel_ = {}; buttons_.clear(); }
     void caption(Box bounds, std::string label, bool highlight = false);
-    std::vector<UiDraw> draw() const;
+    std::vector<UiDraw> draw(int button_font = 0) const;
 
 private:
     struct Button {

@@ -55,19 +55,23 @@ struct Overlay::Cache {
         return TTF_OpenFont(path.c_str(), float(size));
     }
 
+    TTF_Font* font(int size) {
+        if (!fonts.contains(size)) {
+            if (fonts.size() >= 12)
+                fonts.clear();
+            fonts.emplace(size, own<TTF_CloseFont>(open_font(size)));
+        }
+        return fonts.at(size).get();
+    }
+
     SDL_Texture* label(SDL_Renderer* renderer, int size, std::string_view str) {
         auto key = std::pair{size, std::string(str)};
         if (auto it = labels.find(key); it != labels.end())
             return it->second.get();
         if (labels.size() >= 192)
             labels.clear();
-        if (!fonts.contains(size)) {
-            if (fonts.size() >= 12)
-                fonts.clear();
-            fonts.emplace(size, own<TTF_CloseFont>(open_font(size)));
-        }
         auto surface = own<SDL_DestroySurface>(
-            TTF_RenderText_Blended(fonts.at(size).get(), str.data(), str.size(), {255, 255, 255, 255}));
+            TTF_RenderText_Blended(font(size), str.data(), str.size(), {255, 255, 255, 255}));
         auto texture = own<SDL_DestroyTexture>(SDL_CreateTextureFromSurface(renderer, surface.get()));
         return labels.emplace(std::move(key), std::move(texture)).first->second.get();
     }
@@ -89,6 +93,15 @@ Overlay::Overlay(SDL_Renderer* renderer, std::string path)
     update();
 }
 Overlay::~Overlay() = default;
+UiFont Overlay::font_metrics() const {
+    return {cache_.get(), [](const void* face, std::string_view label, int pixels) {
+        if (label.empty()) return Box{};
+        auto* font = static_cast<Cache*>(const_cast<void*>(face))->font(pixels);
+        Box measured;
+        require(TTF_GetStringSize(font, label.data(), label.size(), &measured.w, &measured.h));
+        return measured;
+    }};
+}
 double Overlay::pixels_per_mm() const { return touch_pixels_per_mm(SDL_GetRenderWindow(renderer_)); }
 void Overlay::invalidate() { cache_->labels.clear(); }
 void Overlay::update() {
@@ -163,7 +176,7 @@ void Overlay::paint(int w, int h, std::span<const UiDraw> items) const {
         }
         case UiDraw::Kind::text:
             text(dst, item.label, item.text_pixels ? int(std::lround(item.text_pixels * sy)) : dst.h,
-                 c, static_cast<Align>(item.align));
+                 c, static_cast<Align>(item.align), item.text_role == UiDraw::TextRole::ordinary);
             break;
         case UiDraw::Kind::ring: {
             double outer = std::min(dst.w, dst.h) / 2.0;
@@ -181,13 +194,13 @@ void Overlay::paint(int w, int h, std::span<const UiDraw> items) const {
         }
     }
 }
-Box Overlay::text(Box b, std::string_view label, int size, Color c, Align align) const {
+Box Overlay::text(Box b, std::string_view label, int size, Color c, Align align, bool shrink) const {
     if (label.empty() || b.w < 1 || b.h < 1)
         return {};
     int pixels = std::clamp(size, 1, 1024);
     auto image = cache_->label(renderer_, pixels, label);
     // Re-rasterize at the final size instead of stretching a low-res texture.
-    while ((image->w > b.w || image->h > b.h) && pixels > 1) {
+    while (shrink && (image->w > b.w || image->h > b.h) && pixels > 1) {
         pixels = std::max(1, int(pixels * std::min(double(b.w) / image->w, double(b.h) / image->h)));
         image = cache_->label(renderer_, pixels, label);
     }

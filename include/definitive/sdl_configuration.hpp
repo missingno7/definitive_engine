@@ -10,10 +10,9 @@ namespace def::sdl {
 template<class Values, class Bindings> class Configuration {
 public:
     using Field = SettingField<Values>;
-    Configuration(std::filesystem::path folder, Values defaults, std::span<const MenuField<Values>> items,
-                  Bindings bindings, std::span<const TouchControl> controls = {}, int opacity = 70,
-                  std::filesystem::path filename = "settings.json")
-        : file_(folder.empty() ? std::filesystem::path{} : folder / filename),
+    Configuration(std::filesystem::path file, Values defaults, std::span<const MenuField<Values>> items,
+                  Bindings bindings, std::span<const TouchControl> controls = {}, int opacity = 70)
+        : file_(std::move(file)),
           defaults_(std::move(defaults)), active_(defaults_), items_(items), bindings_(std::move(bindings)),
           controls_(controls), opacity_(opacity) {
         if constexpr (requires { bindings_.use_values(active_); }) bindings_.use_values(active_);
@@ -47,12 +46,6 @@ public:
         error = "Unknown setting or invalid value: " + std::string(id);
         return false;
     }
-    bool reset(std::string_view id) {
-        const auto* field = item(items_, id);
-        if (!field) return false;
-        field->copy(active_, defaults_);
-        return commit(field->key);
-    }
     void load() {
         if (file_.empty()) return;
         const auto read = SettingsFile(file_, kSettingsMaxBytes).read(warnings_);
@@ -83,7 +76,10 @@ public:
     }
     bool commit(std::string_view id) {
         if (id == "bindings") remember_bindings();
-        else if (id == "touch_layout" && touch_) saved_["touch_layout"] = {encode_layout(), false};
+        else if (id == "touch_layout" && touch_) {
+            if (touch_->automatic()) saved_.erase("touch_layout");
+            else saved_["touch_layout"] = {encode_layout(), false};
+        }
         else if (const auto* field = item(items_, id)) remember(*field);
         else return false;
         if (file_.empty()) return false;

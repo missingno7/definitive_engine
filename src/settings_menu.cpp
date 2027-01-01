@@ -1,4 +1,5 @@
 #include "definitive/settings_menu.hpp"
+#include <array>
 #include <cmath>
 
 namespace def {
@@ -7,6 +8,10 @@ namespace {
 constexpr std::uint32_t kTabOn = 0xFF4A5A88, kWarn = 0xFFFF9070;
 Box inset(Box box, int x, int y = 0) {
     return {box.x + x, box.y + y, box.w - 2 * x, box.h - 2 * y};
+}
+
+std::string value_with_arrows(std::string_view value) {
+    return "< " + std::string(value) + " >";
 }
 }
 
@@ -22,7 +27,8 @@ bool Menu::selectable(int row) const {
 
 void Menu::pages(std::vector<MenuPage> pages) {
     const auto page = page_id(), selected = row_id();
-    const bool geometry_changed = !std::ranges::equal(pages_, pages, [](const auto& a, const auto& b) {
+    const bool geometry_changed = style_.responsive ? pages != pages_ :
+        !std::ranges::equal(pages_, pages, [](const auto& a, const auto& b) {
         return a.rows.size() == b.rows.size() && a.binding_columns == b.binding_columns;
     });
     pages_ = std::move(pages);
@@ -62,7 +68,10 @@ void Menu::focus(std::string_view page, std::string_view row) {
 }
 
 std::vector<Box> Menu::targets() const {
-    if (capture.waiting()) return {clear_};
+    if (capture.waiting()) {
+        if (style_.responsive) return {clear_, cancel_};
+        return {clear_};
+    }
     auto targets = tabs_;
     if (!style_.list) targets.push_back(close_);
     for (int i = cursor_.first; i < visible_end(); ++i)
@@ -77,7 +86,8 @@ void Menu::select_tab(int tab) {
     capture.cancel();
     capture.slot = 0;
     cursor_ = {};
-    reveal();
+    if (style_.responsive && safe_) layout_panel();
+    else reveal();
 }
 
 void Menu::reveal() {
@@ -87,9 +97,14 @@ void Menu::reveal() {
 }
 
 Box Menu::row_bounds(int row) const {
+    if (style_.responsive) {
+        const int pad = std::max(4, header_height_ / 6);
+        const int gutter = int(rows().size()) > lines_ ? up_.w + pad : 0;
+        return {panel_.x + pad, content_ + (row - cursor_.first) * row_stride(),
+                panel_.w - 2 * pad - gutter, height_};
+    }
     const int margin = style_.list ? style_.list_margin : 4;
-    const int gutter = style_.responsive && int(rows().size()) > lines_ ? std::max(12, font() + 4) + 4 : 0;
-    return {panel_.x + margin, content_ + (row - cursor_.first) * row_stride(), panel_.w - 2 * margin - gutter, height_};
+    return {panel_.x + margin, content_ + (row - cursor_.first) * row_stride(), panel_.w - 2 * margin, height_};
 }
 
 void Menu::layout(Box safe, MenuStyle style, std::optional<Box> output) {
@@ -102,6 +117,10 @@ void Menu::layout(Box safe, MenuStyle style, std::optional<Box> output) {
 }
 
 void Menu::layout_panel() {
+    if (style_.responsive) {
+        layout_responsive();
+        return;
+    }
     const auto& safe = *safe_;
     const auto& style = style_;
     int count = 1;
@@ -117,13 +136,10 @@ void Menu::layout_panel() {
         const int physical = style.pixels_per_mm > 0 ? int(std::ceil(style.pixels_per_mm * 7)) : 0;
         height_ = std::max({height_, style.list ? 26 : style.row_height, physical});
     }
-    if (style.responsive)
-        height_ = std::min(height_, std::max(16, safe.h / (style.list ? 5 : 8)));
     const int header = style.list ? height_ + style.list_margin : (columns ? 3 : 2) * height_ + 6;
     const int foot = style.footer_rows * height_ + (style.list ? style.list_margin : 4);
-    const int width = style.responsive ? style.max_width
-        : style.autosize ? std::max(216, height_ * (style.list ? 9 : 19)) : style.max_width;
-    const int margin = style.responsive ? std::max(4, std::min(safe.w, safe.h) / 24) : 2;
+    const int width = style.autosize ? std::max(216, height_ * (style.list ? 9 : 19)) : style.max_width;
+    constexpr int margin = 2;
     const int w = std::max(1, std::min(safe.w - 2 * margin, width));
     const int h = std::max(1, std::min(safe.h - 2 * margin, header + count * row_stride() - style.row_gap + foot));
     panel_ = {safe.x + (safe.w - w) / 2, safe.y + (safe.h - h) / 2, w, h};
@@ -135,9 +151,8 @@ void Menu::layout_panel() {
     reveal();
     const int arrow = std::max(12, font() + 4);
     const int arrow_x = panel_.x + panel_.w - arrow - 4;
-    up_ = {arrow_x, style.responsive ? content_ : content_ - 7, arrow, arrow};
-    down_ = {arrow_x, content_ + (lines_ - 1) * row_stride() + height_ - (style.responsive ? arrow : 7), arrow, arrow};
-    if (style.responsive && lines_ == 1) down_.y = up_.y + arrow;
+    up_ = {arrow_x, content_ - 7, arrow, arrow};
+    down_ = {arrow_x, content_ + (lines_ - 1) * row_stride() + height_ - 7, arrow, arrow};
     const int prompt_w = std::min(output_.w - 4, std::max(272, font() * 31));
     const int prompt_h = std::max(86, height_ * 4);
     prompt_ = {output_.x + (output_.w - prompt_w) / 2, output_.y + (output_.h - prompt_h) / 2,
@@ -151,6 +166,90 @@ void Menu::layout_panel() {
     }
 }
 
+void Menu::layout_responsive() {
+    const auto safe = *safe_;
+    const auto type = style_.type;
+    const int outer = std::max(4, std::min(safe.w, safe.h) / 28);
+    const int max_width = std::max(1, safe.w - 2 * outer);
+    const int max_height = std::max(1, safe.h - 2 * outer);
+    const int physical = style_.touch && style_.pixels_per_mm > 0 ? int(std::lround(7 * style_.pixels_per_mm)) : 0;
+    const int base = physical ? std::max(1, std::min(physical, max_height / 8)) : std::clamp(max_height / 10, 22, 64);
+    header_height_ = std::max(16, 2 * base / 3);
+    const int pad = std::max(4, header_height_ / 6);
+    const int arrow = std::max(12, header_height_ / 2);
+    const bool bindings = tab_ < int(pages_.size()) && pages_[tab_].binding_columns;
+    const auto tab_width = [&](int px) {
+        int width = 2 * pad;
+        if (!style_.list) for (const auto& page : pages_) width += type.extent(page.title, px).w + 2 * pad;
+        return width;
+    };
+    const auto measure_rows = [&](int px) {
+        std::array<int, 3> widths{};
+        const auto add = [&](int col, std::string_view text) {
+            widths[col] = std::max(widths[col], type.extent(text, px).w);
+        };
+        if (bindings) { add(0, "Action"); add(1, "Primary"); add(2, "Secondary"); }
+        for (const auto& row : rows()) {
+            add(0, row.label);
+            if (row.kind == MenuRowKind::binding) {
+                add(1, row.value); add(2, row.secondary);
+            } else if (row.kind == MenuRowKind::value) add(1, value_with_arrows(row.value));
+        }
+        return widths;
+    };
+    const int padding = 6 * pad + arrow;
+    const auto needed = [&](int px, bool stack) {
+        const auto [label, value, secondary] = measure_rows(px);
+        return padding + (stack ? std::max(label, value + secondary + pad) : label + value + secondary);
+    };
+    const int min = type.minimum();
+    const int width = std::min(max_width, std::max({style_.max_width, tab_width(min), needed(min, false)}));
+    stacked_ = needed(min, false) > width;
+    title_font_ = type.largest(std::max(min, header_height_ * 3 / 5), [&](int px) {
+        return type.extent("Settings", px).h <= header_height_ - 2;
+    });
+    tab_font_ = type.largest(title_font_, [&](int px) {
+        return tab_width(px) <= width && type.extent("Gamepad", px).h <= header_height_ - 2;
+    });
+    row_font_ = type.largest(title_font_, [&](int px) {
+        return needed(px, stacked_) <= width && type.extent("Primary", px).h <= base - 4;
+    });
+    const auto widths = measure_rows(row_font_);
+    value_start_ = stacked_ ? 0 : widths[0] + 2 * pad;
+    primary_width_ = widths[1] + 2;
+    secondary_width_ = widths[2] + 2;
+    height_ = stacked_ ? std::max(base, 2 * type.extent("Primary", row_font_).h + pad) : base;
+    const int header = pad + header_height_ * (style_.list ? 1 : 2) + (bindings ? header_height_ : 0);
+    const int foot = style_.footer_rows * header_height_ + pad;
+    const int count = std::min(style_.max_rows, std::max(1, int(rows().size())));
+    lines_ = std::clamp((max_height - header - foot) / row_stride(), 1, count);
+    const int h = header + lines_ * row_stride() + foot;
+    panel_ = {safe.x + (safe.w - width) / 2, safe.y + (safe.h - h) / 2, width, h};
+    content_ = panel_.y + header;
+    footer_ = content_ + lines_ * row_stride();
+    const int close_width = type.extent("Close", tab_font_).w + 2 * pad;
+    close_ = {panel_.x + width - pad - close_width, panel_.y + pad, close_width, header_height_};
+    tabs_.clear();
+    if (!style_.list) {
+        const int remaining = std::max(0, width - tab_width(tab_font_));
+        const int extra = pages_.empty() ? 0 : remaining / int(pages_.size());
+        int x = panel_.x + pad;
+        for (const auto& page : pages_) {
+            const int w = type.extent(page.title, tab_font_).w + 2 * pad + extra;
+            tabs_.push_back({x, panel_.y + pad + header_height_, w - 1, header_height_});
+            x += w;
+        }
+    }
+    up_ = {panel_.x + width - arrow - pad, content_, arrow, arrow};
+    down_ = {up_.x, footer_ - arrow, arrow, arrow};
+    const int prompt_height = 3 * height_ + 2 * pad;
+    prompt_ = {panel_.x, panel_.y + (panel_.h - prompt_height) / 2, width, prompt_height};
+    const int button_width = (width - 3 * pad) / 2;
+    clear_ = {prompt_.x + pad, prompt_.y + pad + 2 * height_, button_width, height_};
+    cancel_ = {clear_.x + button_width + pad, clear_.y, button_width, height_};
+    reveal();
+}
+
 const MenuRow* Menu::captured_row() const {
     const auto target = capture.target();
     if (!target) return nullptr;
@@ -161,15 +260,22 @@ const MenuRow* Menu::captured_row() const {
 }
 
 int Menu::binding_split(Box box) const {
+    if (style_.responsive) {
+        const int room = box.w - value_start_;
+        const int split = std::clamp(room / 2, primary_width_, std::max(primary_width_, room - secondary_width_));
+        return box.x + value_start_ + split;
+    }
     return box.x + std::min(box.w * 2 / 3, 232 * std::max(1, height_ / 18));
 }
 
 int Menu::binding_start(Box box) const {
+    if (style_.responsive) return box.x + value_start_;
     return std::min(box.x + box.w * 4 / 11, binding_split(box) - 16);
 }
 
 // Between the arrows of "< value >", wherever the row's width puts them.
 int Menu::value_middle(Box box, const MenuRow& item) const {
+    if (style_.responsive) return box.x + (box.w + value_start_) / 2;
     const bool arrows = !style_.list || item.value.starts_with('<');
     if (!arrows) return box.x + box.w * 3 / 4;
     const auto line = inset(box, std::max(4, height_ / 3));
@@ -229,6 +335,7 @@ Menu::Result Menu::tap(int x, int y) {
     if (capture.waiting()) {
         const auto* item = captured_row();
         const bool clear = item && item->slots == 2 && clear_.contains(x, y);
+        if (style_.responsive && !clear && !cancel_.contains(x, y)) return {};
         capture.cancel();
         return {clear ? Kind::clear : Kind::none};
     }
@@ -261,6 +368,7 @@ Menu::Result Menu::tap(int x, int y) {
 }
 
 std::vector<UiDraw> Menu::draw(std::string_view title, const MenuHints& hints) const {
+    if (style_.responsive) return draw_responsive(title, hints);
     std::vector<UiDraw> drawing;
     if (!open_ || !safe_ || panel_.w < 12) return drawing;
     using enum UiDraw::Align;
@@ -275,7 +383,7 @@ std::vector<UiDraw> Menu::draw(std::string_view title, const MenuHints& hints) c
     };
     fill(output_, kDim);
     card(panel_, kPanel, Surface::panel, kBorder);
-    text({panel_.x + 8, panel_.y + 2, (style_.responsive && !style_.list ? close_.x - panel_.x : panel_.w) - 16, height_}, title, kTitle,
+    text({panel_.x + 8, panel_.y + 2, panel_.w - 16, height_}, title, kTitle,
          style_.list ? center : left, style_.title_pixels);
     if (!style_.list) {
         card(close_, kPanel, Surface::button, kBorder);
@@ -377,13 +485,140 @@ std::vector<UiDraw> Menu::draw(std::string_view title, const MenuHints& hints) c
         if (note.empty()) {
             note = capture.timed()
                 ? "Cancel or wait " + std::to_string((capture.remaining() + 999'999'999) / 1'000'000'000) + " s"
-                : hints.capture_cancel.empty() ? "Esc or Start: cancel" : std::string(hints.capture_cancel);
+                : "Esc or Start: cancel";
         }
         text(line, note, kMuted, center);
         if (item->slots == 2) {
             card(clear_, kPanel, Surface::button, kBorder);
             text(clear_, "Clear", kText, center);
         }
+    }
+    return drawing;
+}
+
+std::vector<UiDraw> Menu::draw_responsive(std::string_view title, const MenuHints& hints) const {
+    std::vector<UiDraw> drawing;
+    if (!open_ || !safe_ || panel_.w < 16) return drawing;
+    using enum UiDraw::Align;
+    using Role = UiDraw::TextRole;
+    using Surface = UiDraw::Surface;
+    const int pad = std::max(4, header_height_ / 6);
+    const int row_font = row_font_;
+    const auto text = [&](Box b, std::string_view label, std::uint32_t color, UiDraw::Align align,
+                          int pixels, Role role) {
+        if (label.empty() || b.w <= 0 || b.h <= 0) return;
+        drawing.push_back({UiDraw::Kind::text, b, color, std::string(label), 0, align, pixels,
+                           Surface::button, 0, role});
+    };
+    const auto button = [&](Box b, std::string_view label, bool active, int pixels, Role role) {
+        drawing.push_back(UiDraw::card(b, active ? kTabOn : kPanel, Surface::button, kBorder));
+        text(b, label, active ? kTitle : kText, center, pixels, role);
+    };
+    const auto one_line = [&](Box b, std::string message, int pixels, std::uint32_t color) {
+        const auto fits = [&](std::string_view s) { return style_.type.extent(s, pixels).w <= b.w; };
+        if (!fits(message)) {
+            std::size_t end = message.size();
+            do {
+                --end;
+                while (end && (static_cast<unsigned char>(message[end]) & 0xC0u) == 0x80u) --end;
+                message.resize(end);
+                message.append("...");
+            } while (end && !fits(message));
+            if (!fits(message)) return;
+        }
+        text(b, message, color, style_.list ? center : left, pixels, Role::help);
+    };
+    drawing.push_back({UiDraw::Kind::fill, output_, kDim});
+    drawing.push_back(UiDraw::card(panel_, kPanel, Surface::panel, kBorder));
+    const int title_width = style_.list ? panel_.w - 2 * pad : close_.x - panel_.x - 2 * pad;
+    text({panel_.x + pad, panel_.y + pad, title_width, header_height_}, title, kTitle,
+         style_.list ? center : left, title_font_, Role::title);
+    if (!style_.list) button(close_, "Close", false, tab_font_, Role::tab);
+    for (std::size_t i = 0; i < tabs_.size(); ++i)
+        button(tabs_[i], pages_[i].title, i == std::size_t(tab_), tab_font_, Role::tab);
+
+    const auto binding_columns = [&](Box box, std::string_view label, std::string_view primary,
+                                     std::string_view secondary, bool heading, bool focused) {
+        Box name = inset(box, pad);
+        if (stacked_ && !heading) {
+            name.h = box.h / 2;
+            box.y += name.h;
+            box.h -= name.h;
+        } else name.w = std::max(0, binding_start(box) - name.x - 1);
+        if (!heading || !stacked_) text(name, label, heading ? kMuted : kText, left, row_font, Role::row);
+        const int start = binding_start(box), split = binding_split(box);
+        const Box first{start, box.y, split - start, box.h};
+        const Box second{split, box.y, box.x + box.w - split, box.h};
+        if (focused)
+            drawing.push_back(UiDraw::card(capture.slot ? second : first, kTabOn, Surface::selection, kBorder));
+        text(inset(first, 1), primary, heading ? kMuted : kValue, center, row_font, Role::row);
+        text(inset(second, 1), secondary, heading ? kMuted : kValue, center, row_font, Role::row);
+    };
+    if (!pages_.empty() && pages_[tab_].binding_columns) {
+        const auto line = row_bounds(cursor_.first);
+        binding_columns({line.x, content_ - header_height_, line.w, header_height_},
+                        "Action", "Primary", "Secondary", true, false);
+    }
+    for (int i = cursor_.first; i < visible_end(); ++i) {
+        const auto& item = rows()[i];
+        const auto box = row_bounds(i);
+        const bool selected = i == row(), disabled = !item.reason.empty();
+        if (selected) drawing.push_back(UiDraw::card(box, kSelected, Surface::selection));
+        if (item.kind == MenuRowKind::binding) {
+            binding_columns(box, item.label, item.value, item.secondary, false, selected);
+            continue;
+        }
+        auto label = inset(box, pad);
+        const auto ink = disabled ? kMuted : kText;
+        if (item.kind != MenuRowKind::value) {
+            text(label, item.label, ink, style_.list ? center : left, row_font, Role::row);
+            continue;
+        }
+        Box value = label;
+        if (stacked_) {
+            label.h = box.h / 2;
+            value.y += label.h;
+            value.h -= label.h;
+        } else {
+            label.w = value_start_ - pad;
+            value.x = box.x + value_start_;
+            value.w = box.x + box.w - pad - value.x;
+        }
+        text(label, item.label, ink, left, row_font, Role::row);
+        text(value, disabled ? item.value : value_with_arrows(item.value), disabled ? kMuted : kValue,
+             right, row_font, Role::row);
+    }
+    const auto arrow = [&](Box b, bool up) {
+        drawing.push_back(UiDraw::card(b, kPanel, Surface::button, kBorder));
+        const int half = std::max(2, b.w / 5);
+        const int center = b.x + b.w / 2;
+        const int top = b.y + (b.h - half) / 2;
+        for (int i = 0; i < half; ++i) {
+            const int radius = up ? i : half - i - 1;
+            drawing.push_back({UiDraw::Kind::fill, {center - radius, top + i, 2 * radius + 1, 1}, kText});
+        }
+    };
+    if (cursor_.first > 0) arrow(up_, true);
+    if (visible_end() < int(rows().size())) arrow(down_, false);
+    const auto& help = !hints.save_problem.empty() ? hints.save_problem : !hints.help.empty() ? hints.help : hints.pages;
+    if (style_.footer_rows)
+        one_line({panel_.x + pad, footer_, panel_.w - 2 * pad, header_height_},
+                 help, row_font, hints.save_problem.empty() ? kMuted : kWarn);
+
+    if (const auto* item = captured_row()) {
+        drawing.push_back(UiDraw::card(prompt_, kPanel | 0xFF000000, Surface::panel, kTitle));
+        Box line{prompt_.x + pad, prompt_.y + pad, prompt_.w - 2 * pad, height_};
+        text(line, item->label + (capture.slot ? ", secondary" : ", primary"), kTitle, center, row_font, Role::row);
+        line.y += height_;
+        auto prompt = capture.note();
+        if (prompt.empty()) {
+            prompt = capture.device() == BindingDevice::keyboard ? "Press the new key" : "Press the new gamepad button";
+            if (capture.timed())
+                prompt += " (" + std::to_string((capture.remaining() + 999'999'999) / 1'000'000'000) + " s)";
+        }
+        text(line, prompt, kText, center, row_font, Role::row);
+        button(clear_, "Clear", false, row_font, Role::row);
+        button(cancel_, "Cancel", false, row_font, Role::row);
     }
     return drawing;
 }

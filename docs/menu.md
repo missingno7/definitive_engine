@@ -29,7 +29,7 @@ struct Game {
     SystemMenu<Game, Values, Keys> menu{*this, settings};
 
     explicit Game(std::filesystem::path folder)
-        : settings(folder, {}, items, Keys{std::array{ActionBinding{
+        : settings(folder / "settings.json", {}, items, Keys{std::array{ActionBinding{
               "Jump", SDL_SCANCODE_SPACE, SDL_SCANCODE_UNKNOWN,
               SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_INVALID, "jump"}}}, controls) {
         settings.load();
@@ -56,5 +56,7 @@ Keep game actions at their current read points.
 Render `draw()` with `Overlay::paint` or `Canvas8::paint`. Use the default control
 painter in play or provide `paint_control` and call the same method in play.
 Controls take automatic positions or an optional corner anchor. The engine
-supplies Menu. Back keeps the editor draft and Cancel discards it.
+supplies Menu. Back keeps the editor draft and Cancel discards it. Reset all
+restores automatic placement and removes the saved layout when the draft is kept.
+Pass `Overlay::font_metrics()` when laying out a menu painted by SDL_ttf.
 

@@ -103,7 +103,7 @@ void TouchPanel::caption(Box bounds, std::string label, bool highlight) {
                          std::move(label), 0, UiDraw::Align::center, 8});
 }
 
-std::vector<UiDraw> TouchPanel::draw() const {
+std::vector<UiDraw> TouchPanel::draw(int button_font) const {
     std::vector<UiDraw> drawing;
     drawing.reserve(1 + captions_.size() + buttons_.size() * 2);
     drawing.push_back(UiDraw::card(panel_, kPanel, UiDraw::Surface::panel, kBorder));
@@ -117,7 +117,9 @@ std::vector<UiDraw> TouchPanel::draw() const {
                                        UiDraw::Surface::button, kBorder));
         drawing.push_back({UiDraw::Kind::text, {r.x + 3, r.y, r.w - 6, r.h},
                             !b.enabled ? kMuted : b.action ? kValue : kText, b.label, 0,
-                            UiDraw::Align::center, std::max(8, r.h / 2)});
+                            UiDraw::Align::center, button_font ? button_font : std::max(8, r.h / 2),
+                            UiDraw::Surface::button, 0,
+                            button_font ? UiDraw::TextRole::editor : UiDraw::TextRole::ordinary});
     }
     return drawing;
 }

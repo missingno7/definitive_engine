@@ -29,6 +29,7 @@ struct MenuRow {
     std::int64_t capture_ns{};
     std::string hint{};
     std::string_view id{};
+    bool operator==(const MenuRow&) const = default;
     bool selectable() const { return kind != MenuRowKind::text && kind != MenuRowKind::binding_header; }
 };
 
@@ -38,6 +39,7 @@ struct MenuPage {
     std::string_view short_title{};
     bool binding_columns = false;
     std::string_view id{};
+    bool operator==(const MenuPage&) const = default;
 };
 
 struct MenuStyle {
@@ -49,12 +51,12 @@ struct MenuStyle {
     bool touch = false;
     int title_pixels = 0;
     bool responsive = false;
+    UiFont type{};
     bool operator==(const MenuStyle&) const = default;
 };
 
 struct MenuHints {
     std::string help, navigation, pages, save_problem;
-    std::string_view capture_cancel{};
 };
 
 // The same grid supplies the draw commands and the pointer targets.
@@ -63,6 +65,7 @@ public:
     enum class Kind { none, close, adjust, activate, clear };
     struct Result { Kind kind{}; int direction = 1; };
     struct BindingTarget {
+        // Legacy indexed capture. SystemMenu reads id only.
         int legacy_row;
         std::string_view id;
         operator int() const { return legacy_row; }
@@ -97,6 +100,8 @@ private:
     const std::vector<MenuRow>& rows() const;
     bool selectable(int row) const;
     void layout_panel();
+    void layout_responsive();
+    std::vector<UiDraw> draw_responsive(std::string_view title, const MenuHints& hints) const;
     void reveal();
     int visible_end() const { return std::min(cursor_.first + cursor_.visible, int(rows().size())); }
     const MenuRow* captured_row() const;
@@ -104,7 +109,7 @@ private:
     Result edit(MenuCommand command);
     int binding_split(Box row) const;
     int value_middle(Box box, const MenuRow& item) const;
-    int font() const { return style_.autosize ? std::max(10, height_ / 2) : 8; }
+    int font() const { return style_.responsive ? row_font_ : style_.autosize ? std::max(10, height_ / 2) : 8; }
     int binding_start(Box row) const;
 
     bool open_{};
@@ -112,8 +117,11 @@ private:
     MenuCursor cursor_{};
     MenuStyle style_{};
     std::optional<Box> safe_;
-    Box output_{}, panel_{}, close_{}, prompt_{}, clear_{}, up_{}, down_{};
+    Box output_{}, panel_{}, close_{}, prompt_{}, clear_{}, cancel_{}, up_{}, down_{};
     int content_{}, footer_{};
+    int header_height_{}, tab_font_{}, title_font_{}, row_font_{}, value_start_{};
+    int primary_width_{}, secondary_width_{};
+    bool stacked_{};
     std::vector<Box> tabs_;
     std::vector<MenuPage> pages_;
 };

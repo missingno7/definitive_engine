@@ -20,34 +20,34 @@ inline bool intersects(def::Box a, def::Box b) {
            a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
-inline void geometry(std::span<const def::Box> targets, std::span<const def::UiDraw> commands, std::string_view sheet) {
+inline void geometry(std::span<const def::Box> targets, std::span<const def::UiDraw> commands, std::string_view sheet,
+                     def::UiFont type) {
     for (std::size_t i = 0; i < targets.size(); ++i)
         for (std::size_t j = 0; j < i; ++j)
             if (intersects(targets[i], targets[j])) throw std::runtime_error(std::string(sheet) + ": intersecting targets");
+    using Role = def::UiDraw::TextRole;
+    std::array<int, 6> sizes{};
     for (const auto& text : commands) {
-        if (text.kind != def::UiDraw::Kind::text || text.label.empty()) continue;
-        const int size = int(text.label.size());
-        const int cell = def::Canvas8::text_cell(text);
-        if (cell < 1 || cell * size > text.bounds.w || cell > text.bounds.h)
-            throw std::runtime_error(std::string(sheet) + ": text has no room: " + text.label);
+        if (text.kind != def::UiDraw::Kind::text || text.label.empty() || text.text_role == Role::ordinary) continue;
+        const int px = text.text_pixels;
+        const auto size = type.extent(text.label, px);
+        if (px < type.minimum() || px % type.step() || size.w > text.bounds.w || size.h > text.bounds.h)
+            throw std::runtime_error(std::string(sheet) + ": text has no room: " + text.label + " (" +
+                                     std::to_string(size.w) + " in " + std::to_string(text.bounds.w) + ")");
+        auto& current = sizes[unsigned(text.text_role)];
+        if (current && current != px) throw std::runtime_error(std::string(sheet) + ": mixed text sizes");
+        current = px;
     }
+    const int title = sizes[unsigned(Role::title)];
+    if (title && (sizes[unsigned(Role::row)] > title || sizes[unsigned(Role::tab)] > title))
+        throw std::runtime_error(std::string(sheet) + ": text is larger than its title");
 }
 
-inline void bitmap(const std::filesystem::path& path, def::Box output, def::Box design, std::span<const def::UiDraw> commands) {
+inline void bitmap(const std::filesystem::path& path, def::Box output, std::span<const def::UiDraw> commands) {
     def::Canvas8 canvas(&def::font8);
     canvas.resize(output.w, output.h);
     canvas.fill(output, 0xff526c82);
-    std::vector<def::UiDraw> scaled;
-    for (auto command : commands) {
-        auto& b = command.bounds;
-        const auto x = [&](int v) { return v * output.w / design.w; };
-        const auto y = [&](int v) { return v * output.h / design.h; };
-        b = {x(b.x), y(b.y), x(b.x + b.w) - x(b.x), y(b.y + b.h) - y(b.y)};
-        command.thickness *= float(output.h) / design.h;
-        command.text_pixels = y(command.text_pixels);
-        scaled.push_back(std::move(command));
-    }
-    canvas.paint(scaled);
+    canvas.paint(commands);
     if (!def::write_png(path, output.w, output.h, canvas.pixels())) throw std::runtime_error("PNG write failed");
 }
 
@@ -72,7 +72,7 @@ inline void ttf(const std::filesystem::path& path, def::Box output, def::Box des
 #endif
 
 template<class Menu, class Paint>
-void sheets(Menu& menu, std::string_view first_control, bool touch, Paint paint) {
+void sheets(Menu& menu, std::string_view first_control, bool touch, def::UiFont type, Paint paint) {
     using Sheet = typename Menu::Sheet;
     const auto record = [&](std::string_view label) {
         if (touch && menu.sheet() != Sheet::touch) {
@@ -80,7 +80,7 @@ void sheets(Menu& menu, std::string_view first_control, bool touch, Paint paint)
             menu.event({}, def::sdl::Pointer{def::sdl::Phase::cancel, 20, -1, -1, true});
         }
         const auto drawing = menu.draw();
-        geometry(menu.targets(), drawing, label);
+        geometry(menu.targets(), drawing, label, type);
         paint(label, drawing);
     };
     SDL_Event e{};
@@ -95,7 +95,7 @@ void sheets(Menu& menu, std::string_view first_control, bool touch, Paint paint)
             e.type = SDL_EVENT_KEY_DOWN;
             e.key.scancode = SDL_SCANCODE_DOWN;
             menu.event(e);
-            geometry(menu.targets(), menu.draw(), menu.page());
+            geometry(menu.targets(), menu.draw(), menu.page(), type);
             if (menu.selected() == first_row) break;
         }
         if (menu.page() == "keys") {

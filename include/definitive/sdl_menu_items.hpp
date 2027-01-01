@@ -52,6 +52,11 @@ struct TouchControl {
     bool left = false;
     std::optional<TouchLayout::Anchor> stock{};
 };
+inline std::string display_value(std::string value) {
+    if (!value.empty() && value.front() >= 'a' && value.front() <= 'z') value.front() -= 'a' - 'A';
+    return value;
+}
+
 inline constexpr std::string_view menu_control = "menu";
 inline TouchLayout touch_layout(Box safe, Box picture, std::span<const TouchControl> controls, int opacity = 70) {
     if (safe.w < 1 || safe.h < 1) safe = picture = {0, 0, 1, 1};
@@ -77,7 +82,6 @@ inline TouchLayout touch_layout(Box safe, Box picture, std::span<const TouchCont
     std::vector<float> radii;
     std::vector<TouchShape> shapes;
     const TouchControl fallback{menu_control, "Menu", false, .125f};
-    bool automatic = false;
     for (std::size_t i = 0; i < boxes.size(); ++i) {
         const auto& c = i < controls.size() ? controls[i] : fallback;
         const auto b = boxes[i];
@@ -89,11 +93,10 @@ inline TouchLayout touch_layout(Box safe, Box picture, std::span<const TouchCont
         anchors.push_back(c.stock.value_or(anchor));
         radii.push_back(radius);
         shapes.push_back(c.shape);
-        automatic |= !c.stock.has_value();
     }
     TouchLayout result(anchors, radii, opacity, {}, false, shapes);
     result.keep(menu_at);
-    if (automatic) result.use_automatic_placement();
+    result.use_automatic_placement();
     return result;
 }
 

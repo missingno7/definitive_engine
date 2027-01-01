@@ -53,15 +53,16 @@ public:
         return action && activate(layout, static_cast<Action>(*action));
     }
 
-    std::vector<UiDraw> tools() const { return safe_ ? panel_.draw() : std::vector<UiDraw>{}; }
+    std::vector<UiDraw> tools() const { return safe_ ? panel_.draw(responsive_ ? button_font_ : 0) : std::vector<UiDraw>{}; }
     std::optional<std::size_t> selected() const { return selected_; }
     void default_opacity(int value) { default_opacity_ = value; }
-    void layout(Box safe, const TouchLayout& model, bool responsive = false, double pixels_per_mm = 0) {
-        const bool compact = pixels_per_mm > 0 ? safe.w < pixels_per_mm * 155 : std::min(safe.w, safe.h) < 500;
-        if (safe_ != safe || responsive_ != responsive || compact_ != compact) {
+    void layout(Box safe, const TouchLayout& model, bool responsive = false, double pixels_per_mm = 0, UiFont type = {}) {
+        const bool compact = pixels_per_mm > 0 ? safe.w < pixels_per_mm * 155 : safe.w < 560;
+        if (safe_ != safe || responsive_ != responsive || compact_ != compact || type_ != type) {
             safe_ = safe;
             responsive_ = responsive;
             compact_ = compact;
+            type_ = type;
             if (responsive) grouped_toolbar(safe);
             else toolbar(safe);
         }
@@ -95,36 +96,67 @@ private:
     bool responsive_{};
     bool compact_{};
 
+    UiFont type_{};
+    int button_font_{};
+
+    static std::string_view tool_label(Action action, bool compact, bool hidden = false, bool fixed = false) {
+        const std::string_view labels[] = {"Size -", "Size +", "Opacity -", "Opacity +", "Mirror",
+            hidden ? "Show" : "Hide", "Reset one", "Done", "Cancel", fixed ? "Fixed stick" : "Floating stick", "Reset all"};
+        constexpr std::string_view wide[]{"Smaller", "Larger", "Less opacity", "More opacity"};
+        return !compact && int(action) < 4 ? wide[int(action)] : labels[int(action)];
+    }
+
     void grouped_toolbar(Box safe) {
+        using enum Action;
         const int unit = std::min(safe.w, safe.h);
         const int gap = std::max(3, unit / 100);
-        const bool stacked = compact_;
-        const int width = std::max(1, std::min(safe.w - 2 * gap, stacked ? unit * 7 / 8 : unit * 5 / 4));
-        const int rows = stacked ? 5 : 3;
+        const int max_width = std::max(1, safe.w - 2 * gap);
+        bool short_rows = compact_;
+        std::vector<std::vector<Action>> groups = short_rows
+            ? std::vector<std::vector<Action>>{{smaller, larger}, {toggle, reset}, {opacity_down, opacity_up},
+                                              {fixed_stick, mirror, reset_all}, {cancel, apply}}
+            : std::vector<std::vector<Action>>{{smaller, larger, toggle, reset},
+                                              {opacity_down, opacity_up, fixed_stick, mirror, reset_all}, {cancel, apply}};
+        const auto button_width = [&](Action tool, int size) {
+            return 2 * gap + std::max(type_.extent(tool_label(tool, compact_), size).w,
+                                     type_.extent(tool_label(tool, compact_, true, true), size).w);
+        };
+        const auto group_width = [&](const std::vector<Action>& row, int size) {
+            int w = gap;
+            for (auto tool : row) w += button_width(tool, size) + gap;
+            return w;
+        };
+        const auto width_needed = [&](int size) {
+            int w = 0;
+            for (const auto& row : groups) w = std::max(w, group_width(row, size));
+            return w;
+        };
+        if (width_needed(type_.minimum()) > max_width) {
+            short_rows = true;
+            groups = {{smaller, larger}, {toggle, reset}, {opacity_down, opacity_up},
+                      {fixed_stick}, {mirror, reset_all}, {cancel, apply}};
+        }
+        const int width = std::min(max_width, std::max(short_rows ? unit * 7 / 8 : unit * 5 / 4,
+                                                     width_needed(type_.minimum())));
+        const int rows = int(groups.size());
         const int height = std::max(10, std::min(unit / 12, (safe.h - (rows + 4) * gap) / (rows + 1)));
         const int panel_h = rows * (height + gap) + 4 * gap;
+        button_font_ = type_.largest(height / 2, [&](int size) {
+            return width_needed(size) <= width && type_.extent("Floating stick", size).h <= height - 2;
+        });
         panel_.layout(safe, {safe.x + (safe.w - width) / 2, safe.y + (safe.h - panel_h) / 2, width, panel_h}, true);
         int y = gap * 2;
-        const auto row = [&](std::initializer_list<Action> actions) {
-            const int count = int(actions.size());
-            const int w = (width - (count + 1) * gap) / count;
+        for (const auto& row : groups) {
+            if (&row == &groups.back()) y += gap;
+            const int extra = std::max(0, width - group_width(row, button_font_)) / int(row.size());
             int x = gap;
-            for (auto action : actions) {
-                panel_.button(int(action), {x, y, w, height}, {}, false, true, action == Action::apply);
+            for (auto tool : row) {
+                const int w = button_width(tool, button_font_) + extra;
+                panel_.button(int(tool), {x, y, w, height}, {}, false, true, tool == apply);
                 x += w + gap;
             }
             y += height + gap;
-        };
-        using enum Action;
-        if (stacked) {
-            row({smaller, larger}); row({toggle, reset});
-            row({opacity_down, opacity_up}); row({fixed_stick, mirror, reset_all});
-        } else {
-            row({smaller, larger, toggle, reset});
-            row({opacity_down, opacity_up, fixed_stick, mirror, reset_all});
         }
-        y += gap;
-        row({cancel, apply});
     }
 
     void toolbar(Box safe) {
@@ -151,7 +183,6 @@ private:
                                 hidden ? "Show" : "Hide", selected || responsive_ ? "Reset one" : "Reset all", "Done", "Cancel", fixed ? "Fixed stick" : "Floating stick", "Reset all"};
         const char* short_labels[] = {"S-", "S+", "O-", "O+", "Flip", hidden ? "Show" : "Hide",
                                       "Reset", "Done", "Cancel", fixed ? "Fixed" : "Float", "Reset all"};
-        const char* wide_labels[] = {"Smaller", "Larger", "Less opacity", "More opacity"};
         for (int i = 0; i < (offer_fixed_ ? 11 : 9); ++i) {
             const bool needs_control = i < 2 || (i == int(Action::reset) && responsive_);
             const bool can_hide = selected && selected_ != menu_control_ && !layout.kept(*selected_);
@@ -160,8 +191,9 @@ private:
             const int font_cell = std::max(8, bounds.h / 16 * 8);
             const bool abbreviate = bounds.w < 60 ||
                 (offer_fixed_ && int(std::string_view(labels[i]).size()) * font_cell > bounds.w - 6);
-            const char* label = responsive_ && !compact_ && i < 4 ? wide_labels[i] : labels[i];
-            panel_.appearance(i, !responsive_ && abbreviate ? short_labels[i] : label, enabled);
+            const auto label = responsive_ ? tool_label(Action(i), compact_, hidden, fixed)
+                                           : std::string_view(abbreviate ? short_labels[i] : labels[i]);
+            panel_.appearance(i, label, enabled);
         }
     }
 

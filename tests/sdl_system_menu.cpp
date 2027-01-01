@@ -35,7 +35,7 @@ struct Game {
     TouchLayout& touch = *config.layout();
     SystemMenu<Game, Values, Keys> menu{*this, config};
     explicit Game(std::filesystem::path folder = {})
-        : config(folder, {}, fields, defaults(), controls) {}
+        : config(folder.empty() ? folder : folder / "settings.json", {}, fields, defaults(), controls) {}
     std::optional<std::string_view> available(std::string_view id) const {
         return id == "fullscreen" ? "Window managed by platform" : "";
     }
@@ -227,7 +227,7 @@ void configuration_files() {
     using Bindings = def::sdl::Actions<Action, 2>;
     constexpr std::array original_controls{TouchControl{"jump", "Jump"}, TouchControl{"use", "Use"}};
     write(R"({"volume":79,"hard":"bad","skip":42,"ignored":{"nested":4},"version":999})");
-    Configuration<Values, Bindings> config(folder, {}, fields, Bindings(actions), original_controls);
+    Configuration<Values, Bindings> config(path, {}, fields, Bindings(actions), original_controls);
     config.load();
     check(config.active().volume == 79 && !config.active().hard && config.active().skip == 42 && config.warnings().size() == 1);
     std::string error;
@@ -248,7 +248,7 @@ void configuration_files() {
     constexpr std::array swapped_actions{actions[1], actions[0]};
     constexpr std::array reordered_controls{original_controls[1], original_controls[0]};
     constexpr std::array reordered_fields{fields[4], fields[3], fields[2], fields[1], fields[0]};
-    Configuration<Values, Bindings> again(folder, {}, reordered_fields, Bindings(swapped_actions), reordered_controls);
+    Configuration<Values, Bindings> again(path, {}, reordered_fields, Bindings(swapped_actions), reordered_controls);
     again.load();
     check(again.active().volume == 79 && again.active().mute && again.active().skip == 42);
     check(again.bindings().binding(1).key == SDL_SCANCODE_J && again.bindings().binding(0).key == SDL_SCANCODE_U);
@@ -335,6 +335,10 @@ void navigation_details() {
     check(!config.active().fullscreen);
     key(SDL_SCANCODE_TAB);
     check(menu.page() == "game" && menu.selected() == "a");
+    const Box phone{0, 0, 2400, 1080};
+    menu.layout(phone, {110, 0, 2180, 1080}, true, 16);
+    check(menu.bounds("f").h >= 108);
+    menu.layout(out, out, true);
     const auto first = menu.bounds("a");
     SDL_Event wheel{};
     wheel.type = SDL_EVENT_MOUSE_WHEEL; wheel.wheel.integer_y = -1;
@@ -372,7 +376,12 @@ void navigation_details() {
     key(SDL_SCANCODE_TAB); key(SDL_SCANCODE_TAB); key(SDL_SCANCODE_TAB);
     check(menu.page() == "keys" && menu.selected() == "jump");
     key(SDL_SCANCODE_RETURN);
-    check(menu.capturing() && menu.targets().size() == 1);
+    check(menu.capturing() && menu.targets().size() == 2);
+    tap({1, 1, 1, 1});
+    check(menu.capturing());
+    tap(menu.targets().back());
+    check(!menu.capturing() && config.bindings().binding(0).key == SDL_SCANCODE_SPACE);
+    key(SDL_SCANCODE_RETURN);
     tap(menu.targets().front());
     check(config.bindings().binding(0).key == SDL_SCANCODE_UNKNOWN && !menu.capturing());
 
@@ -390,14 +399,101 @@ void navigation_details() {
     check(config.layout()->anchors()[0] == chosen);
 }
 
+void reset_layout() {
+    const auto folder = std::filesystem::current_path() / "system-menu-reset";
+    std::filesystem::create_directories(folder);
+    const auto file = folder / "settings.json";
+    std::filesystem::remove(file);
+    constexpr Box landscape{0, 0, 1280, 720}, portrait{0, 0, 720, 1280};
+    using Sheet = decltype(Game{}.menu)::Sheet;
+    using Tool = decltype(Game{}.menu)::Tool;
+    Game game(folder);
+    game.config.load();
+    auto& menu = game.menu;
+    menu.layout(landscape, landscape, true, 0, Box{180, 0, 920, 720});
+    const auto stock = menu.control_bounds("jump");
+    menu.open(Sheet::touch);
+    menu.edit(Tool::mirror);
+    menu.edit(Tool::apply);
+    check(!game.touch.automatic() && menu.control_bounds("jump") != stock);
+    check(def::read_text_file(file, def::kSettingsMaxBytes).text.find("touch_layout") != std::string::npos);
+    menu.open(Sheet::touch);
+    menu.edit(Tool::reset_all);
+    menu.edit(Tool::cancel);
+    check(!game.touch.automatic());
+    menu.open(Sheet::touch);
+    menu.edit(Tool::reset_all);
+    menu.edit(Tool::apply);
+    check(game.touch.automatic() && menu.control_bounds("jump") == stock);
+    check(def::read_text_file(file, def::kSettingsMaxBytes).text.find("touch_layout") == std::string::npos);
+    menu.layout(portrait, portrait, true);
+    Game restarted(folder);
+    restarted.config.load();
+    restarted.menu.layout(portrait, portrait, true);
+    check(restarted.touch.automatic() && restarted.menu.control_bounds("jump") == menu.control_bounds("jump"));
+    menu.open(Sheet::touch);
+    check(game.touch.resize(0, 80));
+    menu.edit(Tool::apply);
+    check(!game.touch.automatic());
+    menu.open(Sheet::touch);
+    menu.event({}, def::sdl::Pointer{def::sdl::Phase::down, 40,
+        menu.control_bounds("jump").x + menu.control_bounds("jump").w / 2,
+        menu.control_bounds("jump").y + menu.control_bounds("jump").h / 2, true});
+    menu.event({}, def::sdl::Pointer{def::sdl::Phase::cancel, 40, 0, 0, true});
+    menu.edit(Tool::reset);
+    menu.edit(Tool::apply);
+    check(game.touch.automatic());
+    menu.open(Sheet::touch);
+    menu.edit(Tool::opacity_down);
+    menu.edit(Tool::apply);
+    menu.open(Sheet::touch);
+    SDL_Event e{};
+    e.type = SDL_EVENT_KEY_DOWN;
+    e.key.scancode = SDL_SCANCODE_TAB;
+    menu.event(e);
+    menu.edit(Tool::reset);
+    menu.edit(Tool::apply);
+    check(!game.touch.automatic());
+    menu.open(Sheet::touch);
+    menu.edit(Tool::opacity_up);
+    menu.edit(Tool::apply);
+    check(game.touch.automatic());
+}
+
+void stacked_rows() {
+    Menu menu;
+    menu.pages({{"Picture", {
+        {MenuRowKind::value, "A setting with a long name", "One of the longer choices", {}, {}, 1, {}, 0, {}, "long"},
+        {MenuRowKind::value, "Scaling", "Fit", {}, {}, 1, {}, 0, {}, "scale"}}}});
+    menu.open();
+    const MenuStyle style{.max_width = 250, .autosize = true, .responsive = true};
+    const auto check_rows = [&](Box screen, bool stacked) {
+        menu.layout(screen, style);
+        const auto drawing = menu.draw("Settings");
+        menu_shots::geometry(menu.targets(), drawing, "stacked rows", {});
+        const auto label = std::ranges::find(drawing, "Scaling", &UiDraw::label);
+        const auto value = std::ranges::find(drawing, "< Fit >", &UiDraw::label);
+        check(label != drawing.end() && value != drawing.end());
+        check(stacked ? label->bounds.y < value->bounds.y : label->bounds.y == value->bounds.y);
+    };
+    check_rows({0, 0, 400, 360}, true);
+    check_rows({0, 0, 680, 360}, false);
+}
+
 void examples(const std::filesystem::path& folder) {
     for (const auto& [output, safe, density] : menu_shots::screens) {
         Game game;
-        game.menu.layout(output, safe, density > 0, density, def::fit(output, 4, 3));
-        menu_shots::sheets(game.menu, "jump", density > 0, [&](auto sheet, auto commands) {
+        std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface(
+            SDL_CreateSurface(1, 1, SDL_PIXELFORMAT_XRGB8888), SDL_DestroySurface);
+        std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer(
+            SDL_CreateSoftwareRenderer(surface.get()), SDL_DestroyRenderer);
+        Overlay painter(renderer.get());
+        const auto type = output.w == 640 ? UiFont{} : painter.font_metrics();
+        game.menu.layout(output, safe, density > 0, density, def::fit(output, 4, 3), type);
+        menu_shots::sheets(game.menu, "jump", density > 0, type, [&](auto sheet, auto commands) {
             if (folder.empty()) return;
             const auto name = "example-" + std::to_string(output.w) + "x" + std::to_string(output.h) + "-" + std::string(sheet) + ".png";
-            if (output.w == 640) menu_shots::bitmap(folder / name, output, output, commands);
+            if (output.w == 640) menu_shots::bitmap(folder / name, output, commands);
             else menu_shots::ttf(folder / name, output, output, commands);
         });
     }
@@ -410,6 +506,8 @@ int main(int argc, char** argv) try {
     painters();
     configuration_files();
     navigation_details();
+    reset_layout();
+    stacked_rows();
     const auto folder = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path{};
     if (!folder.empty()) std::filesystem::create_directories(folder);
     examples(folder);

@@ -102,6 +102,7 @@ TouchLayout::TouchLayout(std::span<const Anchor> controls, std::span<const float
     if (controls.size() != radii.size() || stock_anchors_.size() != controls.size())
         throw std::invalid_argument("invalid anchored controls");
     style_.opacity = std::clamp(opacity, 20, 100);
+    stock_opacity_ = style_.opacity;
     style_.mirrored = mirrored;
 }
 
@@ -311,7 +312,7 @@ void TouchLayout::reset() {
     lost();
     if (editing_) {
         draft_ = defaults_;
-        draft_style_ = {70, std::vector<Item>(defaults_.size())};
+        draft_style_ = {stock_opacity_, std::vector<Item>(defaults_.size())};
         draft_anchors_ = stock_anchors_;
     }
 }
@@ -328,13 +329,23 @@ bool TouchLayout::reset(std::size_t control) {
 void TouchLayout::finish(bool apply) {
     lost();
     if (editing_ && apply) {
-        edit_changed_ = draft_ != committed_ || draft_style_ != style_ || draft_anchors_ != anchors_;
-        if (edit_changed_) automatic_ = false;
+        const bool at_stock = anchored() && draft_anchors_ == stock_anchors_ &&
+            draft_style_.opacity == stock_opacity_ && !draft_style_.fixed_stick && !draft_style_.mirrored;
+        const bool follows_stock = anchored() ? at_stock : automatic_ && draft_ == committed_ && draft_style_ == style_;
+        edit_changed_ = draft_ != committed_ || draft_style_ != style_ || draft_anchors_ != anchors_ || automatic_ != follows_stock;
+        automatic_ = follows_stock;
         committed_ = draft_;
         style_ = draft_style_;
         anchors_ = draft_anchors_;
     }
     editing_ = false;
+}
+
+void TouchLayout::update_stock(std::span<const Anchor> stock) {
+    const bool draft_at_stock = editing_ && draft_anchors_ == stock_anchors_;
+    stock_anchors_.assign(stock.begin(), stock.end());
+    if (automatic_) anchors_ = stock_anchors_;
+    if (draft_at_stock) draft_anchors_ = stock_anchors_;
 }
 
 bool TouchLayout::grab(std::uint64_t id, int x, int y) {

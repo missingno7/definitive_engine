@@ -30,7 +30,7 @@ public:
         const auto i = control(id);
         return valid() && touch_ && i && *i < touch_->size() ? touch_->screen(*i) : Box{};
     }
-    void layout(Box output, Box safe, bool touch_shown, double pixels_per_mm = 0, std::optional<Box> picture = {}) {
+    void layout(Box output, Box safe, bool touch_shown, double pixels_per_mm = 0, std::optional<Box> picture = {}, UiFont type = {}) {
         const auto view = picture.value_or(output);
         const bool resized = output != output_ || safe != safe_ || view != picture_;
         if (resized) lost();
@@ -39,6 +39,7 @@ public:
         picture_ = view;
         shown_ = touch_shown;
         density_ = pixels_per_mm;
+        type_ = type;
         project_touch(resized);
         refresh();
     }
@@ -116,9 +117,11 @@ public:
             out.push_back({UiDraw::Kind::fill, output_, dialog_colour::kDim});
             for (std::size_t i = 0; i < touch_->size(); ++i) {
                 if (touch_->kept(i)) continue;
+                const auto first = out.size();
                 if constexpr (requires { host_.paint_control(out, i, *touch_); })
                     host_.paint_control(out, i, *touch_);
                 else paint_control(out, i);
+                if (touch_->hidden(i)) mark_hidden(out, i, first);
                 decorate_control(out, i);
             }
             const auto corner = *control(menu_control);
@@ -164,10 +167,9 @@ private:
 
     void project_touch(bool resized) {
         if (!valid() || !touch_) return;
-        if (resized && touch_->automatic() && !touch_->editing() &&
-            std::min(safe_.w, safe_.h) >= int(controls_.size() + 1) * 8) {
-            *touch_ = touch_layout(safe_, picture_, controls_, touch_->opacity());
-            touch_->keep(*control(menu_control));
+        if (resized) {
+            const auto stock = touch_layout(safe_, picture_, controls_, config_.default_opacity());
+            touch_->update_stock(stock.anchors());
         }
         touch_->project(safe_, 1);
     }
@@ -339,9 +341,23 @@ private:
         const auto b = touch_->screen(i);
         if (editor_.selected() == i)
             out.push_back({UiDraw::Kind::ring, b, dialog_colour::kTitle, {}, float(std::max(2, b.h / 20))});
-        if (touch_->hidden(i))
-            out.push_back({UiDraw::Kind::text, b, dialog_colour::kTitle, "Hidden", 0, UiDraw::Align::center,
-                           std::max(8, b.h / 4)});
+    }
+
+    void mark_hidden(std::vector<UiDraw>& out, std::size_t i, std::size_t first) const {
+        const auto start = out.begin() + static_cast<std::ptrdiff_t>(first);
+        out.erase(std::remove_if(start, out.end(), [](const auto& command) {
+            return command.kind == UiDraw::Kind::text;
+        }), out.end());
+        for (auto command = out.begin() + static_cast<std::ptrdiff_t>(first); command != out.end(); ++command)
+            command->argb = (command->argb & 0xFFFFFFu) | ((command->argb >> 24) / 3 << 24);
+        const auto b = touch_->screen(i);
+        const int pixels = type_.round(std::max(8, b.h / 6));
+        const auto size = type_.extent("Hidden", pixels);
+        if (size.w > safe_.w || size.h > safe_.h) return;
+        const int x = std::clamp(b.x + (b.w - size.w) / 2, safe_.x, safe_.x + safe_.w - size.w);
+        const int y = std::min(b.y + b.h + 2, safe_.y + safe_.h - size.h);
+        out.push_back({UiDraw::Kind::text, {x, y, size.w, size.h}, dialog_colour::kMuted,
+                       "Hidden", 0, UiDraw::Align::center, pixels});
     }
 
     MenuHints hints(std::string_view warning) const {
@@ -353,14 +369,12 @@ private:
                 if (row.field.key == selected()) { result.help = row.field.help; break; }
         if (sheet_ == Sheet::settings && input_ != Input::pointer)
             result.pages = input_ == Input::pad ? "Shoulder buttons: change page" : "Tab: change page";
-        result.capture_cancel = input_ == Input::pointer ? "Tap outside Clear to cancel" :
-                                input_ == Input::pad ? "Back button: cancel" : "Esc: cancel";
         return result;
     }
 
     void refresh() {
         if (!valid() || !paused()) return;
-        if (sheet_ == Sheet::touch) { editor_.layout(safe_, *touch_, true, density_); return; }
+        if (sheet_ == Sheet::touch) { editor_.layout(safe_, *touch_, true, density_, type_); return; }
         std::vector<MenuPage> pages;
         const auto append = [&](MenuPage& page, MenuRow row) {
             if (auto offer = host_.available(row.id)) {
@@ -380,15 +394,15 @@ private:
             action(p, "quit", "Quit");
             pages.push_back(std::move(p));
         } else {
-            std::array<MenuPage, 6> tabs{{{"Picture", {}, "Pic", false, "picture"}, {"Sound", {}, {}, false, "sound"},
+            std::array<MenuPage, 6> tabs{{{"Picture", {}, {}, false, "picture"}, {"Sound", {}, {}, false, "sound"},
                 {"Game", {}, {}, false, "game"}, {"Keys", {}, {}, true, "keys"},
-                {"Gamepad", {}, "Pad", true, "gamepad"}, {"Touch", {}, {}, false, "touch"}}};
+                {"Gamepad", {}, {}, true, "gamepad"}, {"Touch", {}, {}, false, "touch"}}};
             const auto add_field = [&](const auto& row) {
                 const auto& f = row.field;
                 const auto feature = row.standard;
                 const auto section = feature == Standard::custom ? SettingsPage::game : standard_rows[unsigned(feature)].page;
                 auto& page = tabs[unsigned(section)];
-                auto value = f.number.kind == SettingNumber::toggle ? (f.get(values_) ? "On" : "Off") : f.text(values_);
+                auto value = f.number.kind == SettingNumber::toggle ? (f.get(values_) ? "On" : "Off") : display_value(f.text(values_));
                 append(page, {MenuRowKind::value, f.label, std::move(value), {}, {}, 1, {}, 0, {}, f.key});
             };
             for (unsigned feature = 0; feature <= static_cast<unsigned>(Standard::custom); ++feature)
@@ -418,10 +432,11 @@ private:
         menu_.pages(std::move(pages));
         const bool pause = sheet_ == Sheet::pause;
         const int short_side = std::min(safe_.w, safe_.h);
-        const int width = pause ? std::max(240, short_side * 2 / 3) : std::max(480, short_side * 5 / 4);
-        menu_.layout(safe_, {.max_width = width, .max_rows = 9, .list = pause, .outside_closes = false,
+        const int width = pause ? std::max(320, short_side * 2 / 3) : std::max(480, short_side * 5 / 4);
+        menu_.layout(safe_, {.max_width = width, .footer_rows = pause && config_.save_problem().empty() ? 0 : 1,
+                     .max_rows = 9, .list = pause, .outside_closes = false,
                      .autosize = true, .binding_label_activates = false,
-                     .pixels_per_mm = density_, .touch = shown_, .responsive = true}, output_);
+                     .pixels_per_mm = density_, .touch = shown_, .responsive = true, .type = type_}, output_);
     }
     std::size_t binding(std::string_view id) const {
         for (std::size_t i = 0; i < Bindings::count; ++i)
@@ -518,6 +533,7 @@ private:
     enum class Input { keyboard, pad, pointer };
     Input input_ = Input::keyboard;
     double density_{};
+    UiFont type_{};
     bool shown_{}, dragged_{}, swapped_{};
     PointerCapture pointer_, opening_pointer_;
     std::bitset<SDL_SCANCODE_COUNT> keys_;

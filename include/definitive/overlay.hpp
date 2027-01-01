@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -17,6 +18,31 @@ struct Box {
     bool operator==(const Box&) const = default;
 };
 
+// Measure in layout pixels with the font the painter will use. The default is
+// the engine's fixed-cell bitmap font.
+struct UiFont {
+    using Measure = Box (*)(const void*, std::string_view, int);
+    const void* face{};
+    Measure measure{};
+    int step() const { return measure ? 1 : 8; }
+    int minimum() const { return measure ? 14 : 8; }
+    Box extent(std::string_view text, int pixels) const {
+        return measure ? measure(face, text, pixels) : Box{0, 0, int(text.size()) * pixels, pixels};
+    }
+    int round(int pixels) const { return std::max(minimum(), pixels / step() * step()); }
+    int largest(int limit, auto fits) const {
+        const int first = minimum(), quantum = step();
+        int lo = 0, hi = std::max(0, (limit - first) / quantum);
+        while (lo < hi) {
+            const int next = (lo + hi + 1) / 2;
+            if (fits(first + next * quantum)) lo = next;
+            else hi = next - 1;
+        }
+        return first + lo * quantum;
+    }
+    bool operator==(const UiFont&) const = default;
+};
+
 // Draw in the same design space as the hit boxes. The backend projects
 // geometry and rasterizes text at output size, independently of game art.
 struct UiDraw {
@@ -32,6 +58,8 @@ struct UiDraw {
     enum class Surface { panel, selection, button };
     Surface surface = Surface::button;
     std::uint32_t outline = 0;
+    enum class TextRole { ordinary, title, tab, row, help, editor };
+    TextRole text_role = TextRole::ordinary;
 
     static UiDraw card(Box bounds, std::uint32_t ink, Surface role, std::uint32_t border = 0) {
         return {Kind::surface, bounds, ink, {}, 0, Align::center, 0, role, border};
@@ -108,6 +136,7 @@ public:
     bool edit_changed() const { return edit_changed_; }
     bool automatic() const { return automatic_; }
     void use_automatic_placement() { automatic_ = true; }
+    void update_stock(std::span<const Anchor> stock);
     void begin();
     void reset();
     bool reset(std::size_t control);
@@ -182,6 +211,7 @@ private:
     bool editing_ = false;
     bool edit_changed_ = false;
     bool automatic_ = false;
+    int stock_opacity_ = 70;
     std::optional<Drag> drag_;
     PointerCapture capture_;
 };
