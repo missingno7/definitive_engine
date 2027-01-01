@@ -2,7 +2,9 @@
 
 #include "pack.hpp"
 #include "sdl_bitmap.hpp"
+#include "sdl_paths.hpp"
 #include "settings_file.hpp"
+#include <array>
 
 namespace def::sdl {
 
@@ -53,5 +55,21 @@ inline void append_pack_layers(std::vector<PackLayer>& layers, const PackCatalog
     def::append_pack_layers(layers, base, directories, read_pack_png, [=](const PackEntryCheck& entry) {
         SDL_Log("Pack item %s: %s", entry.name.c_str(), entry.detail.empty() ? empty_detail : entry.detail.c_str());
     });
+}
+
+// Where a player puts packs without naming them: the folder beside the program.
+inline std::filesystem::path installed_pack() { return base_path() / "hd"; }
+
+// Whatever is wrong with that folder is said in the log, and the game goes on without it. False if it was of no use.
+inline bool append_installed_pack(std::vector<PackLayer>& layers, const PackCatalog& base, const char* empty_detail = "") {
+    const auto before = static_cast<std::ptrdiff_t>(layers.size());
+    try {
+        append_pack_layers(layers, base, std::array{installed_pack()}, empty_detail);
+        return true;
+    } catch (const std::exception& error) {
+        SDL_Log("The pack in the folder hd cannot be used: %s", error.what());
+        layers.erase(layers.begin() + before, layers.end());
+        return false;
+    }
 }
 } // namespace def::sdl
