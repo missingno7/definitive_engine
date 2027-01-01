@@ -160,6 +160,7 @@ struct ContentInstance {
     std::optional<VisualId> creator{};
     std::vector<std::pair<std::string_view, double>> parameters{};
     std::optional<VisualId> attachment{}; // observation only, never a drawing transform
+    bool look_pending{}; // rules changed state before the presenter adopted its look
 };
 
 inline Point2 extent_origin(VisualExtent extent, Point2 root, bool mirror_x, bool mirror_y) {

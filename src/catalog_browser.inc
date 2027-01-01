@@ -6,15 +6,30 @@ const make = (tag, text) => {
     return node;
 };
 const entries = [];
-for (const [type, records] of [['Objects', catalog.objects], ['Items', catalog.items], ['Views', catalog.views]])
-    records.forEach(record => entries.push({type, record, path: type + '/' + record.name, search:
-        (type + '/' + record.name + ' ' + (record.legacy || '')).toLowerCase()}));
+const objectNames = new Set(catalog.objects.map(object => object.name));
+const assetCounts = new Map();
+function objectOwner(name) {
+    let end = name.lastIndexOf('/');
+    while (end >= 0) {
+        const path = name.slice(0, end);
+        if (objectNames.has(path)) return path;
+        end = path.lastIndexOf('/');
+    }
+}
+for (const [type, records] of [['Items', catalog.items], ['Objects', catalog.objects], ['Views', catalog.views]]) {
+    records.forEach(record => {
+        const owner = type === 'Items' ? objectOwner(record.name) : undefined;
+        if (owner) assetCounts.set(owner, (assetCounts.get(owner) || 0) + 1);
+        entries.push({type, record, owner, path: type + '/' + record.name, search:
+            (type + '/' + record.name + ' ' + (record.legacy || '')).toLowerCase()});
+    });
+}
 const names = new Map(entries.map(entry => [entry.record.name, entry]));
 for (const type of ['Objects', 'Items', 'Views'])
     $('group').append(new Option(type, type + '/'));
 const rows = $('rows'), list = $('list'), search = $('search'), filter = $('filter');
 const images = new Map(), pendingObjects = new Map();
-let prefix = '', matches = [], selected, drawToken = 0;
+let prefix = '', assetOwner, matches = [], selected, drawToken = 0;
 const rowHeight = 48;
 $('game').textContent = catalog.game + ' catalog';
 const leaf = path => path.slice(path.lastIndexOf('/') + 1);
@@ -24,6 +39,7 @@ function refresh() {
     const folders = new Set();
     matches = [];
     for (const entry of entries) {
+        if (entry.owner !== assetOwner) continue;
         if (!entry.path.startsWith(prefix) || (query && !entry.search.includes(query)) ||
             (flags && !entry.record[flags])) continue;
         const tail = entry.path.slice(prefix.length), i = tail.indexOf('/');
@@ -79,7 +95,7 @@ function bitmap(item) {
     }
     return images.get(item.file);
 }
-function play(frames, token, loop = true, stepMs = 100) {
+function play(frames, token, loop = true, stepMs = 100, anchors = []) {
     if (!frames.length) return;
     const node = canvas(), ctx = node.getContext('2d');
     const duration = frames.reduce((sum, frame) => sum + frame[0], 0);
@@ -99,6 +115,10 @@ function play(frames, token, loop = true, stepMs = 100) {
             loX = Math.min(loX, x - item.pivot[0]); loY = Math.min(loY, y - item.pivot[1]);
             hiX = Math.max(hiX, x - item.pivot[0] + item.width); hiY = Math.max(hiY, y - item.pivot[1] + item.height);
         }
+        for (const [, x, y] of anchors) {
+            loX = Math.min(loX, x - 2); loY = Math.min(loY, y - 2);
+            hiX = Math.max(hiX, x + 3); hiY = Math.max(hiY, y + 3);
+        }
         node.width = hiX - loX; node.height = hiY - loY;
         node.style.width = Math.min(640, 3 * node.width) + 'px';
         ctx.imageSmoothingEnabled = false;
@@ -112,6 +132,11 @@ function play(frames, token, loop = true, stepMs = 100) {
             ctx.drawImage(image, spriteFrame * w, 0, w, image.naturalHeight, 0, 0, item.width, item.height);
             ctx.restore();
         }
+        ctx.fillStyle = '#ffdc8b';
+        for (const [, x, y] of anchors) {
+            ctx.fillRect(x - loX - 2, y - loY, 5, 1);
+            ctx.fillRect(x - loX, y - loY - 2, 1, 5);
+        }
         requestAnimationFrame(frame);
     }
     requestAnimationFrame(frame);
@@ -120,6 +145,17 @@ function renderObject(object) {
     if (selected.record.name !== object.name) return;
     $('info').textContent = object.source + ' definition · ' + object.looks.length + ' looks';
     const controls = $('controls'), relations = $('relations');
+    const assets = assetCounts.get(object.name);
+    if (assets) {
+        const button = make('button', 'Browse ' + assets.toLocaleString() + ' assets');
+        button.onclick = () => {
+            assetOwner = object.name;
+            prefix = 'Items/' + object.name + '/';
+            search.value = ''; filter.value = ''; refresh();
+        };
+        relations.append(button);
+    }
+    let choose = () => {};
     if (object.looks.length) {
         const picker = make('select');
         picker.setAttribute('aria-label', 'Look');
@@ -129,30 +165,61 @@ function renderObject(object) {
             const look = object.looks[picker.value], token = ++drawToken;
             $('visual').replaceChildren();
             while (controls.children.length > 1) controls.lastChild.remove();
-            if (look.form === 'clip') play(look.frames, token, look.loop);
+            if (look.form === 'clip') play(look.frames, token, look.loop, 100, object.anchors);
             if (look.form === 'driven') {
                 const slider = make('input');
-                slider.type = 'range'; slider.min = 0; slider.max = look.choices.length - 1;
+                const choices = look.clips || look.choices;
+                slider.type = 'range'; slider.min = 0; slider.max = choices.length - 1;
                 slider.value = 0; slider.setAttribute('aria-label', look.driver);
                 controls.append(make('p', look.driver + ' · ' + look.range.join(' to ')), slider);
-                slider.oninput = () => play([[1, [look.choices[slider.value]]]], ++drawToken);
+                slider.oninput = () => {
+                    if (look.clips) {
+                        const clip = object.looks.find(candidate => candidate.name === choices[slider.value][1]);
+                        play(clip.frames, ++drawToken, clip.loop, 100, object.anchors);
+                    } else play([[1, [choices[slider.value]]]], ++drawToken, true, 100, object.anchors);
+                };
                 slider.oninput();
             }
             if (look.form === 'composed') play([[1, look.slots.flatMap(([name, x, y, choices]) =>
-                choices.slice(0, 1).map(([id, dx, dy, flip]) => [id, x + dx, y + dy, flip]))]], token);
+                choices.slice(0, 1).map(([id, dx, dy, flip]) => [id, x + dx, y + dy, flip]))]],
+                token, true, 100, object.anchors);
             if (look.form === 'generated')
                 $('visual').append(make('p', 'Generated · ' + look.parameters.map(p => p[0]).join(', ')));
             if (look.seen === false) controls.append(make('p', 'Never drawn on the supplied routes'));
         };
+        choose = name => {
+            const index = object.looks.findIndex(look => look.name === name);
+            if (index >= 0) { picker.value = index; show(); }
+        };
+        const seen = object.looks.findIndex(look => look.seen === true);
+        if (seen >= 0) picker.value = seen;
         controls.append(picker); picker.onchange = show; show();
     }
-    for (const state of object.states) {
-        const p = make('p', 'State · ' + state.name + ' · ' + state.source);
-        if (state.look) p.append(' · ' + state.look);
-        if (state.item) p.append(' ', link(state.item));
-        if (state.next) p.append(' → ' + state.next);
-        if (state.parameters?.length) p.append(' · ' + state.parameters.map(([k, v]) => k + ' ' + v).join(', '));
-        relations.append(p);
+    if (object.states.length) {
+        const table = make('table'), head = make('tr'), body = make('tbody');
+        for (const title of ['State', 'Follows', 'Parameters']) head.append(make('th', title));
+        const header = make('thead'); header.append(head); table.append(header, body);
+        table.setAttribute('aria-label', 'Object states');
+        for (const state of object.states) {
+            const row = make('tr'), label = make('td'), values = make('td');
+            if (state.look) {
+                const button = make('button', state.name);
+                button.onclick = () => choose(state.look);
+                label.append(button);
+            } else if (state.item) {
+                const button = link(state.item); button.textContent = state.name;
+                label.append(button);
+            } else label.append(state.name);
+            label.append(make('small', state.source));
+            for (const [key, value] of state.parameters || []) {
+                if (key === 'sound cue' && state.cue) {
+                    const button = link(state.cue); button.textContent = 'Cue ' + value;
+                    values.append(button);
+                } else values.append(make('span', key + ' ' + value));
+            }
+            row.append(label, make('td', state.next || ''), values); body.append(row);
+        }
+        relations.append(table);
     }
     for (const [name, x, y] of object.anchors) relations.append(make('p', 'Anchor · ' + name + ' · ' + x + ', ' + y));
     const parts = new Set();
@@ -169,7 +236,13 @@ function renderObject(object) {
     }
     const observed = catalog.observed.filter(([label]) => label.includes(object.name));
     if (observed.length) relations.append(make('h3', 'Observed on routes'));
-    for (const [label, count] of observed) relations.append(make('p', label + ' · ' + count));
+    for (const [label, count] of observed) {
+        const arrow = label.lastIndexOf(' -> ');
+        const target = label.slice(arrow + 4);
+        const p = make('p', (arrow >= 0 && names.has(target) ? label.slice(0, arrow) : label) + ' · ' + count);
+        if (arrow >= 0 && names.has(target)) p.append(' ', link(target));
+        relations.append(p);
+    }
 }
 function catalogObject(object) {
     pendingObjects.set(object.name, object);
@@ -207,8 +280,12 @@ function select(entry) {
             if (label.endsWith(' -> ' + item.name)) $('relations').append(make('p', label + ' · observed ' + count));
     }
 }
-$('up').onclick = () => { prefix = prefix.slice(0, -1).replace(/[^/]+$/, ''); refresh(); };
-$('group').onchange = e => { prefix = e.target.value; refresh(); };
+$('up').onclick = () => {
+    prefix = prefix.slice(0, -1).replace(/[^/]+$/, '');
+    if (assetOwner && !prefix.startsWith('Items/' + assetOwner + '/')) assetOwner = undefined;
+    refresh();
+};
+$('group').onchange = e => { assetOwner = undefined; prefix = e.target.value; refresh(); };
 search.oninput = filter.onchange = refresh;
 list.onscroll = visible;
 new ResizeObserver(visible).observe(list);
