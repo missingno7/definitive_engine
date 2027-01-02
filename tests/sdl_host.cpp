@@ -2,6 +2,7 @@
 #include <definitive/sdl_paths.hpp>
 #include <definitive/sdl_gamepads.hpp>
 #include <definitive/sdl_data_folder.hpp>
+#include <algorithm>
 
 struct Device {
     bool asleep{};
@@ -79,6 +80,29 @@ int main() {
     if (!transition.resume_clock || transition.release_input || reasons) return 18;
     transition = Lifecycle::transition(AppEvent::focus_lost, reasons, 0, background);
     if (!transition.release_input || transition.stop_clock || reasons) return 19;
+    // Focus and renderer events can interleave with either half of the
+    // background/foreground pair. An independent menu pause survives them all.
+    std::array order{SDL_EVENT_WINDOW_FOCUS_LOST, SDL_EVENT_WINDOW_FOCUS_GAINED,
+                     SDL_EVENT_WILL_ENTER_BACKGROUND, SDL_EVENT_DID_ENTER_BACKGROUND,
+                     SDL_EVENT_WILL_ENTER_FOREGROUND, SDL_EVENT_DID_ENTER_FOREGROUND,
+                     SDL_EVENT_RENDER_DEVICE_LOST};
+    std::ranges::sort(order);
+    do {
+        const auto before = [&](auto a, auto b) {
+            return std::ranges::find(order, a) < std::ranges::find(order, b);
+        };
+        if (!before(SDL_EVENT_WINDOW_FOCUS_LOST, SDL_EVENT_WINDOW_FOCUS_GAINED) ||
+            !before(SDL_EVENT_WILL_ENTER_BACKGROUND, SDL_EVENT_DID_ENTER_BACKGROUND) ||
+            !before(SDL_EVENT_DID_ENTER_BACKGROUND, SDL_EVENT_WILL_ENTER_FOREGROUND) ||
+            !before(SDL_EVENT_WILL_ENTER_FOREGROUND, SDL_EVENT_DID_ENTER_FOREGROUND))
+            continue;
+        reasons = overlay;
+        for (auto type : order) {
+            const auto result = Lifecycle::transition(app_event(type), reasons, focus, background);
+            if (result.stop_clock || result.resume_clock || !(reasons & overlay)) return 24;
+        }
+        if (reasons != overlay || !update_pause(reasons, 0).resume_clock) return 25;
+    } while (std::ranges::next_permutation(order).found);
     if (!SDL_Init(SDL_INIT_VIDEO))
         return 1;
     if (!pad_policies()) return 20;
@@ -107,6 +131,10 @@ int main() {
         event.type = SDL_EVENT_WILL_ENTER_BACKGROUND;
         if (!SDL_PushEvent(&event) || !life.suspended() || !device.asleep)
             return 3;
+        event.type = SDL_EVENT_DID_ENTER_BACKGROUND;
+        if (!SDL_PushEvent(&event) || !life.suspended()) return 26;
+        event.type = SDL_EVENT_WILL_ENTER_FOREGROUND;
+        if (!SDL_PushEvent(&event) || !life.suspended()) return 27;
         event.type = SDL_EVENT_DID_ENTER_FOREGROUND;
         if (!SDL_PushEvent(&event) || life.suspended() || device.asleep || !life.take_resume() ||
             life.take_resume())

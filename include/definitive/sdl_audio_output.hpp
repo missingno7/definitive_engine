@@ -12,6 +12,8 @@
 #include <definitive/media.hpp>
 #include <definitive/spatial_audio.hpp>
 
+union SDL_Event;
+
 namespace def::sdl {
 
 struct AudioOutputConfig {
@@ -34,7 +36,7 @@ struct AudioOutputStats {
     std::uint64_t rejected_samples = 0;
 };
 
-// Optional SDL playback sink. PCM sequencing, resampling, queue targets and recovery remain
+// Optional SDL playback sink. PCM sequencing, resampling and queue targets remain
 // caller-owned. Queue depth measures frames held by SDL's stream in the configured input format.
 // Callers needing audio should include the SDL module and link SDL3 themselves.
 class AudioOutput {
@@ -58,6 +60,8 @@ public:
     bool clear();
     bool pause(bool paused);      // app-level pause, independent of lifecycle suspension
     void suspend(bool suspended); // lifecycle gate; resume never overrides pause()
+    // Call on the polling thread, or let Lifecycle dispatch it.
+    bool device_event(const SDL_Event& event);
     bool update(bool audible, bool mute, std::size_t prefill_frames);
     bool set_gain(float gain);
     // Adjust device consumption only. The client owns its clock and rate controller.
@@ -98,6 +102,7 @@ public:
     bool reset();
     bool pause(bool paused);
     void suspend(bool suspended);
+    void device_event(const SDL_Event& event);
 
 private:
     bool push_locked(std::span<const float> pcm);

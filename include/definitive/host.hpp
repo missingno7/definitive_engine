@@ -47,7 +47,7 @@ void run_host(Diagnostics& stats, Now now, Delay delay, Poll poll, Suspended sus
         const auto elapsed = discontinuity ? 0 : start - last;
         if (!discontinuity && !first)
             stats.frame(elapsed, cost);
-        last = start;
+        last = discontinuity ? now() : start;
         first = false;
         sleeping = asleep;
         if (!asleep)

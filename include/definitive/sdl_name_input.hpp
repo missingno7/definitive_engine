@@ -74,12 +74,16 @@ public:
     bool visible() const { return active() && !paused_ && fallback_; }
     const NameEdit* next() const { return pending_.empty() ? nullptr : &pending_.front(); }
     void consume() { if (next()) pending_.pop_front(); }
+    void discard_pending(std::size_t committed_length) {
+        pending_.clear();
+        count_ = std::min(committed_length, policy_.limit);
+    }
 
     void close() {
         if (window_) stop();
         window_ = nullptr;
         pending_.clear();
-        paused_ = lowercase_ = fallback_ = system_ = false;
+        paused_ = lowercase_ = fallback_ = system_ = restart_text_ = false;
         axis_x_ = axis_y_ = 0;
         field_ = {};
         box_ = grid_safe_ = {};
@@ -89,8 +93,13 @@ public:
     void suspend(bool paused) {
         if (!active() || paused_ == paused) return;
         paused_ = paused;
-        if (paused) stop();
-        else if (!system_) start();
+        if (paused) {
+            restart_text_ = text_started_;
+            axis_x_ = axis_y_ = 0;
+            stop();
+        } else if (restart_text_) {
+            start();
+        }
     }
 
     Box layout(Box safe, int output_height, double pixels_per_mm, int covered_bottom = -1) {
@@ -257,11 +266,12 @@ private:
         SDL_SetBooleanProperty(properties, SDL_PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, false);
         SDL_SetNumberProperty(properties, SDL_PROP_TEXTINPUT_CAPITALIZATION_NUMBER,
                               policy_.capitals ? SDL_CAPITALIZE_LETTERS : SDL_CAPITALIZE_NONE);
-        SDL_StartTextInputWithProperties(window_, properties);
+        text_started_ = SDL_StartTextInputWithProperties(window_, properties);
         SDL_DestroyProperties(properties);
     }
     void stop() {
         SDL_StopTextInput(window_);
+        text_started_ = false;
         SDL_ResetHint("DEF_NAME_INPUT");
     }
     void use_grid() {
@@ -299,7 +309,7 @@ private:
     std::deque<NameEdit> pending_;
     std::size_t count_{};
     int axis_x_{}, axis_y_{};
-    bool paused_{}, lowercase_{}, fallback_{}, system_{};
+    bool paused_{}, lowercase_{}, fallback_{}, system_{}, text_started_{}, restart_text_{};
 };
 
 } // namespace def::sdl

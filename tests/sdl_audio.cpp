@@ -56,6 +56,14 @@ int main() {
             return 8;
         if (output.update(true, true, 1) || output.queued_frames() != 0)
             return 9;
+        if (!output.queue(stereo) || output.queued_frames() != 480) return 28;
+        output.suspend(true);
+        const auto pushes = output.stats().pushes;
+        if (output.queued_frames() || !output.queue(stereo) || output.stats().pushes != pushes ||
+            output.update(true, false, 0)) return 29;
+        output.suspend(false);
+        if (output.queued_frames() || !output.queue(stereo) || output.queued_frames() != 480)
+            return 30;
     }
     {
         def::sdl::AudioOutput output({48000, 0, true, 500});

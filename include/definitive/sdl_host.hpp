@@ -35,11 +35,13 @@ inline AppEvent app_event(Uint32 type) {
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
         return AppEvent::focus_gained;
     case SDL_EVENT_WILL_ENTER_BACKGROUND:
+    case SDL_EVENT_DID_ENTER_BACKGROUND:
         return AppEvent::suspended;
     case SDL_EVENT_DID_ENTER_FOREGROUND:
         return AppEvent::resumed;
     case SDL_EVENT_RENDER_DEVICE_RESET:
     case SDL_EVENT_RENDER_TARGETS_RESET:
+    case SDL_EVENT_RENDER_DEVICE_LOST:
         return AppEvent::reset;
     default:
         return AppEvent::other;
@@ -150,17 +152,28 @@ class Lifecycle {
     std::atomic<bool> resumed_{};
     void* device_{};
     void (*suspend_)(void*, bool){};
+    void (*service_)(void*, const SDL_Event&){};
     static bool SDLCALL watch(void* context, SDL_Event* e) {
         auto& self = *static_cast<Lifecycle*>(context);
-        if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND || e->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
-            const bool background = e->type == SDL_EVENT_WILL_ENTER_BACKGROUND;
-            if (background)
-                self.asleep_ = true;
-            self.suspend_(self.device_, background);
-            if (!background) {
-                self.resumed_ = true;
-                self.asleep_ = false;
-            }
+        const auto kind = app_event(e->type);
+        bool forward = false;
+        if (kind == AppEvent::suspended && !self.asleep_.exchange(true)) {
+            self.suspend_(self.device_, true);
+            forward = true;
+        } else if (kind == AppEvent::resumed && self.asleep_) {
+            self.suspend_(self.device_, false);
+            self.resumed_ = true;
+            self.asleep_ = false;
+            forward = true;
+        }
+        // SDL_SendAppEvent calls the watch with a zero timestamp and skips the
+        // queue. SDL_PushEvent timestamps before calling the watch and queues
+        // the event itself. Peep adds the missing copy without calling watches.
+        if (e->common.timestamp == 0 && (forward || e->type == SDL_EVENT_TERMINATING)) {
+            SDL_Event copy{};
+            copy.type = e->type;
+            copy.common.timestamp = SDL_GetTicksNS();
+            SDL_PeepEvents(&copy, 1, SDL_ADDEVENT, 0, 0);
         }
         return true;
     }
@@ -169,6 +182,8 @@ public:
     template <class Device>
     explicit Lifecycle(Device& device)
         : device_(&device), suspend_([](void* d, bool on) { static_cast<Device*>(d)->suspend(on); }) {
+        if constexpr (requires(const SDL_Event& e) { device.device_event(e); })
+            service_ = [](void* d, const SDL_Event& e) { static_cast<Device*>(d)->device_event(e); };
         if (!SDL_AddEventWatch(watch, this))
             throw std::runtime_error(SDL_GetError());
     }
@@ -201,6 +216,10 @@ public:
 
     bool suspended() const { return asleep_.load(); }
     bool take_resume() { return resumed_.exchange(false); }
+    // Custom loops use this on the event-polling thread.
+    void device_event(const SDL_Event& event) {
+        if (service_) service_(device_, event);
+    }
 };
 
 template <class Dispatch> void poll(Diagnostics& stats, Dispatch dispatch) {
@@ -219,6 +238,7 @@ void run(Display& display, Lifecycle& life, Diagnostics& stats, Event event, Fra
         stats, SDL_GetTicksNS, SDL_DelayNS,
         [&] {
             poll(stats, [&](const SDL_Event& e) {
+                life.device_event(e);
                 if (e.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
                     resumed = true;
                     display.reset_present_waits();
