@@ -49,10 +49,12 @@ bool check_resized_readbacks() {
     const std::array<std::uint32_t, 4> overlay_pixels{0x80ff0000, 0, 0, 0x800000ff};
     sdl::Picture picture(before.get());
     sdl::BitmapOverlay overlay;
-    sdl::FramePresenter presenter(after.get(), FrameAlignment::fractional);
+    auto alignment = FrameAlignment::pixel;
+    sdl::FramePresenter pixel(after.get(), FrameAlignment::pixel);
+    sdl::FramePresenter fractional(after.get(), FrameAlignment::fractional);
     auto draw_reference = [&](int w, int h, FrameScale mode, const UiLayer& layer) {
         const auto r = project_frame({0, 0, w, h}, frame.width, frame.height,
-                                     frame.pixel_aspect, mode, FrameAlignment::fractional);
+                                     frame.pixel_aspect, mode, alignment);
         const SDL_FRect dst{r.x, r.y, r.w, r.h};
         picture.upload_xrgb(frame.width, frame.height, pixels, Filter::Linear, false, frame.serial);
         return SDL_SetRenderDrawColor(before.get(), 0, 0, 0, 255) && SDL_RenderClear(before.get()) &&
@@ -60,27 +62,30 @@ bool check_resized_readbacks() {
                overlay.draw(before.get(), w, h, layer);
     };
 
-    for (const auto size : {SDL_Point{640, 480}, SDL_Point{1280, 720}, SDL_Point{641, 481}}) {
-        if (!SDL_SetWindowSize(old_window.get(), size.x, size.y) ||
-            !SDL_SetWindowSize(new_window.get(), size.x, size.y) ||
-            !SDL_SyncWindow(old_window.get()) || !SDL_SyncWindow(new_window.get()))
-            return false;
-        int w{}, h{};
-        if (!SDL_GetCurrentRenderOutputSize(after.get(), &w, &h) || w != size.x || h != size.y)
-            return false;
-        int serial = 0;
-        for (auto mode : {FrameScale::fit, FrameScale::integer, FrameScale::stretch}) {
-            for (int offset = 0; offset < 2; ++offset) {
-                std::array<std::uint32_t, 4> moved{};
-                for (std::size_t i = 0; i < moved.size(); ++i)
-                    moved[i] = overlay_pixels[(i + offset) % moved.size()];
-                const UiLayer layer{2, 2, moved, std::uint64_t(++serial)};
-                if (!SDL_SetRenderDrawColor(after.get(), 255, 0, 255, 255) || !SDL_RenderClear(after.get()) ||
-                    !SDL_SetRenderDrawBlendMode(after.get(), SDL_BLENDMODE_BLEND) ||
-                    !draw_reference(w, h, mode, layer) || !presenter.draw(frame, Filter::Linear, mode) ||
-                    !presenter.bitmap(&layer) || !same_pixels(before.get(), after.get())) {
-                    std::cerr << "Readback differs at " << w << "x" << h << " mode " << int(mode) << '\n';
-                    return false;
+    for (auto* presenter : {&pixel, &fractional}) {
+        alignment = presenter == &pixel ? FrameAlignment::pixel : FrameAlignment::fractional;
+        for (const auto size : {SDL_Point{640, 480}, SDL_Point{1280, 720}, SDL_Point{641, 481}}) {
+            if (!SDL_SetWindowSize(old_window.get(), size.x, size.y) ||
+                !SDL_SetWindowSize(new_window.get(), size.x, size.y) ||
+                !SDL_SyncWindow(old_window.get()) || !SDL_SyncWindow(new_window.get()))
+                return false;
+            int w{}, h{};
+            if (!SDL_GetCurrentRenderOutputSize(after.get(), &w, &h) || w != size.x || h != size.y)
+                return false;
+            int serial = 0;
+            for (auto mode : {FrameScale::fit, FrameScale::integer, FrameScale::stretch}) {
+                for (int offset = 0; offset < 2; ++offset) {
+                    std::array<std::uint32_t, 4> moved{};
+                    for (std::size_t i = 0; i < moved.size(); ++i)
+                        moved[i] = overlay_pixels[(i + offset) % moved.size()];
+                    const UiLayer layer{2, 2, moved, std::uint64_t(++serial)};
+                    if (!SDL_SetRenderDrawColor(after.get(), 255, 0, 255, 255) || !SDL_RenderClear(after.get()) ||
+                        !SDL_SetRenderDrawBlendMode(after.get(), SDL_BLENDMODE_BLEND) ||
+                        !draw_reference(w, h, mode, layer) || !presenter->draw(frame, Filter::Linear, mode) ||
+                        !presenter->bitmap(&layer) || !same_pixels(before.get(), after.get())) {
+                        std::cerr << "Readback differs at " << w << "x" << h << " mode " << int(mode) << '\n';
+                        return false;
+                    }
                 }
             }
         }
@@ -128,6 +133,12 @@ int main() {
     };
     if (!screen.draw(frame, Filter::Nearest, *projection) || pixel(1) || pixel(2) != red ||
         pixel(5) != red || pixel(6)) return 8;
+    const SDL_Rect clipped{2, 0, 4, 4};
+    if (!SDL_SetRenderDrawColor(renderer.get(), 0, 0, 255, 255) || !SDL_RenderClear(renderer.get()) ||
+        !SDL_SetRenderViewport(renderer.get(), &clipped) ||
+        !screen.draw(frame, Filter::Nearest, *projection) || pixel(0) ||
+        !SDL_SetRenderViewport(renderer.get(), nullptr) ||
+        !screen.draw(frame, Filter::Nearest, *projection)) return 20;
     std::array<std::uint32_t, 2> ui{0xff000000u | blue, 0};
     UiLayer layer{2, 1, ui, 7};
     if (!screen.bitmap(&layer) || pixel(0) != blue || pixel(4) != red) return 10;

@@ -84,7 +84,9 @@ int main() {
     if (!pad_policies()) return 20;
     {
         def::sdl::Display display("test", 320, 200, 80, 50, true, SDL_WINDOW_HIDDEN);
-        if (display.vsync() || !display.present())
+        int actual_vsync{};
+        if (display.vsync() || !SDL_GetRenderVSync(display.renderer(), &actual_vsync) ||
+            actual_vsync != 0 || !display.present())
             return 2;
         const auto preferences = std::filesystem::current_path() / "test-startup-preferences";
         std::filesystem::create_directories(preferences);

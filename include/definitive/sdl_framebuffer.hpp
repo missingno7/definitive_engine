@@ -5,6 +5,7 @@
 #include "sdl_bitmap.hpp"
 #include "sdl_bitmap_overlay.hpp"
 #include "sdl_picture.hpp"
+#include <array>
 #include <cstring>
 #include <vector>
 
@@ -48,6 +49,41 @@ class FramePresenter {
     BitmapOverlay overlay_;
     std::vector<BitmapOverlay> stamps_;
 
+    bool clear_background(const FrameBounds& picture) const {
+        const auto* backend = SDL_GetRendererName(renderer_);
+        if (!backend || SDL_strcmp(backend, "software") != 0 ||
+            SDL_RenderViewportSet(renderer_) || SDL_RenderClipEnabled(renderer_))
+            return SDL_RenderClear(renderer_);
+
+        int width{}, height{};
+        float sx{}, sy{};
+        SDL_RendererLogicalPresentation logical{};
+        SDL_BlendMode blend{};
+        if (!SDL_GetCurrentRenderOutputSize(renderer_, &width, &height) ||
+            !SDL_GetRenderLogicalPresentation(renderer_, nullptr, nullptr, &logical) ||
+            logical != SDL_LOGICAL_PRESENTATION_DISABLED ||
+            !SDL_GetRenderScale(renderer_, &sx, &sy) || sx != 1 || sy != 1 ||
+            !SDL_GetRenderDrawBlendMode(renderer_, &blend) ||
+            (blend != SDL_BLENDMODE_NONE && blend != SDL_BLENDMODE_BLEND))
+            return SDL_RenderClear(renderer_);
+
+        const auto [x, y, w, h] = picture;
+        const auto right = x + w, bottom = y + h;
+        const auto out_w = float(width), out_h = float(height);
+        if (!(x >= 0 && y >= 0 && w > 0 && h > 0 && right <= out_w && bottom <= out_h) ||
+            std::floor(x) != x || std::floor(y) != y || std::floor(w) != w || std::floor(h) != h)
+            return SDL_RenderClear(renderer_);
+
+        const std::array margins{SDL_FRect{0, 0, out_w, y},
+            SDL_FRect{0, bottom, out_w, out_h - bottom},
+            SDL_FRect{0, y, x, h}, SDL_FRect{right, y, out_w - right, h}};
+        std::array<SDL_FRect, 4> nonempty;
+        int count = 0;
+        for (const auto& rect : margins)
+            if (rect.w > 0 && rect.h > 0) nonempty[count++] = rect;
+        return count == 0 || SDL_RenderFillRects(renderer_, nonempty.data(), count);
+    }
+
 public:
     FramePresenter(SDL_Renderer* renderer, FrameAlignment alignment, Diagnostics* stats = nullptr)
         : renderer_(renderer), alignment_(alignment), stats_(stats), picture_(renderer) {}
@@ -80,7 +116,7 @@ public:
         }
         const auto& r = projection.bounds;
         const SDL_FRect dst{r.x, r.y, r.w, r.h};
-        return SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255) && SDL_RenderClear(renderer_) &&
+        return SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255) && clear_background(r) &&
             SDL_RenderTexture(renderer_, picture_.get(), nullptr, &dst);
     }
 

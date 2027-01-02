@@ -10,8 +10,7 @@ inline bool fixed_display() {
     return driver && (std::string_view(driver) == "kmsdrm" || std::string_view(driver) == "android");
 }
 namespace detail {
-// Derived from pre2_definitive's screen_mode. A direct-display host has to
-// choose a mode explicitly or SDL may select the nearest small window size.
+// Choose a mode explicitly on direct displays to preserve the desktop size.
 inline void configure_display(SDL_Window* window) {
     if (!fixed_display() || std::string_view(SDL_GetCurrentVideoDriver()) != "kmsdrm")
         return;

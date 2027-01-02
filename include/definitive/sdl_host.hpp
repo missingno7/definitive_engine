@@ -106,10 +106,10 @@ public:
     void reset_present_waits() { waits_ = {}; }
     void set_vsync(bool on) {
         reset_present_waits();
-        vsync_ = SDL_SetRenderVSync(renderer(), on ? 1 : 0) && on;
         const char* driver = SDL_GetCurrentVideoDriver();
         if (driver && (SDL_strcmp(driver, "dummy") == 0 || SDL_strcmp(driver, "offscreen") == 0))
-            vsync_ = false;
+            on = false;
+        vsync_ = SDL_SetRenderVSync(renderer(), on ? 1 : 0) && on;
         if (!vsync_)
             SDL_ClearError();
         const char* backend = SDL_GetRendererName(renderer());
