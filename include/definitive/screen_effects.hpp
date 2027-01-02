@@ -48,22 +48,23 @@ void visit_screen(const ScreenSize& size, const Visit& visit) {
 } // namespace detail
 
 // Repeat each pixel, so that shapes can be finer than the art. Does nothing to a picture that is dense enough.
+// Keep `spare` between pictures, then a running effect allocates nothing.
 template<class Pixel>
-void enlarge_screen(std::vector<Pixel>& picture, ScreenSize& size, int density) {
+void enlarge_screen(std::vector<Pixel>& picture, ScreenSize& size, int density, std::vector<Pixel>& spare) {
     detail::check_screen(size, picture.size());
     const int times = density / size.density;
     if (times <= 1)
         return;
     const int from_columns = size.width * size.density, from_rows = size.height * size.density;
     const int columns = from_columns * times;
-    std::vector<Pixel> larger(std::size_t(columns) * from_rows * times);
+    spare.resize(std::size_t(columns) * from_rows * times);
     for (int y = 0; y < from_rows; ++y) {
-        const auto row = larger.begin() + std::ptrdiff_t(y) * times * columns;
+        const auto row = spare.begin() + std::ptrdiff_t(y) * times * columns;
         for (int x = 0; x < from_columns; ++x)
             std::fill_n(row + x * times, times, picture[std::size_t(y) * from_columns + x]);
         for (int copy = 1; copy < times; ++copy) std::copy_n(row, columns, row + std::ptrdiff_t(copy) * columns);
     }
-    picture = std::move(larger);
+    picture.swap(spare);
     size.density *= times;
 }
 

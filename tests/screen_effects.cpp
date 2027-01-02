@@ -35,8 +35,8 @@ int main() {
     // The same circle at every density: its area grows with the square, its edge is one pixel of the picture wide.
     for (const int density : {1, 2, 4, 8}) {
         ScreenSize size{64, 48};
-        std::vector<std::uint32_t> picture(size.pixels(), red);
-        enlarge_screen(picture, size, density);
+        std::vector<std::uint32_t> picture(size.pixels(), red), spare;
+        enlarge_screen(picture, size, density, spare);
         CHECK(size.density == density && picture.size() == size.pixels());
         mask_screen(std::span(picture), size, inside_circle(32, 24, 17.5), black);
         double area = 0;
@@ -63,8 +63,8 @@ int main() {
     // Art that is denser than asked stays.
     {
         ScreenSize size{2, 1, 4};
-        std::vector<std::uint32_t> picture(size.pixels(), red);
-        enlarge_screen(picture, size, 2);
+        std::vector<std::uint32_t> picture(size.pixels(), red), spare;
+        enlarge_screen(picture, size, 2, spare);
         CHECK(size.density == 4 && picture.size() == 32);
     }
     {
