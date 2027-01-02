@@ -27,7 +27,9 @@ TouchLayout::TouchLayout(std::span<const Anchor> controls, std::span<const float
     : area_{0, 0, 1, 1}, shapes_(shapes.begin(), shapes.end()), anchors_(controls.begin(), controls.end()),
       stock_anchors_(stock.empty() ? anchors_ : std::vector<Anchor>(stock.begin(), stock.end())),
       radii_(radii.begin(), radii.end()) {
-    if (controls.size() != radii.size() || stock_anchors_.size() != controls.size())
+    if (controls.size() != radii.size() || stock_anchors_.size() != controls.size() ||
+        (!shapes.empty() && shapes.size() != controls.size()) ||
+        std::ranges::any_of(radii, [](float radius) { return !std::isfinite(radius) || radius < 0; }))
         throw std::invalid_argument("invalid anchored controls");
     style_.opacity = std::clamp(opacity, 20, 100);
     stock_opacity_ = style_.opacity;
@@ -37,8 +39,9 @@ TouchLayout::TouchLayout(std::span<const Anchor> controls, std::span<const float
 
 touch::Circle TouchLayout::project_anchor(Anchor spot, float radius, Projection area) {
     const float unit = std::min(area.width, area.height);
+    const float scaled = spot.size ? std::min(radius * unit * spot.size / 100.f, .5f * unit) : 0.f;
     auto circle = touch::anchor({spot.x * unit / 1000.f, spot.y * unit / 1000.f,
-                                std::min(radius * unit * spot.size / 100.f, .5f * unit)},
+                                scaled},
                                 area.width, area.height, spot.right, spot.bottom);
     if (area.mirrored) circle.x = area.width - circle.x;
     return circle;
@@ -123,31 +126,33 @@ Box TouchLayout::screen(std::size_t index) const {
     return screens_.at(index);
 }
 void TouchLayout::update_screen() {
+    using Pixel = std::int64_t;
     std::vector<Box> wanted(size());
     std::vector<std::size_t> order;
     if (kept_) order.push_back(*kept_);
     for (std::size_t i = 0; i < size(); ++i) {
         const auto c = project_anchor(anchors()[i], radii_[i], anchor_projection());
-        const int d = std::clamp(int(std::lround(2 * c.radius)), 1, std::min(area_.w, area_.h));
-        wanted[i] = {area_.x + std::clamp(int(c.x) - d / 2, 0, area_.w - d),
-                     area_.y + std::clamp(int(c.y) - d / 2, 0, area_.h - d), d, d};
+        const auto d = int(std::clamp<Pixel>(std::llround(2 * c.radius), 1, std::min(area_.w, area_.h)));
+        const auto x = int(std::clamp<Pixel>(Pixel(c.x) - d / 2, 0, area_.w - d));
+        const auto y = int(std::clamp<Pixel>(Pixel(c.y) - d / 2, 0, area_.h - d));
+        wanted[i] = {area_.x + x, area_.y + y, d, d};
         if (!kept(i)) order.push_back(i);
     }
     screens_.assign(size(), {});
     for (const auto i : order) {
         const auto w = wanted[i];
-        std::vector<int> xs{w.x}, ys{w.y};
+        std::vector<Pixel> xs{w.x}, ys{w.y};
         for (const auto b : screens_) if (b.w) {
-            xs.insert(xs.end(), {b.x - w.w, b.x + b.w});
-            ys.insert(ys.end(), {b.y - w.h, b.y + b.h});
+            xs.insert(xs.end(), {Pixel(b.x) - w.w, Pixel(b.x) + b.w});
+            ys.insert(ys.end(), {Pixel(b.y) - w.h, Pixel(b.y) + b.h});
         }
         double distance = std::numeric_limits<double>::max();
-        for (int x : xs) for (int y : ys) {
+        for (auto x : xs) for (auto y : ys) {
             if (x < area_.x || y < area_.y || x > area_.x + area_.w - w.w || y > area_.y + area_.h - w.h)
                 continue;
             const double dx = double(x) - w.x, dy = double(y) - w.y, d = dx * dx + dy * dy;
             if (d >= distance) continue;
-            const Box candidate{x, y, w.w, w.h};
+            const Box candidate{int(x), int(y), w.w, w.h};
             bool occupied = false;
             for (std::size_t j = 0; j < screens_.size() && !occupied; ++j)
                 occupied = overlaps(candidate, shape(i), screens_[j], shape(j));
@@ -209,7 +214,7 @@ bool TouchLayout::screen_grab(std::uint64_t id, int x, int y) {
     if (!editing_ || capture_.active() || !i || !capture_.acquire(id))
         return false;
     const auto b = screen(*i);
-    drag_ = Drag{*i, x - b.x - b.w / 2, y - b.y - b.h / 2};
+    drag_ = Drag{*i, std::int64_t(x) - b.x - b.w / 2, std::int64_t(y) - b.y - b.h / 2};
     return true;
 }
 
@@ -217,7 +222,8 @@ void TouchLayout::screen_move(std::uint64_t id, int x, int y) {
     if (!drag_ || !capture_.owns(id)) return;
     auto active = std::make_unique<bool[]>(size());
     for (std::size_t i = 0; i < size(); ++i) active[i] = !hidden(i);
-    move_anchor(drag_->index, float(x - area_.x - drag_->dx), float(y - area_.y - drag_->dy),
+    move_anchor(drag_->index, float(std::int64_t(x) - area_.x - drag_->dx),
+                float(std::int64_t(y) - area_.y - drag_->dy),
                 anchor_projection(), {active.get(), size()});
 }
 
@@ -262,6 +268,8 @@ void TouchLayout::finish(bool apply) {
 }
 
 void TouchLayout::update_stock(std::span<const Anchor> stock) {
+    if (stock.size() != size())
+        throw std::invalid_argument("invalid stock controls");
     const bool draft_at_stock = editing_ && draft_anchors_ == stock_anchors_;
     stock_anchors_.assign(stock.begin(), stock.end());
     if (automatic_) anchors_ = stock_anchors_;

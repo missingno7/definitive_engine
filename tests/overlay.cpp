@@ -2,6 +2,7 @@
 #include <climits>
 #include <definitive/overlay.hpp>
 #include <definitive/touch_geometry.hpp>
+#include <definitive/touch_layout.hpp>
 #include <definitive/virtual_keys.hpp>
 #include <stdexcept>
 
@@ -18,6 +19,25 @@ int main() {
     check(def::box_distance_squared({INT_MAX, 0, INT_MAX, 1}, float(INT_MAX), 0) == 0);
     const std::array obstacles{def::touch::Circle{2, 2, 1}};
     check(!def::touch::slide({2, 2, 1}, obstacles, {}, 10, 10, 0));
+    const std::array<def::TouchLayout::Anchor, 2> anchors{};
+    const std::array radii{.25f, .25f};
+    try {
+        def::TouchLayout(anchors, radii, 70, {}, false, std::array{def::TouchShape::round});
+        check(false);
+    } catch (const std::invalid_argument&) {
+    }
+    def::TouchLayout controls(anchors, radii, 70);
+    try {
+        controls.update_stock(std::span(anchors).first(1));
+        check(false);
+    } catch (const std::invalid_argument&) {
+    }
+    controls.project({INT_MIN, INT_MIN, INT_MAX, INT_MAX});
+    controls.begin();
+    const auto target_box = controls.screen(0);
+    check(controls.screen_grab(1, target_box.x + target_box.w / 2, target_box.y + target_box.h / 2));
+    controls.screen_move(1, INT_MAX, INT_MAX);
+    check(controls.anchors().front().right && controls.anchors().front().bottom);
     def::VirtualKeyGrid password_keys(30, 10);
     check(password_keys.cell({100, 200, 320, 96}, 0, 2) == def::Box{100, 200, 30, 30});
     check(password_keys.cell({100, 200, 320, 96}, 29, 2) == def::Box{388, 264, 30, 30});

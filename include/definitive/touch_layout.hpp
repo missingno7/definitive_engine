@@ -76,7 +76,7 @@ private:
     void update_screen();
     struct Drag {
         std::size_t index;
-        int dx, dy;
+        std::int64_t dx, dy;
     };
     bool contains(std::size_t index, Box bounds, int x, int y) const;
     Projection anchor_projection() const { return {float(area_.w), float(area_.h), mirrored()}; }
