@@ -73,8 +73,6 @@ public:
     int row_height() const { return height_; }
     int row_stride() const { return height_; }
     Box row_bounds(int row) const;
-    Box tab_bounds(std::size_t tab) const { return tabs_.at(tab); }
-    Box close_bounds() const { return close_; }
     void layout(Box safe, MenuStyle style, std::optional<Box> output = {});
     std::vector<UiDraw> draw(std::string_view title, const MenuHints& hints = {}) const;
     Result command(MenuCommand command);

@@ -89,12 +89,12 @@ void test_triggers() {
     actions.event(removed(), 0);
     require(actions.held(Action::fire) && !actions.held(Action::upgrade), "unplug releases only that controller");
     actions.event(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 10999), 1);
-    require(!actions.held(Action::fire) && actions.released(Action::fire), "below the release threshold ends the last hold");
+    require(!actions.held(Action::fire), "below the release threshold ends the last hold");
     actions.event(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 22000), 1);
     SDL_Event focus{};
     focus.type = SDL_EVENT_WINDOW_FOCUS_LOST;
     actions.event(focus);
-    require(!actions.held(Action::upgrade) && actions.released(Action::upgrade), "focus loss releases held triggers");
+    require(!actions.held(Action::upgrade), "focus loss releases held triggers");
     actions.event(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 22000), 1);
     require(actions.held(Action::upgrade), "focus loss resets the threshold latch");
     actions.clear();
@@ -120,10 +120,10 @@ void test_sources_and_edges() {
     actions.event(button(SDL_EVENT_GAMEPAD_BUTTON_DOWN, SDL_GAMEPAD_BUTTON_SOUTH), 0);
     require(actions.held(Action::fire) && !actions.pressed(Action::fire), "second source does not retrigger");
     actions.event(key(SDL_EVENT_KEY_UP, SDL_SCANCODE_SPACE));
-    require(actions.held(Action::fire) && !actions.released(Action::fire),
+    require(actions.held(Action::fire),
             "first release preserves other source");
     actions.event(button(SDL_EVENT_GAMEPAD_BUTTON_UP, SDL_GAMEPAD_BUTTON_SOUTH), 0);
-    require(!actions.held(Action::fire) && actions.released(Action::fire), "last release emits release edge");
+    require(!actions.held(Action::fire), "last release clears the action");
 
     actions.consume();
     actions.event(key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_LCTRL));
@@ -133,10 +133,10 @@ void test_sources_and_edges() {
     actions.event(key(SDL_EVENT_KEY_UP, SDL_SCANCODE_LCTRL, true));
     require(actions.held(Action::fire), "repeated key-up is ignored");
     actions.event(key(SDL_EVENT_KEY_UP, SDL_SCANCODE_LCTRL));
-    require(actions.released(Action::fire), "alternate key releases its action");
+    require(!actions.held(Action::fire), "alternate key releases its action");
     const auto tap = actions.poll();
     const auto fire = std::size_t(Action::fire);
-    require(!tap.held[fire] && tap.pressed[fire] && !actions.released(Action::fire) &&
+    require(!tap.held[fire] && tap.pressed[fire] &&
             actions.poll().pressed.none(), "a tap between reads is delivered once");
 
     actions.consume();
@@ -146,13 +146,13 @@ void test_sources_and_edges() {
     require(actions.held(Action::right) && actions.pressed(Action::right), "axis engages above threshold");
     actions.consume();
     actions.event(axis(SDL_GAMEPAD_AXIS_LEFTX, -20000), 0);
-    require(actions.held(Action::left) && actions.released(Action::right) && actions.pressed(Action::left),
+    require(actions.held(Action::left) && !actions.held(Action::right) && actions.pressed(Action::left),
             "axis direction change releases old action and presses new one");
     actions.event(button(SDL_EVENT_GAMEPAD_BUTTON_DOWN, SDL_GAMEPAD_BUTTON_DPAD_LEFT), 1);
     actions.event(removed(), 0);
     require(actions.held(Action::left), "disconnecting one pad preserves another pad source");
     actions.event(button(SDL_EVENT_GAMEPAD_BUTTON_UP, SDL_GAMEPAD_BUTTON_DPAD_LEFT), 1);
-    require(actions.released(Action::left), "remaining pad release clears the action");
+    require(!actions.held(Action::left), "remaining pad release clears the action");
 
     actions.consume();
     actions.event(button(SDL_EVENT_GAMEPAD_BUTTON_DOWN, SDL_GAMEPAD_BUTTON_EAST), 0);
@@ -161,16 +161,15 @@ void test_sources_and_edges() {
             "two buttons on one pad map to one action");
     actions.consume();
     actions.event(button(SDL_EVENT_GAMEPAD_BUTTON_UP, SDL_GAMEPAD_BUTTON_EAST), 0);
-    require(actions.held(Action::upgrade) && !actions.released(Action::upgrade),
+    require(actions.held(Action::upgrade),
             "one bound button can release without dropping the other");
     actions.event(button(SDL_EVENT_GAMEPAD_BUTTON_UP, SDL_GAMEPAD_BUTTON_NORTH), 0);
-    require(!actions.held(Action::upgrade) && actions.released(Action::upgrade),
+    require(!actions.held(Action::upgrade),
             "last bound button release ends the action");
 
     actions.event(key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_P));
     actions.clear();
-    require(!actions.held(Action::pause) && !actions.pressed(Action::pause) &&
-                !actions.released(Action::pause),
+    require(!actions.held(Action::pause) && !actions.pressed(Action::pause),
             "focus clear resets held state and pending edges");
     actions.event(key(SDL_EVENT_KEY_UP, SDL_SCANCODE_P));
     require(!actions.held(Action::pause), "key-up after focus clear cannot create stale state");
@@ -236,10 +235,10 @@ void test_floating_stick() {
     actions.pointer({Phase::down, 2, 70, 20, true}, layout, controls, stick);
     require(actions.held(Action::fire), "button inside the activation region keeps priority over the stick");
     actions.pointer({Phase::up, 1, 100, 50, true}, layout, controls, stick);
-    require(!actions.stick_view().active && actions.held(Action::fire) && actions.released(Action::right),
+    require(!actions.stick_view().active && actions.held(Action::fire) && !actions.held(Action::right),
             "releasing one finger drops only its joystick");
     actions.pointer({Phase::cancel, 2, 70, 20, true}, layout, controls, stick);
-    require(actions.released(Action::fire), "cancel releases the second contact");
+    require(!actions.held(Action::fire), "cancel releases the second contact");
     actions.pointer({Phase::down, 3, 20, 50, false}, layout, controls, stick);
     require(actions.stick_view().active, "mouse and finger share floating-stick handling");
     actions.cancel_pointers();
@@ -275,12 +274,12 @@ void test_pointer_controls() {
     require(actions.held(Action::fire), "unowned finger cannot move captured control");
     actions.pointer({Phase::down, 7, fire.x + fire.w / 2, fire.y + fire.h / 2, false}, layout, controls);
     actions.pointer({Phase::cancel, 7, 0, 0, true}, layout, controls);
-    require(actions.held(Action::fire) && !actions.released(Action::fire),
+    require(actions.held(Action::fire),
             "separate pointer sources keep a shared action held");
     actions.pointer({Phase::cancel, 7, 0, 0, true}, layout, controls);
     require(actions.held(Action::fire), "cancel identifies mouse and finger separately");
     actions.pointer({Phase::up, 7, 0, 0, false}, layout, controls);
-    require(!actions.held(Action::fire) && actions.released(Action::fire),
+    require(!actions.held(Action::fire),
             "last pointer release clears button");
 
     actions.consume();

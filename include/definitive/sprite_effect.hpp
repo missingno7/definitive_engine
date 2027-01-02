@@ -7,7 +7,7 @@
 
 namespace def {
 // A discrete appearance for one draw. The game owns its cause and duration.
-// The numeric values preserve the existing Prehistorik 2 scene records.
+// These values are recorded in scene traces.
 enum class SpriteEffect : std::uint8_t { Black = 0, Normal = 1, Flash = 2 };
 
 // The lifetime is independent of both the classic pass and the actor's clip.

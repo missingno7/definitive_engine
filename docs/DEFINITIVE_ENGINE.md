@@ -618,7 +618,7 @@ and exceptional clipped flashes.
 - `Picture::upload_xrgb` accepts opaque packed words. Only CPU expansion requires an RGBA staging buffer. Serial zero forces upload. Texture loss, dimensions, density mode and filter changes invalidate reuse.
 - `sdl::FramePresenter` draws a borrowed `XrgbFrame` and an independent bitmap layer, leaving command UI, readback and swap to the client. Prehistorik 2 selects pixel-aligned bounds and Aladdin preserves fractional centering. The last successful projection maps normalized pointer coordinates back to logical pixels, including captured drags outside the image. Device reset discards both caches and the mapping.
 
-- `SettingsFile` reads text under a caller-set byte limit through a supplied decoder and reports loaded, missing, invalid and I/O results separately. The caller supplies encoding, defaults and migrations. A save writes and closes a sibling `.tmp` file before replacement. A failed write leaves the destination intact. On Vita and Switch the destination must be removed before rename. Replacement on those platforms is non-atomic and a failed rename or an interruption after removal can lose the old file. Saves have no power-loss durability guarantee.
+- `SettingsFile` reads text under a caller-set byte limit through a supplied decoder and reports loaded, missing, invalid and I/O results separately. The caller supplies encoding, defaults and migrations. A save writes and closes a file in a private staging directory beside the destination before replacement. A failed write leaves the destination intact. On Vita and Switch the destination must be removed before rename. Replacement on those platforms is non-atomic and a failed rename or an interruption after removal can lose the old file. Saves have no power-loss durability guarantee.
 
 Pre2 and Aladdin decode scalar settings and preserve unknown JSON members as raw text. Rayman's directory list is the only typed string array among these clients. Rayman can pass its 1 MiB ceiling to both `SettingsFile` and `parse_settings_json` and decode the array locally.
 
@@ -1323,7 +1323,7 @@ Treat input devices as independent capabilities. A tablet may have a keyboard, m
 | Responsibility | Owner |
 |---|---|
 | Detect screens, open controllers, route hot-plug events and translate window coordinates | Optional SDL adapter |
-| Merge held sources, track press and release edges, resolve bindings and capture pointers | Engine input helpers |
+| Merge held sources, latch presses, track digital gamepad transitions, resolve bindings and capture pointers | Engine input helpers |
 | Define actions, default bindings, supported gestures and which context consumes input | Game client |
 | Read actions or ordered key events at the original polling points, decide when to pause | Game rules and session |
 

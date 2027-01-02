@@ -120,7 +120,7 @@ template <class Action, std::size_t N, unsigned KeySlots = 2, unsigned PadSlots 
     touch::Stick touch_stick_;
     std::optional<Directions<Action>> touch_directions_;
     std::array<Contact, 16> contacts_{};
-    Mask first_, second_, held_, released_;
+    Mask first_, second_, held_;
     PressLatch<Mask> pressed_;
 
     void merge() {
@@ -138,7 +138,6 @@ template <class Action, std::size_t N, unsigned KeySlots = 2, unsigned PadSlots 
             if (directions.down) next.set(id(map.down));
         }
         pressed_.remember(next & ~held_);
-        released_ |= held_ & ~next;
         held_ = next;
     }
     static constexpr std::size_t id(Action a) { return static_cast<std::size_t>(a); }
@@ -191,15 +190,9 @@ public:
         held_.reset();
         consume();
     }
-    void consume() {
-        pressed_.clear();
-        released_.reset();
-    }
+    void consume() { pressed_.clear(); }
     struct Sample { Mask held, pressed; };
-    Sample poll() {
-        released_.reset();
-        return {held_, pressed_.take()};
-    }
+    Sample poll() { return {held_, pressed_.take()}; }
     void cancel_pointers() {
         contacts_ = {};
         touch_stick_.reset();
@@ -208,7 +201,6 @@ public:
     }
     bool held(Action a) const { return held_.test(id(a)); }
     bool pressed(Action a) const { return pressed_.pending().test(id(a)); }
-    bool released(Action a) const { return released_.test(id(a)); }
     ActionBinding binding(std::size_t i) const {
         auto binding = defaults_.at(i);
         binding.key = keys_[i][0];

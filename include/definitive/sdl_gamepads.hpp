@@ -247,7 +247,6 @@ public:
         return "?";
     }
     auto& controls(std::size_t i) { return pads_[i].controls; }
-    void clear_controls() { for (auto& pad : pads_) pad.controls = {}; }
     static constexpr std::size_t capacity() noexcept { return Capacity; }
 
     void clear() noexcept {

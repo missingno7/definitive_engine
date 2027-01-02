@@ -7,7 +7,6 @@
 namespace def {
 using ByteView = std::span<const std::uint8_t>;
 
-// Adapted from aladdin_definitive de27dac, src/core/bytes.cpp.
 inline ByteView checked_span(ByteView bytes, std::size_t offset, std::size_t size) {
     if (offset > bytes.size() || size > bytes.size() - offset)
         throw std::invalid_argument("truncated resource");
