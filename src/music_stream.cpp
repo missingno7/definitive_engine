@@ -193,7 +193,10 @@ std::array<std::int16_t, 2> MusicStream::pcm_at(std::uint64_t frame, bool repeat
 }
 
 Stereo MusicStream::sample(std::uint64_t frame, bool repeat, float fraction) {
-    const auto [left, right] = pcm_at(frame, repeat);
+    if (!state_) return {};
+    frame = resolve(frame, repeat);
+    if (frame == track().frames()) return {};
+    const auto [left, right] = pcm_at(frame);
     if (fraction == 0) return {left / 32768.f, right / 32768.f};
     const auto [next_left, next_right] = pcm_at(frame + 1, repeat);
     return {std::lerp(float(left), float(next_left), fraction) / 32768.f,

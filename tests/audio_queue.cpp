@@ -38,5 +38,17 @@ int main() {
     output.write(2, stereo, 2, 2, .001f, out, written, false, 1);
     if (!out.empty() || written.frames_out != 8 || written.silence_inserted != 2) return 11;
     if (!output.write(101, stereo, 2, 2, .001f, out, written) || written.clears != 1) return 12;
+
+    constexpr auto max = std::numeric_limits<std::size_t>::max();
+    def::AudioQueue large(max, max / 2, 1);
+    def::QueueStats large_stats;
+    large.plan(0, 0, true, large_stats);
+    if (large.plan(max, max, true, large_stats).drop != max) return 13;
+    def::AudioQueue oversized_target(max, max - 1, 0);
+    oversized_target.plan(0, 0, true, large_stats);
+    if (oversized_target.plan(max - 1, 1, false, large_stats).drop ||
+        oversized_target.plan(max, max, false, large_stats).drop != max ||
+        oversized_target.standby_budget(max / 2) != max)
+        return 14;
     return 0;
 }

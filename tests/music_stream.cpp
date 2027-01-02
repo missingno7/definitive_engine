@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iostream>
 #include <chrono>
+#include <limits>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -120,6 +121,11 @@ int main(int argc, char** argv) try {
 
     const auto once = def::open_music_file(path);
     def::MusicStream sequential(once);
+    constexpr auto last = std::numeric_limits<std::uint64_t>::max();
+    require(sequential.sample(last, false, .5f) == def::Stereo{}, "interpolation beyond the end read frame zero");
+    const auto wrapped = last % once.frames();
+    require(sequential.sample(last, true, .5f) == sequential.sample(wrapped, true, .5f),
+            "interpolation wrapped the input index instead of the track");
     std::vector<def::Stereo> scratch(4096);
     std::uint64_t total = 0;
     while (const auto n = sequential.read(scratch)) total += n;

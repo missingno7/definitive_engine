@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <stdexcept>
 
 namespace def {
 namespace detail {
@@ -19,6 +20,10 @@ template <class Read>
 float sample_sinc(double position, double advance, Read read) {
     constexpr int half = detail::sample_sinc_half, phases = detail::sample_sinc_phases;
     constexpr int taps = 2 * half;
+    // At either end of this interval adjacent doubles are at least 1024
+    // frames apart, which leaves room for the widest kernel.
+    if (!(std::abs(position) < 0x1p63) || !std::isfinite(advance))
+        throw std::invalid_argument("invalid sinc sample position or advance");
     const auto frame = static_cast<std::int64_t>(std::floor(position));
     if (advance <= 1) {
         const auto rows = detail::sample_sinc_rows();

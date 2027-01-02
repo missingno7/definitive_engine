@@ -15,6 +15,8 @@ bool AudioQueue::write(std::size_t queued, std::span<const float> pcm, int sourc
     const auto stride = static_cast<std::size_t>(source_channels);
     const auto lanes = static_cast<std::size_t>(output_channels);
     const auto count = pcm.size() / stride;
+    if (skipped > max_frames - count)
+        throw std::length_error("queued PCM interval too large");
     const auto peak = [stride](std::span<const float> frame) {
         float level = 0;
         for (const auto sample : frame.first(stride)) {
@@ -26,6 +28,9 @@ bool AudioQueue::write(std::size_t queued, std::span<const float> pcm, int sourc
     };
     const auto p = plan(queued, skipped + count,
                         previous_peak_ < silence && peak(pcm) < silence, stats);
+    if (p.pad > max_frames - skipped - count ||
+        (audible && p.pad + count > out.max_size() / lanes))
+        throw std::length_error("queued PCM output too large");
     if (audible) {
         out.reserve((p.pad + count) * lanes);
         out.resize(p.pad * lanes, 0.0f);

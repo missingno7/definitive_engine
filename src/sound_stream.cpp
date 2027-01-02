@@ -16,7 +16,8 @@ void limit_sound(std::span<float> pcm, float knee) {
 
 void mix_stereo_pcm(std::span<const std::int16_t> pcm, std::span<float> output,
                     std::span<const Speaker> layout, float gain) {
-    if (pcm.size() % 2 || layout.empty() || output.size() != pcm.size() / 2 * layout.size())
+    if (pcm.size() % 2 || layout.empty() || output.size() % layout.size() ||
+        output.size() / layout.size() != pcm.size() / 2)
         throw std::invalid_argument("mismatched stereo PCM and layout");
     const float scale = gain / 32768.f;
     if (layout.size() == 2 && layout[0] == Speaker::front_left && layout[1] == Speaker::front_right) {

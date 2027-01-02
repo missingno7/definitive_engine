@@ -1,7 +1,9 @@
 #include <definitive/pulse.hpp>
+#include <definitive/sample_sinc.hpp>
 #include <definitive/sample_voices.hpp>
 
 #include <iostream>
+#include <limits>
 #include <numbers>
 #include <string>
 
@@ -147,8 +149,15 @@ void voice_checks() {
           "finite loop continuation");
 }
 
-void settings_checks() {
-
+void sinc_limits() {
+    const auto read = [](std::int64_t) { return .25f; };
+    for (const auto position : {0x1p63, -0x1p63, std::numeric_limits<double>::quiet_NaN()}) {
+        try {
+            def::sample_sinc(position, 1, read);
+            throw std::runtime_error("sinc accepted an unrepresentable sample position");
+        } catch (const std::invalid_argument&) {
+        }
+    }
 }
 
 void exact_voice_checks() {
@@ -187,7 +196,7 @@ int main() try {
     stream_checks();
     voice_checks();
     exact_voice_checks();
-    settings_checks();
+    sinc_limits();
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

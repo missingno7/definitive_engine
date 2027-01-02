@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <stdexcept>
 #include <vector>
@@ -41,7 +42,9 @@ public:
     // A standby producer may skip synthesis only within this budget.
     // It still supplies the last frame for the next silence junction.
     std::size_t standby_budget(std::size_t queued) const {
-        return started_ && queued >= target_ / 2 && queued < 2 * target_ ? 2 * target_ - queued : 0;
+        if (!started_ || queued < target_ / 2) return 0;
+        if (queued >= target_) return target_ - std::min(target_, queued - target_);
+        return target_ + std::min(target_ - queued, max_frames - target_);
     }
 
     // One controller per producer. Mono fills all lanes, stereo uses the
@@ -72,10 +75,17 @@ public:
             if (!p.clear)
                 ++stats.underruns;
             p.pad = target_ - std::min(produced, target_);
-        } else if (p.queued + produced < target_ / 2 && quiet) {
-            p.pad = target_ - p.queued - produced;
-        } else if (p.queued + produced > 2 * target_) {
-            p.drop = p.queued + produced - target_;
+        } else {
+            // Compare the sums with their carry bits before subtracting a target.
+            const auto total = p.queued + produced;
+            const bool carry = total < p.queued;
+            const auto ceiling = target_ + target_;
+            const bool ceiling_carry = ceiling < target_;
+            const bool above_ceiling = carry != ceiling_carry ? carry : total > ceiling;
+            if (!carry && total < target_ / 2 && quiet)
+                p.pad = target_ - total;
+            else if (above_ceiling)
+                p.drop = carry && total >= target_ ? max_frames : total - target_;
         }
         return p;
     }
@@ -84,12 +94,15 @@ public:
     void commit(QueuePlan plan, std::size_t emitted, QueueStats& stats) {
         const double rate = static_cast<double>(rate_);
         const double weight = std::min(1.0, static_cast<double>(emitted) / (2.0 * rate));
-        average_ += weight * (static_cast<double>(plan.queued + emitted) - average_);
+        average_ += weight * (static_cast<double>(plan.queued) + static_cast<double>(emitted) - average_);
         const double error_ms = (average_ - static_cast<double>(target_)) * 1000.0 / rate;
         stats.trim = static_cast<int>(
             std::lround(std::clamp(error_ms * 20.0, -1.0 * max_trim_ppm, 1.0 * max_trim_ppm)));
         stats.trim_min = std::min(stats.trim_min, stats.trim);
         stats.trim_max = std::max(stats.trim_max, stats.trim);
     }
+
+private:
+    static constexpr auto max_frames = std::numeric_limits<std::size_t>::max();
 };
 } // namespace def
