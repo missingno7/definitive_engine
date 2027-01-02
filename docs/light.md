@@ -1,16 +1,13 @@
 # Light
 
-`light.hpp` computes 2D light for a game seen from the side, `sdl_light.hpp` lays it over the picture. A game
-does not need it, and its rules never know of it. Dangerous Dave is the example.
+[LightMap](../include/definitive/light.hpp) computes optional 2D light for a scene seen from the side. [sdl::Light](../include/definitive/sdl_light.hpp) lays it over the picture. Dangerous Dave shows it. Rules never know of light, and the comparison with the original picture runs without it.
 
-1. A pack gives lamps to its items (`light`) and a light to the room (`roomLight` of a layer). It can do so for the
-   original graphics, without any art of its own. Of several layers the topmost one that says something decides.
-   Without a room light the game skips everything below.
-2. For each picture the game collects its lamps with `pack_lamp`, from tiles, also some beside the view, and from
-   moving objects at their sampled places.
-3. `LightMap::spread` gets the view, the room, the lamps and a function that tells where walls are.
-4. The game draws its scene, lays `sdl::Light` over the field with a clip, and draws fire, shots and other things
-   that shine by themselves again after it. Bars and text come last and stay as they are.
+A pack gives lamps to its items and a light to the room. An item can declare `light` with a six-digit `rgb` value, logical `reach` from 1 to 256, `opacity` from 1 to 255 and `flicker` from 0 to 100. Opacity defaults to 80 and flicker to zero. Optional `x` and `y` offsets default to the logical center. A layer can declare the room color with six-digit `roomLight`. `shadowHeight` gives the client a logical height from 0 to 64 for a ground shadow.
 
-The grid has cells of 4 pixels of the game. Its cost does not depend on the size of the window or on the density
-of the art. The comparison with the original picture runs without light.
+**Light is apart from art.** A pack can light the original graphics without any art of its own. Of several layers the topmost one that says something decides, for each item on its own. A layer that only repaints a torch keeps the lamp below it, and a layer with lamps alone changes no picture. `"light": "none"` puts a lamp out. Read both with `pack_light` and `pack_room_light`. Without a room light the game skips the whole pass.
+
+1. For a lit picture collect lamps from tiles, including some beside the view, and moving objects at their sampled positions. `pack_lamp` converts each item lamp to world coordinates. Use a stable seed to stagger flicker across placements.
+2. Pass the world view, room color, lamps and a solid-cell query to `LightMap::spread`. The grid stays fixed in world coordinates, so moving the camera does not shift the light. The default cell size is four logical pixels. The light calculation uses the same grid at any output resolution or art density.
+3. Draw the scene, then apply light with a playfield clip. Draw emissive details over it and HUD or text afterward.
+
+The [pack guide](packs.md) covers authoring and layers. Changing light must leave collision, activation and the step clock alone.

@@ -4,7 +4,7 @@
 // The first 128 glyphs (code page 437 order) of the VGA BIOS 8x8 font, rows MSB-first.
 // Mechanically extracted from the `vgafont8` table of SeaBIOS vgasrc/vgafonts.c at commit
 // f93d9a49f7f1e6a90d1831fc415424d38681ea4e; SeaBIOS identifies the fonts of the
-// fntcol16.zip package as public domain (see docs/DEFINITIVE_ENGINE.md). No glyph comes from the game's files.
+// fntcol16.zip package as public domain (see NOTICE.txt). No glyph comes from the game's files.
 
 const def::Canvas8::Font def::font8 = {
     {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},  // 0x00

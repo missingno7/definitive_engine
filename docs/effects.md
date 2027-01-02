@@ -5,7 +5,9 @@ carries over what the effect **means**, and the engine draws it for the screen o
 density of the picture and between two steps of the game. This works with the original graphics. Replacement art
 follows by itself, without a version of its own for each light.
 
-Every game keeps its own transitions. The engine has no list of them, only three things to build them from:
+Every game keeps its own transitions. The engine has no list of them, only three things to build them from, in
+[screen_effects.hpp](../include/definitive/screen_effects.hpp), [palette.hpp](../include/definitive/palette.hpp) and
+[color_shift.hpp](../include/definitive/color_shift.hpp):
 
 | What changes | Parts | Examples |
 | --- | --- | --- |

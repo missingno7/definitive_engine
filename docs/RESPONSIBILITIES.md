@@ -9,13 +9,13 @@ A game is rules and content. Everything that goes out of it or comes into it is 
 | Rules | Records, movement, collisions, random numbers, event order, scores and connections between mechanisms | Presents the results the game publishes |
 | Time | How long a step is and what happens in it | Clock, pacing, catching up, sampling between steps |
 | What is seen | Publishes objects and layers each step: identity, pictures, place, parts, parents and owners, phase, order, effect and palette | Draws them, moves them smoothly, scales, crops, widens, replaces them from a pack |
-| Text | Publishes what is written: the string, its role, place, width, alignment, colour and how much of it is revealed | Draws it with the original font, or with a bitmap, TrueType or vector font of a pack |
+| Text | Publishes the string, role, placement, colour and reveal | Provides shared text drawing and pack glyph lookup. The faithful renderer keeps original glyph placement and draw order |
 | What is heard | Publishes each cue with its origin when it starts | Timing, voices, mixing, place, volume, device |
 | Input | Asks for its own actions | Keys, pads, touch, bindings, their editor, dead zones, held and pressed |
 | Menus | The original menus and their flow | The settings pages and their rows, drawn in the game's own menu if it has one, else as an overlay |
 | Settings and files | Its own fields and its original save format | Storage, limits, safe replacement, folders, import of the player's files |
 | Assets | Decodes the original once and declares every item by name | Pack lookup and export |
-| Devices | Nothing | Window, Android, packages, log, screenshots, diagnostics |
+| Devices | Declares the player files and platform options | Window, Android import, packaging, log, screenshots, diagnostics |
 
 ## Catalog boundary
 
@@ -42,9 +42,17 @@ Before a new game gets its own code for a thing, look for it in the engine and i
 2. For each item note who has it already. The engine has it: use it. Another game has it: consider moving it here, with both games as its first users. Nobody has it: write it in the game, and separate it so that it can move later.
 3. Similar is not the same. Two things are one part only if both games keep their original behaviour with it.
 
-## Special things a game keeps
+## Effects and optional light
 
-Some effects are part of one game's picture and stay there as a named layer or effect that it publishes: water and its tint in UGH!, the dark with fireflies in Rayman, joined tiles with XOR in Dangerous Dave, the iris in Prehistorik 2. When a second game needs the same effect, rule 2 applies.
+The game owns what an effect means, when it starts and how it advances.
+It publishes the effect, its shape or area, its colors and its phase at the
+original cut. Drawing full-screen effects is engine work under rules 2 and 4.
+Keep the faithful picture exact. [Full-screen effects](effects.md) has the parts.
+
+The owner approves [side-view light](light.md) as an optional engine part
+for one client, Dangerous Dave. Light uses the published scene and game-supplied
+wall information. It has no effect on the rules and is independent of the
+choice of art.
 
 Rules own gameplay work and its timing. An authored animation or a replacement
 timeline cannot decide when a move hits, a shot fires or a slot is freed.
