@@ -106,7 +106,9 @@ An item can specify `light` with logical offsets `x`, `y`, `reach` from 1 to
 256, six-digit `rgb`, `opacity` and optional `flicker` from 0 to 100. The
 client can submit it as a 2D light at the item's position. A layer can name
 the light of the room before it in `roomLight`, six digits as well. See
-[light](light.md). `shadowHeight`
+[light](light.md). Light is apart from art. A layer that changes only the picture of a
+torch keeps the lamp of the layer below, and a layer with lamps alone changes
+no picture. `"light": "none"` puts a lamp out. `shadowHeight`
 gives the client a logical height for a soft ground shadow. These fields can
 accompany the faithful image. The client decides when and where to draw them.
 
