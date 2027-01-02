@@ -1,5 +1,6 @@
 #pragma once
 #include "sdl_actions.hpp"
+#include "sdl_picture.hpp"
 #include "touch_layout.hpp"
 #include "setting_fields.hpp"
 #include "scaler.hpp"
@@ -60,6 +61,21 @@ inline std::string display_value(std::string value) {
 struct NoReservedInput {
     bool operator()(auto) const { return false; }
 };
+
+namespace detail {
+inline bool pause_shortcut(SDL_Scancode key) {
+    return key == SDL_SCANCODE_F10 || key == SDL_SCANCODE_AC_BACK;
+}
+
+inline bool fullscreen_shortcut(SDL_Scancode key, bool alt = false) {
+    return key == SDL_SCANCODE_F11 ||
+           (alt && (key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER));
+}
+
+inline bool default_menu_button(SDL_GamepadButton button, bool has_menu_action) {
+    return button == SDL_GAMEPAD_BUTTON_START && !has_menu_action;
+}
+} // namespace detail
 
 // The game reads live values. Persisted choices are recorded only on edits,
 // so a later save of another item cannot write a command-line override.
@@ -274,6 +290,21 @@ private:
     bool read_bindings(const JsonMember& entry, const auto& reserved) {
         const auto json = parse_settings_json(entry.raw_value);
         if (!json.warning.empty()) return false;
+        const bool has_menu_action = std::ranges::find(default_bindings_, menu_control, &ActionBinding::id)
+            != default_bindings_.end();
+        const bool has_fullscreen = !fixed_display() &&
+            std::ranges::find(items_, Standard::fullscreen, &MenuField<Values>::standard) != items_.end();
+        const auto reserved_key = [&](int key, SDL_Scancode baseline) {
+            if (key == baseline || key == SDL_SCANCODE_UNKNOWN) return false;
+            const auto code = SDL_Scancode(key);
+            return detail::pause_shortcut(code) || (has_fullscreen && detail::fullscreen_shortcut(code)) ||
+                   reserved(code);
+        };
+        const auto reserved_button = [&](int pad, SDL_GamepadButton baseline) {
+            if (pad == baseline || pad == SDL_GAMEPAD_BUTTON_INVALID) return false;
+            const auto button = SDL_GamepadButton(pad);
+            return detail::default_menu_button(button, has_menu_action) || reserved(button);
+        };
         auto rows = default_bindings_;
         for (auto& a : rows) {
             const auto* item = member(json, a.id);
@@ -287,10 +318,8 @@ private:
                 invalid(a.id);
                 continue;
             }
-            if ((key != a.key && key && reserved(SDL_Scancode(key))) ||
-                (key2 != a.alternate && key2 && reserved(SDL_Scancode(key2))) ||
-                (pad != a.button && pad >= 0 && reserved(SDL_GamepadButton(pad))) ||
-                (pad2 != a.alternate_button && pad2 >= 0 && reserved(SDL_GamepadButton(pad2)))) {
+            if (reserved_key(key, a.key) || reserved_key(key2, a.alternate) ||
+                reserved_button(pad, a.button) || reserved_button(pad2, a.alternate_button)) {
                 invalid(a.id);
                 continue;
             }

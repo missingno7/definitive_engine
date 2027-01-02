@@ -192,6 +192,32 @@ void release_and_save() {
     check(invalid(std::array{TouchControl{"settings", "Reserved"}}, "settings"));
     check(invalid(std::array{TouchControl{"large", "Large", false, 1.f}}, "large"));
 }
+void reserved_bindings_on_disk() {
+    const auto file = std::filesystem::current_path() / "system-menu-configuration" / "menu-shortcuts.json";
+    for (auto key : {SDL_SCANCODE_F10, SDL_SCANCODE_AC_BACK, SDL_SCANCODE_F11}) {
+        std::ofstream(file) << "{\"bindings\":{\"jump\":{\"key\":" << int(key) << "}}}";
+        Configuration<Values, Keys> config(file, {}, fields, defaults());
+        config.load();
+        check(config.bindings().binding(0).key == SDL_SCANCODE_SPACE && config.warnings().size() == 1);
+    }
+    Configuration<Values, Keys> no_fullscreen(file, {}, std::span{fields}.subspan(1), defaults());
+    no_fullscreen.load();
+    check(no_fullscreen.bindings().binding(0).key == SDL_SCANCODE_F11 && no_fullscreen.warnings().empty());
+
+    std::ofstream(file) << "{\"bindings\":{\"jump\":{\"pad\":" << int(SDL_GAMEPAD_BUTTON_START) << "}}}";
+    Configuration<Values, Keys> default_menu(file, {}, fields, defaults());
+    default_menu.load();
+    check(default_menu.bindings().binding(0).button == SDL_GAMEPAD_BUTTON_SOUTH &&
+          default_menu.warnings().size() == 1);
+    using TwoKeys = Actions<Action, 2>;
+    Configuration<Values, TwoKeys> custom_menu(file, {}, fields, TwoKeys(std::array{
+        defaults().binding(0), ActionBinding{"Menu", SDL_SCANCODE_M, SDL_SCANCODE_UNKNOWN,
+            SDL_GAMEPAD_BUTTON_BACK, SDL_GAMEPAD_BUTTON_INVALID, "menu"}}));
+    custom_menu.load();
+    check(custom_menu.bindings().binding(0).button == SDL_GAMEPAD_BUTTON_START &&
+          custom_menu.warnings().empty());
+    std::filesystem::remove(file);
+}
 void seven_phone_rows() {
     constexpr auto row = [](const char* id) {
         return MenuField<Values>{Standard::custom,
@@ -1163,6 +1189,7 @@ void thumb_sizes() {
 int main(int argc, char** argv) try {
     check(!review_regressions());
     release_and_save();
+    reserved_bindings_on_disk();
     seven_phone_rows();
     check(!reported_faults());
     run(0); run(1); run(3); run(-1);

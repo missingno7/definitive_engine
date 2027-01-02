@@ -1,4 +1,5 @@
 #include <SDL3/SDL_main.h>
+#include <definitive/clock.hpp>
 #include <definitive/sdl_audio_output.hpp>
 #include <definitive/sdl_host.hpp>
 #include <definitive/sdl_paths.hpp>
@@ -45,7 +46,8 @@ struct Game {
     Gamepads<> pads;
     Box output{}, safe{};
     PauseReasons inactive{};
-    std::uint64_t time_left{};
+    Clock clock{60};
+    Tick steps{};
     std::uint32_t noise = 1;
     unsigned noise_left{};
     float height{}, speed{};
@@ -55,7 +57,7 @@ struct Game {
         : settings(folder.empty() ? folder : folder / "settings.json", {}, items, Keys{std::array{ActionBinding{
               "Jump", SDL_SCANCODE_SPACE, SDL_SCANCODE_UNKNOWN,
               SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_INVALID, "jump"}}}, controls) {
-        settings.load([this](auto code) { return reserved_input(*this, code); });
+        settings.load();
         for (const auto& warning : settings.warnings()) SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "%s", warning.c_str());
         if (!fixed_display()) changed("fullscreen");
         changed("volume");
@@ -64,12 +66,6 @@ struct Game {
         sync_pause();
     }
 
-    static bool reserved(SDL_Scancode code) {
-        return code == SDL_SCANCODE_F10 || code == SDL_SCANCODE_F11 || code == SDL_SCANCODE_AC_BACK;
-    }
-    static bool reserved(SDL_GamepadButton button) {
-        return button == SDL_GAMEPAD_BUTTON_START;
-    }
     std::optional<std::string_view> available(std::string_view id) const {
         if (id == "volume" && !sound.available()) return "No audio device";
         return "";
@@ -164,12 +160,11 @@ struct Game {
         if (was_stopped != stopped()) cut_elapsed = true;
         if (std::exchange(cut_elapsed, false)) elapsed = 0;
         sync_pause();
-        constexpr std::uint64_t tick = 16'666'667;
         if (!stopped()) {
-            time_left += std::min<std::uint64_t>(elapsed, 100'000'000);
-            while (time_left >= tick) {
+            const auto target = clock.advance_ns(std::min<std::uint64_t>(elapsed, 100'000'000));
+            while (steps < target) {
                 step();
-                time_left -= tick;
+                ++steps;
             }
         }
         if (!visible()) return;

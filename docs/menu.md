@@ -69,12 +69,17 @@ on the next edit, on close and when Configuration is destroyed. The engine hides
 the row and leaves the hotkeys to the game on fixed displays. Hide game-specific
 window rows in `available` on those platforms.
 
-`Actions<Action, count, key_slots, pad_slots>` defaults to two slots for each
+`Actions<Action, count, key_slots, pad_slots>` takes an enum with dense values
+starting at zero. It defaults to two slots for each
 device. One slot removes the secondary column. Custom bindings can declare
 `key_slots` and `pad_slots` as constants. Supply optional host overloads
-`reserved(SDL_Scancode)` and `reserved(SDL_GamepadButton)` for capture. Pass the
+`reserved(SDL_Scancode)` and `reserved(SDL_GamepadButton)` for game-owned
+shortcuts in capture. Pass the
 same rule at load, for example `settings.load([this](auto code) {
 return reserved_input(*this, code); });`.
+`settings.load()` already protects F10 and Android Back, F11 for a declared
+Fullscreen field on a resizable display, and Start when there is no declared
+Menu action.
 
 Use `left_trigger_button` and `right_trigger_button` in the same binding slots as
 other pad buttons. Feed raw SDL axis events to `Actions::event(event, slot)`.
@@ -86,7 +91,13 @@ trigger. Games that already receive `PadControl` can match bindings with
 Call `layout(output, safe, pixels_per_mm, picture, font)` before pointer input and
 when the output, safe area or picture changes. The last three arguments are optional.
 Pass real SDL events to `event` before game input. Give it converted pointer
-positions if the window draws at a different scale. Supply the host's monotonic
+positions from `sdl::pointer(renderer, event)` when the window draws at a
+different scale. For game touch actions, pass unconsumed finger events to
+`Actions::pointer` with the configuration's layout and a route for each
+declared control in declaration order. The engine's extra Menu control has no
+game route. Sample `Actions::poll()` once per simulation step. It consumes the
+presses since the previous poll and leaves held actions active.
+Supply the host's monotonic
 SDL time to `repeat`. Implement `paused(bool)` for the audio and simulation cuts
 on any menu transition. Implement `release_controls()` to clear game-owned touch
 contacts and pending touch actions. The menu calls it when controls disappear,
@@ -124,4 +135,35 @@ restores automatic placement and removes the saved layout when the draft is kept
 Tab and shoulders select controls. Up and Down focus tools, including Cancel
 and Done. Enter or the pad's Activate button uses the focused tool.
 Pass `Overlay::font_metrics()` when laying out a menu painted by SDL_ttf.
+
+## A score and a name
+
+Put game records beside the settings file in the folder returned by
+`sdl::preferences`. Use `read_text_file(path, max_bytes)` and
+`write_text_file_atomic(path, text)` from `settings_file.hpp` for text records.
+Use the binary counterparts for an existing binary format. Check the returned
+status and keep parsing and validation in the game.
+
+`sdl_name_input.hpp` provides `sdl::NameInput`. Call `open(window, policy,
+starting, touch)` with a draft name and the permitted characters. Route SDL
+events and converted pointers to it ahead of the system menu while the dialog
+is active. The game applies each edit from `next()` to its draft and removes
+it with `consume()`. Accept and Cancel are edits too. The game decides when
+to commit the draft and calls `close()` when the dialog ends. Pass app pause
+and resume to `suspend(bool)`.
+
+Call `layout(safe, output_height, pixels_per_mm)` for the rectangle available
+above the keyboard. Use `field(renderer, box)` to position the native text
+input area. `visible()` refers to the fallback key grid. `draw` calls the
+game's painter with each key's bounds, label, and focus state when that grid
+is visible.
+
+## Audio and the simulation clock
+
+Link the SDL host with `def_overlay(target)` from `cmake/Overlay.cmake` and
+add `def_audio(target)` for audio output. `SoundOutput` accepts mixed PCM
+and manages the queue. Use `AudioOutput` when the game already owns queue
+control, or `SoundStream` to mix sources. Generate cues from game steps and
+use `Clock(rate)` with `advance_ns(elapsed)` for the step target. A paused
+step loop must exclude elapsed time spent in the menu.
 

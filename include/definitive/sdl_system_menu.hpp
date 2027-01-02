@@ -314,8 +314,7 @@ private:
         }
         if (!valid()) return false;
         const bool back = key == SDL_SCANCODE_AC_BACK;
-        const bool fullscreen_key = key == SDL_SCANCODE_F11 ||
-            ((key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER) && (e.mod & SDL_KMOD_ALT));
+        const bool fullscreen_key = detail::fullscreen_shortcut(key, e.mod & SDL_KMOD_ALT);
         const auto i = binding(menu_control);
         const bool alias = i != Bindings::count &&
             (bindings_.binding(i).key == key || bindings_.binding(i).alternate == key);
@@ -325,7 +324,7 @@ private:
             adjust("fullscreen", 1);
             return true;
         }
-        if (!paused() && key != SDL_SCANCODE_F10 && !back && !alias) return false;
+        if (!paused() && !detail::pause_shortcut(key) && !alias) return false;
         if (e.repeat && !keys_.test(key)) return false;
         keys_.set(key);
         if (e.repeat && captured_keys_.test(key)) return true;
@@ -628,7 +627,7 @@ private:
     bool menu_button(SDL_GamepadButton button) const {
         if (button == SDL_GAMEPAD_BUTTON_INVALID) return false;
         const auto i = binding(menu_control);
-        if (i == Bindings::count) return button == SDL_GAMEPAD_BUTTON_START;
+        if (i == Bindings::count) return detail::default_menu_button(button, false);
         const auto a = bindings_.binding(i);
         return button == a.button || button == a.alternate_button;
     }
@@ -640,9 +639,9 @@ private:
     void capture(SDL_Scancode key, SDL_GamepadButton pad) {
         const auto id = menu_.capture_id();
         const auto i = binding(id);
-        if (key == SDL_SCANCODE_ESCAPE || key == SDL_SCANCODE_AC_BACK || key == SDL_SCANCODE_F10 ||
+        if (key == SDL_SCANCODE_ESCAPE || detail::pause_shortcut(key) ||
             pad == (swapped_ ? SDL_GAMEPAD_BUTTON_SOUTH : SDL_GAMEPAD_BUTTON_EAST) ||
-            (binding(menu_control) == Bindings::count && pad == SDL_GAMEPAD_BUTTON_START) || i == Bindings::count) {
+            detail::default_menu_button(pad, binding(menu_control) != Bindings::count) || i == Bindings::count) {
             menu_.capture.cancel();
             return;
         }
