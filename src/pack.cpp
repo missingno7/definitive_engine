@@ -202,9 +202,12 @@ PackItem load_item(const PackItem& base, const Fields& fields, const fs::path& d
             }
             const auto extension = file.ends_with(".ogg") ? ".ogg" : ".wav";
             item.sound = open_music_file(local_file(dir, file, extension, UINT32_MAX), loop);
+            if (bool(item.sound.data_offset) == file.ends_with(".ogg"))
+                throw std::runtime_error("music file extension does not match its format");
         } else {
             auto wave = open_music_file(local_file(dir, file, ".wav"));
-            if (wave.channels != 1 || wave.frames() > std::uint64_t(wave.rate) * 60 || fields.find("loopStart"))
+            if (!wave.data_offset || wave.channels != 1 ||
+                wave.frames() > std::uint64_t(wave.rate) * 60 || fields.find("loopStart"))
                 throw std::runtime_error("expected a mono effect no longer than one minute without a loop point");
             MusicStream stream(wave);
             item.sound = {wave.rate, {}};
@@ -335,7 +338,7 @@ void load_variants(PackItem& item, const Fields& fields, const TileGroups& group
         const auto file = local_file(dir, std::string(rule.require("file", JsonKind::string)), ".png");
         const auto valid_size = [&](int width, int height) {
             const int scale = width / item.width;
-            return scale >= 1 && scale <= 8 && width == item.width * scale && height == item.height * scale;
+            return scale >= 1 && scale <= 8 && width == item.width * scale && height == std::int64_t(item.height) * scale;
         };
         const auto cached = images.find(file);
         if (cached != images.end()) {
@@ -477,6 +480,8 @@ PackGlow load_glow(const PackItem& item, const Fields& fields) {
 }
 
 std::optional<PackLight> load_light(const PackItem& item, const Fields& fields) {
+    if (audible(item.kind) || item.kind == PackKind::layer)
+        throw std::runtime_error("light requires an image, animation, tile or glyph");
     if (fields.find("light")->kind == JsonKind::string) {
         if (fields.require("light", JsonKind::string) != "none")
             throw std::runtime_error("invalid light");
@@ -486,7 +491,7 @@ std::optional<PackLight> load_light(const PackItem& item, const Fields& fields) 
     const int x = spec.number("x", item.width / 2), y = spec.number("y", item.height / 2);
     const int reach = spec.number("reach"), opacity = spec.number("opacity", 80), flicker = spec.number("flicker");
     const auto color = load_rgb(spec.require("rgb", JsonKind::string), std::uint8_t(opacity));
-    if (audible(item.kind) || item.kind == PackKind::layer || x < 0 || x > item.width || y < 0 || y > item.height || reach < 1 || reach > 256 ||
+    if (x < 0 || x > item.width || y < 0 || y > item.height || reach < 1 || reach > 256 ||
         opacity < 1 || opacity > 255 || flicker < 0 || flicker > 100)
         throw std::runtime_error("invalid light");
     return PackLight{x, y, reach, flicker, color};
@@ -595,12 +600,22 @@ static PackLayer read_manifest(const PackCatalog& base, std::string_view raw, co
             const bool glow = fields.find("glow") != nullptr;
             const bool light = fields.find("light") != nullptr;
             const auto* room = fields.find("roomLight");
+            if (room && original->kind != PackKind::layer)
+                throw std::runtime_error("only a layer has a room light");
+            const auto lamp = light ? load_light(*original, fields) : std::nullopt;
+            const auto ambient = room ? std::optional(load_rgb(fields.require("roomLight", JsonKind::string))) : std::nullopt;
             const int height = fields.number("shadowHeight");
             if (height < 0 || height > 64 || (height && audible(original->kind)))
                 throw std::runtime_error("invalid shadow height");
             const bool slot = art_slot(original->kind) && original->frames.empty();
             const auto* file = fields.find("file");
-            auto item = !file && (slot || variants || glow || light || room || height) ? *original
+            if ((light || room) && !file && !variants && !glow && !height) {
+                if (light) layer.lights.emplace(original->binding, lamp);
+                if (ambient) layer.room_lights.emplace(original->binding, *ambient);
+                layer.checks.push_back({field.key, PackStatus::replaced, {}});
+                continue;
+            }
+            auto item = !file && (slot || variants || glow || height) ? *original
                         : load_item(*original, fields, dir, read_image, pixels);
             std::optional<PackMusicCapture> captured;
             if (original->capture_music && (check_original_media || layer.contains_original_art) &&
@@ -618,16 +633,6 @@ static PackLayer read_manifest(const PackCatalog& base, std::string_view raw, co
             if (glow)
                 item.glow = load_glow(item, fields);
             item.shadow_height = height;
-            if (room && item.kind != PackKind::layer)
-                throw std::runtime_error("only a layer has a room light");
-            if (light)
-                layer.lights[item.binding] = load_light(item, fields);
-            if (room)
-                layer.room_lights[item.binding] = load_rgb(fields.require("roomLight", JsonKind::string));
-            if ((light || room) && !file && !variants && !glow && !height) {
-                layer.checks.push_back({field.key, PackStatus::replaced, {}});
-                continue;
-            }
             const bool painted = file && !audible(item.kind) && item.frames.front()->indices().empty();
             const auto detail = painted ? item.live_colors : std::string();
             const bool faithful = identical && !variants && !glow && !height;
@@ -638,6 +643,8 @@ static PackLayer read_manifest(const PackCatalog& base, std::string_view raw, co
                     item.frames.clear();
                 layer.replacements.emplace(item.binding, std::move(item));
             }
+            if (light) layer.lights.emplace(original->binding, lamp);
+            if (ambient) layer.room_lights.emplace(original->binding, *ambient);
             layer.checks.push_back({field.key, faithful ? PackStatus::identical : PackStatus::replaced,
                                     detail, original_pixels && file});
         } catch (const std::exception& e) {

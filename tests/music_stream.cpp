@@ -107,6 +107,15 @@ int main(int argc, char** argv) try {
     require(item && item->sound.rate == 48000 && item->sound.channels == 2, "wrong pack music format");
     const auto& track = item->sound;
     require(track.frames() == frames && track.pcm.capacity() == 0, "music was loaded into memory");
+    const auto mislabeled = dir / "mislabeled.ogg";
+    wave(mislabeled, 4);
+    require(def::open_music_file(mislabeled).frames() == 4, "direct music open did not recognize the signature");
+    std::ofstream(dir / "pack.json") << R"({"version":1,"game":"music-stream-check","items":{
+        "music/test":{"kind":"music","file":"mislabeled.ogg"}}})";
+    const auto mismatch = def::load_pack(base, dir, {});
+    require(mismatch.checks.front().status == def::PackStatus::invalid && mismatch.replacements.empty(),
+            "pack accepted WAV under an Ogg media path");
+    std::filesystem::remove(mislabeled);
     def::MusicStream stream(track);
     auto memory = [] {
         def::PackSound memory_track(48000, {25, 50});

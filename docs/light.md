@@ -2,7 +2,7 @@
 
 [LightMap](../include/definitive/light.hpp) computes optional 2D light for a scene seen from the side. [sdl::Light](../include/definitive/sdl_light.hpp) lays it over the picture. Dangerous Dave shows it. Rules never know of light, and the comparison with the original picture runs without it.
 
-A pack gives lamps to its items and a light to the room. An item can declare `light` with a six-digit `rgb` value, logical `reach` from 1 to 256, `opacity` from 1 to 255 and `flicker` from 0 to 100. Opacity defaults to 80 and flicker to zero. Optional `x` and `y` offsets default to the logical center. A layer can declare the room color with six-digit `roomLight`. `shadowHeight` gives the client a logical height from 0 to 64 for a ground shadow.
+A pack gives lamps to its items and a light to the room. An image, animation, tile or glyph can declare `light` with a six-digit `rgb` value, logical `reach` from 1 to 256, `opacity` from 1 to 255 and `flicker` from 0 to 100. Opacity defaults to 80 and flicker to zero. Optional `x` and `y` offsets default to the logical center. A layer can declare the room color with six-digit `roomLight`. `shadowHeight` gives the client a logical height from 0 to 64 for a ground shadow.
 
 **Light is apart from art.** A pack can light the original graphics without any art of its own. Of several layers the topmost one that says something decides, for each item on its own. A layer that only repaints a torch keeps the lamp below it, and a layer with lamps alone changes no picture. `"light": "none"` puts a lamp out. Read both with `pack_light` and `pack_room_light`. Without a room light the game skips the whole pass.
 

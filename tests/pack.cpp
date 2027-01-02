@@ -153,6 +153,12 @@ int main() try {
         }
         const auto wrong = load(R"("roomLight":"20406")", R"("roomLight":"204060")");
         CHECK(!def::pack_room_light(wrong, room) && !def::pack_room_light(wrong, torch));
+        const auto invalid_lights = load(R"("light":"none","roomLight":"204060")",
+                                         R"("file":"missing.png","light":"none")");
+        CHECK(invalid_lights.front().lights.empty() && invalid_lights.front().room_lights.empty());
+        CHECK(std::count_if(invalid_lights.front().checks.begin(), invalid_lights.front().checks.end(),
+                            [](const auto& entry) { return entry.status == def::PackStatus::invalid; }) == 2);
+        CHECK(def::pack_light(stack(lamps, invalid_lights), torch)->reach == 200);
     }
 
     auto terrain = layer;
