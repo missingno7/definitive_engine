@@ -1,4 +1,5 @@
 #include <definitive/sdl_audio_output.hpp>
+#include <definitive/sdl_host.hpp>
 
 #include <SDL3/SDL.h>
 
@@ -11,7 +12,7 @@
 #include <vector>
 
 int main() {
-    if (!SDL_Init(SDL_INIT_AUDIO)) {
+    if (!SDL_Init(SDL_INIT_AUDIO | SDL_INIT_EVENTS)) {
         std::cerr << SDL_GetError() << '\n';
         return 1;
     }
@@ -113,6 +114,30 @@ int main() {
         if (!first || !second || stats.pushes != 2 * count ||
             stats.pushed_frames != 4 * count || output.queued_frames() != 4 * count)
             return 24;
+    }
+    {
+        def::sdl::SoundOutput sound({{48000, 2}, 1200, 480});
+        def::sdl::Lifecycle life(sound);
+        std::array<def::Stereo, 480> pcm{};
+        bool sent = false;
+        std::thread watch([&] {
+            SDL_Event e{};
+            e.type = SDL_EVENT_WILL_ENTER_BACKGROUND;
+            sent = SDL_PushEvent(&e);
+        });
+        const bool pushed = sound.push(pcm);
+        watch.join();
+        if (!pushed || !sent || !life.suspended() || sound.queued_frames() != 0)
+            return 25;
+        const auto suspended = sound.stats().pushes;
+        if (!sound.push(pcm) || sound.stats().pushes != suspended || !sound.pause(true))
+            return 26;
+        SDL_Event e{};
+        e.type = SDL_EVENT_DID_ENTER_FOREGROUND;
+        if (!SDL_PushEvent(&e) || life.suspended() || !sound.push(pcm) ||
+            sound.stats().pushes != suspended || !sound.pause(false) ||
+            !sound.push(pcm) || sound.stats().pushes != suspended + 1)
+            return 27;
     }
     SDL_Quit();
     std::cout << "SDL PCM queue ok\n";

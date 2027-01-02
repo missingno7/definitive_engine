@@ -20,6 +20,7 @@ struct AudioOutput::Impl {
     mutable bool previously_empty = false;
     bool app_paused = false;
     bool lifecycle_suspended = false;
+    std::mutex device_mutex;
     mutable std::mutex mutex;
     std::vector<float> scratch;
 
@@ -216,7 +217,7 @@ bool AudioOutput::Impl::clear() {
 }
 
 bool AudioOutput::pause(bool paused) {
-    std::scoped_lock lock(impl_->mutex);
+    std::scoped_lock lock(impl_->device_mutex);
     return impl_->pause(paused);
 }
 
@@ -235,7 +236,7 @@ bool AudioOutput::Impl::pause(bool paused) {
 void AudioOutput::suspend(bool suspended) {
     if (!impl_->stream)
         return;
-    std::scoped_lock lock(impl_->mutex);
+    std::scoped_lock lock(impl_->device_mutex);
     impl_->lifecycle_suspended = suspended;
     if (suspended || impl_->app_paused)
         SDL_PauseAudioStreamDevice(impl_->stream);
@@ -244,16 +245,19 @@ void AudioOutput::suspend(bool suspended) {
 }
 
 bool AudioOutput::update(bool audible, bool mute, std::size_t prefill_frames) {
-    std::scoped_lock lock(impl_->mutex);
+    std::scoped_lock lock(impl_->device_mutex);
     if (!impl_->stream)
         return false;
     if (!audible || mute) {
-        if (mute && impl_->depth().value_or(0) != 0)
-            impl_->clear();
+        if (mute) {
+            std::scoped_lock queue_lock(impl_->mutex);
+            if (impl_->depth().value_or(0) != 0)
+                impl_->clear();
+        }
         impl_->pause(true);
         return false;
     }
-    if (impl_->app_paused && impl_->depth().value_or(0) >= prefill_frames) {
+    if (impl_->app_paused && try_queued_frames().value_or(0) >= prefill_frames) {
         impl_->pause(false);
     }
     return !impl_->app_paused;
@@ -314,6 +318,8 @@ bool SoundOutput::push(std::span<const Stereo> pcm) {
     if (channels() != 2)
         return false;
     std::scoped_lock lock(mutex_);
+    if (paused_ || suspended_ || pcm.empty())
+        return true;
     // Copy through SDL's float-input contract. Stereo still exposes named lanes.
     queued_stereo_.resize(pcm.size() * 2);
     for (std::size_t i = 0; i < pcm.size(); ++i) {
@@ -335,21 +341,31 @@ bool SoundOutput::reset_locked() {
 }
 
 bool SoundOutput::pause(bool paused) {
+    std::scoped_lock device_lock(device_mutex_);
+    {
+        std::scoped_lock lock(mutex_);
+        if (paused == paused_)
+            return true;
+        // Close admission before pausing and open it only after resuming.
+        if (paused) paused_ = true;
+    }
+    const bool changed = !available() || output_.pause(paused);
     std::scoped_lock lock(mutex_);
-    if (paused == paused_)
-        return true;
-    if (available() && !output_.pause(paused))
-        return false;
-    paused_ = paused;
-    return !paused || reset_locked();
+    paused_ = changed ? paused : !paused;
+    return changed && (!paused || reset_locked());
 }
 
 void SoundOutput::suspend(bool suspended) {
-    std::scoped_lock lock(mutex_);
-    if (suspended == suspended_)
-        return;
-    suspended_ = suspended;
+    std::scoped_lock device_lock(device_mutex_);
+    {
+        std::scoped_lock lock(mutex_);
+        if (suspended == suspended_)
+            return;
+        if (suspended) suspended_ = true;
+    }
     output_.suspend(suspended);
+    std::scoped_lock lock(mutex_);
+    suspended_ = suspended;
     if (suspended)
         reset_locked();
 }

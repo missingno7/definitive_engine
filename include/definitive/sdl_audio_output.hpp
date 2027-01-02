@@ -103,6 +103,8 @@ private:
     bool push_locked(std::span<const float> pcm);
     bool reset_locked();
 
+    // Serialize device transitions separately from the PCM queue.
+    std::mutex device_mutex_;
     std::mutex mutex_;
     AudioOutput output_;
     AudioQueue queue_;
