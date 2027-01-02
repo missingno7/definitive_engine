@@ -18,6 +18,10 @@ struct Box {
     bool operator==(const Box&) const = default;
 };
 
+// Squared distance to a closed rectangle. For inclusive pixel indices, use
+// the distance between the first and last pixel as each extent.
+float box_distance_squared(Box box, float x, float y);
+
 // Measure in layout pixels with the font the painter will use. The default is
 // the engine's fixed-cell bitmap font.
 struct UiFont {

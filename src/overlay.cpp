@@ -18,6 +18,12 @@ bool Box::contains(int px, int py) const {
     return x <= px && px < right(*this) && y <= py && py < bottom(*this);
 }
 
+float box_distance_squared(Box box, float x, float y) {
+    const auto dx = std::max({float(box.x) - x, 0.f, x - float(right(box))});
+    const auto dy = std::max({float(box.y) - y, 0.f, y - float(bottom(box))});
+    return dx * dx + dy * dy;
+}
+
 Box fit(Box out, int w, int h) {
     validate_dimensions(out, w, h);
     int width = int(std::min<Wide>(out.w, (Wide(out.h) * w + h / 2) / h));
