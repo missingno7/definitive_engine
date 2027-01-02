@@ -95,7 +95,7 @@ public:
         if (!active() || paused_ == paused) return;
         paused_ = paused;
         if (paused) {
-            restart_text_ = text_started_;
+            restart_text_ = SDL_TextInputActive(window_);
             axis_x_ = axis_y_ = 0;
             stop();
         } else if (restart_text_) {
@@ -266,12 +266,11 @@ private:
         SDL_SetBooleanProperty(properties, SDL_PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, false);
         SDL_SetNumberProperty(properties, SDL_PROP_TEXTINPUT_CAPITALIZATION_NUMBER,
                               policy_.capitals ? SDL_CAPITALIZE_LETTERS : SDL_CAPITALIZE_NONE);
-        text_started_ = SDL_StartTextInputWithProperties(window_, properties);
+        SDL_StartTextInputWithProperties(window_, properties);
         SDL_DestroyProperties(properties);
     }
     void stop() {
         SDL_StopTextInput(window_);
-        text_started_ = false;
         SDL_ResetHint("DEF_NAME_INPUT");
     }
     void use_grid() {
@@ -309,7 +308,7 @@ private:
     std::deque<NameEdit> pending_;
     std::size_t count_{};
     int axis_x_{}, axis_y_{};
-    bool paused_{}, lowercase_{}, fallback_{}, system_{}, text_started_{}, restart_text_{};
+    bool paused_{}, lowercase_{}, fallback_{}, system_{}, restart_text_{};
 };
 
 } // namespace def::sdl

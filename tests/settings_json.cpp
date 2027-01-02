@@ -1,5 +1,6 @@
 #include <definitive/settings_json.hpp>
 #include <definitive/setting_fields.hpp>
+#include <definitive/utf8.hpp>
 
 #include <limits>
 #include <stdexcept>
@@ -13,6 +14,12 @@ void check(bool condition, const char* message) {
 
 int main() {
     using namespace def;
+    std::string utf8;
+    for (char32_t cp : {0x7f, 0x80, 0x7ff, 0x800, 0xd7ff, 0xd800, 0xdfff, 0xe000, 0x10000, 0x10ffff, 0x110000})
+        append_utf8(utf8, cp);
+    check(utf8 == "\x7f\xc2\x80\xdf\xbf\xe0\xa0\x80\xed\x9f\xbf\xef\xbf\xbd\xef\xbf\xbd"
+                  "\xee\x80\x80\xf0\x90\x80\x80\xf4\x8f\xbf\xbf\xef\xbf\xbd",
+          "UTF-8 scalar boundaries and replacement of invalid code points");
     const auto parsed = parse_settings_json(R"({"extra":0,"binding":"North","\u0065xtra": {"x" : [true,null,-1.25e+2]},
         "label":"\uD83D\uDE00\t"})");
     check(parsed.warning.empty() && parsed.members.size() == 4, "ordered object members");
