@@ -65,20 +65,28 @@ struct ArtPlace {
 template <class Put>
 void place_art(int picture_width, int picture_height, const ArtPlace& at, int image_width, int image_height, Put put) {
     if (at.art_width <= 0 || at.art_height <= 0 || image_width <= 0 || image_height <= 0) return;
-    const int left = std::max({0, -at.x, -at.from_x}), top = std::max({0, -at.y, -at.from_y});
-    const int right = std::min({at.width, picture_width - at.x, at.art_width - at.from_x});
-    const int bottom = std::min({at.height, picture_height - at.y, at.art_height - at.from_y});
+    using Wide = std::int64_t;
+    const auto left = std::max<Wide>({0, -Wide(at.x), -Wide(at.from_x)});
+    const auto top = std::max<Wide>({0, -Wide(at.y), -Wide(at.from_y)});
+    const auto right = std::min<Wide>({at.width, Wide(picture_width) - at.x, Wide(at.art_width) - at.from_x});
+    const auto bottom = std::min<Wide>({at.height, Wide(picture_height) - at.y, Wide(at.art_height) - at.from_y});
     if (left >= right || top >= bottom) return;
     // The middle of a pixel, in halves of one.
-    const std::int64_t step = 2 * std::int64_t(image_width), whole = 2 * std::int64_t(at.art_width);
-    const std::int64_t start = (2 * std::int64_t(at.from_x + left) + 1) * image_width;
-    for (int j = top; j < bottom; ++j) {
-        const int row = int((2 * std::int64_t(at.from_y + j) + 1) * image_height / (2 * std::int64_t(at.art_height)));
+    const Wide step = 2 * Wide(image_width), whole = 2 * Wide(at.art_width);
+    const Wide start = (2 * (at.from_x + left) + 1) * image_width;
+    const auto columns = step / whole, fraction = step % whole;
+    for (auto j = top; j < bottom; ++j) {
+        const int row = int((2 * (at.from_y + j) + 1) * image_height / (2 * Wide(at.art_height)));
         auto offset = std::size_t(at.y + j) * std::size_t(picture_width) + std::size_t(at.x + left);
-        int column = int(start / whole);
-        for (std::int64_t rest = start % whole, i = left; i < right; ++i, ++offset) {
-            put(offset, at.mirror ? image_width - 1 - column : column, row);
-            for (rest += step; rest >= whole; rest -= whole) ++column;
+        auto column = start / whole;
+        for (auto rest = start % whole, i = left; i < right; ++i, ++offset) {
+            put(offset, at.mirror ? image_width - 1 - int(column) : int(column), row);
+            column += columns;
+            rest += fraction;
+            if (rest >= whole) {
+                ++column;
+                rest -= whole;
+            }
         }
     }
 }

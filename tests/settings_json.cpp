@@ -1,6 +1,7 @@
 #include <definitive/settings_json.hpp>
 #include <definitive/setting_fields.hpp>
 
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -57,4 +58,10 @@ int main() {
     check(parse_setting_number("-1.25e+2", number) && number == -125, "number conversion");
     for (auto text : {"", " 1", "+1", "1x", "1e9999", "nan"})
         check(!parse_setting_number(text, number), "invalid settings number");
+    constexpr int low = std::numeric_limits<int>::min(), high = std::numeric_limits<int>::max();
+    const SettingNumber integer{SettingNumber::integer, low, high, 3};
+    check(integer.next(low, 1) == low + 2 && integer.next(high, 1) == low &&
+          integer.next(low, -1) == high && integer.next(-5, 1) == -3,
+          "integer stops wrap and round at signed limits");
+    check(SettingNumber::choices_of({}).next(0, 1) == 0, "empty choice is inert");
 }

@@ -1,5 +1,6 @@
 #include <definitive/catalog.hpp>
 #include <definitive/palette.hpp>
+#include <limits>
 
 using namespace def;
 
@@ -18,6 +19,17 @@ int main() {
     place_art(4, 4, {0, 0, 4, 4, 4, 4}, *sprite.image, [&](std::size_t at, Color color, int i) { placed[at] = color; index[at] = i; });
     if (index != std::array{0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 1, 1, 2, 2} || placed[8] != original[1] || placed[15] != original[2])
         return 9;
+    constexpr int low = std::numeric_limits<int>::min(), high = std::numeric_limits<int>::max();
+    int calls = 0;
+    place_art(1, 1, {low, 0, high, 1, high, 1}, 1, 1, [&](auto, int, int) { ++calls; });
+    place_art(1, 1, {0, 0, 1, 1, 1, 1}, high, high, [&](auto offset, int x, int y) {
+        if (offset == 0 && x == high / 2 && y == high / 2) ++calls;
+    });
+    if (calls != 1) return 11;
+    std::array<int, 4> downsampled{};
+    place_art(4, 1, {0, 0, 4, 1, 4, 1, 0, 0, true}, 11, 1,
+              [&](auto offset, int x, int) { downsampled[offset] = x; });
+    if (downsampled != std::array{9, 6, 4, 1}) return 12;
     if (over({200, 100, 0, 51}, {0, 0, 100}) != Color{40, 20, 80} || over({1, 2, 3, 40}, {9, 9, 9, 0}) != Color{1, 2, 3, 40})
         return 10;
     std::array<Color, 3> live{{{90, 90, 90}, {10, 20, 30}, {30, 20, 10}}};

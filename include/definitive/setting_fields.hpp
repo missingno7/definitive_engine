@@ -4,9 +4,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <type_traits>
 
 namespace def {
@@ -59,9 +61,18 @@ struct SettingNumber {
             const auto it = std::ranges::lower_bound(stops, value);
             return it == stops.begin() ? stops.back() : it[-1];
         }
-        if (kind == choice) return (value + (direction > 0 ? 1 : -1) + max + 1) % (max + 1);
-        const auto candidate = direction > 0 ? int(std::floor(double(value) / step) * step) + step : value - step;
-        return candidate > max ? min : candidate < min ? max : candidate;
+        if (kind == choice) {
+            const auto count = std::int64_t(max) + 1;
+            if (count <= 0) return value;
+            const auto offset = (std::int64_t(value) + (direction > 0 ? 1 : -1)) % count;
+            return int(offset < 0 ? offset + count : offset);
+        }
+        if (step <= 0) throw std::invalid_argument("setting step must be positive");
+        const auto current = std::int64_t(value);
+        const auto remainder = current % step;
+        const auto candidate = direction > 0 ? current - remainder + (remainder < 0 ? 0 : step)
+                                             : current - step;
+        return candidate > max ? min : candidate < min ? max : int(candidate);
     }
 };
 
