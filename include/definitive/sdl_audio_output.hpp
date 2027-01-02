@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 
@@ -99,6 +100,10 @@ public:
     void suspend(bool suspended);
 
 private:
+    bool push_locked(std::span<const float> pcm);
+    bool reset_locked();
+
+    std::mutex mutex_;
     AudioOutput output_;
     AudioQueue queue_;
     QueueStats stats_;

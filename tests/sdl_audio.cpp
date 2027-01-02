@@ -97,6 +97,23 @@ int main() {
         if (missing.available() || missing.try_queued_frames() || missing.set_gain(.5f))
             return 23;
     }
+    {
+        def::sdl::AudioOutput output({48000, 2, true});
+        constexpr std::size_t count = 2048;
+        const std::array<std::int16_t, 4> frames{11, -11, 22, -22};
+        const auto queue = [&](bool& ok) {
+            for (std::size_t i = 0; i < count; ++i)
+                ok = output.queue(frames) && ok;
+        };
+        bool first = true, second = true;
+        std::thread a(queue, std::ref(first)), b(queue, std::ref(second));
+        a.join();
+        b.join();
+        const auto stats = output.stats();
+        if (!first || !second || stats.pushes != 2 * count ||
+            stats.pushed_frames != 4 * count || output.queued_frames() != 4 * count)
+            return 24;
+    }
     SDL_Quit();
     std::cout << "SDL PCM queue ok\n";
     return 0;

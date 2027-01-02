@@ -20,8 +20,13 @@ struct AudioOutput::Impl {
     mutable bool previously_empty = false;
     bool app_paused = false;
     bool lifecycle_suspended = false;
-    std::mutex state_mutex;
+    mutable std::mutex mutex;
     std::vector<float> scratch;
+
+    std::optional<std::size_t> depth();
+    bool put(const void* samples, int bytes, std::size_t frames);
+    bool clear();
+    bool pause(bool paused);
 };
 
 AudioOutput::AudioOutput(AudioOutputConfig config) : impl_(std::make_unique<Impl>()) {
@@ -106,31 +111,34 @@ std::size_t AudioOutput::queued_frames() const {
 }
 
 std::optional<std::size_t> AudioOutput::try_queued_frames() const {
-    if (!impl_->stream)
+    std::scoped_lock lock(impl_->mutex);
+    return impl_->depth();
+}
+
+std::optional<std::size_t> AudioOutput::Impl::depth() {
+    if (!stream)
         return {};
-    const int bytes = SDL_GetAudioStreamQueued(impl_->stream);
+    const int bytes = SDL_GetAudioStreamQueued(stream);
     if (bytes < 0)
         return {};
     if (bytes == 0) {
-        if (impl_->observed_nonempty && !impl_->previously_empty)
-            ++impl_->stats.empty_transitions;
-        impl_->previously_empty = true;
-        ++impl_->stats.queue_samples;
-        impl_->stats.queue_min_frames = 0;
+        if (observed_nonempty && !previously_empty)
+            ++stats.empty_transitions;
+        previously_empty = true;
+        ++stats.queue_samples;
+        stats.queue_min_frames = 0;
         return 0;
     }
-    const auto frame_bytes = sizeof(float) * static_cast<std::size_t>(impl_->channels);
+    const auto frame_bytes = sizeof(float) * static_cast<std::size_t>(channels);
     const auto frames = static_cast<std::size_t>(bytes) / frame_bytes;
-    ++impl_->stats.queue_samples;
-    if (impl_->stats.queue_samples == 1)
-        impl_->stats.queue_min_frames = frames;
+    ++stats.queue_samples;
+    if (stats.queue_samples == 1)
+        stats.queue_min_frames = frames;
     else
-        impl_->stats.queue_min_frames =
-            std::min(impl_->stats.queue_min_frames, static_cast<std::uint64_t>(frames));
-    impl_->stats.queue_max_frames =
-        std::max(impl_->stats.queue_max_frames, static_cast<std::uint64_t>(frames));
-    impl_->observed_nonempty = true;
-    impl_->previously_empty = false;
+        stats.queue_min_frames = std::min(stats.queue_min_frames, static_cast<std::uint64_t>(frames));
+    stats.queue_max_frames = std::max(stats.queue_max_frames, static_cast<std::uint64_t>(frames));
+    observed_nonempty = true;
+    previously_empty = false;
     return frames;
 }
 
@@ -143,24 +151,29 @@ std::int64_t AudioOutput::queued_ns() const {
 bool AudioOutput::queue(std::span<const float> samples) {
     if (samples.empty())
         return true;
-    if (samples.size() % static_cast<std::size_t>(std::max(impl_->channels, 1)) != 0 ||
-        samples.size_bytes() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+    std::scoped_lock lock(impl_->mutex);
+    const auto channels = static_cast<std::size_t>(std::max(impl_->channels, 1));
+    if (samples.size() % channels != 0 ||
+        samples.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) / sizeof(float)) {
         ++impl_->stats.rejected_samples;
         return false;
     }
-    if (!impl_->stream)
+    return impl_->put(samples.data(), static_cast<int>(samples.size_bytes()), samples.size() / channels);
+}
+
+bool AudioOutput::Impl::put(const void* samples, int bytes, std::size_t frames) {
+    if (!stream || !SDL_PutAudioStreamData(stream, samples, bytes))
         return false;
-    if (!SDL_PutAudioStreamData(impl_->stream, samples.data(), static_cast<int>(samples.size_bytes())))
-        return false;
-    ++impl_->stats.pushes;
-    impl_->stats.pushed_frames += samples.size() / static_cast<std::size_t>(impl_->channels);
-    impl_->previously_empty = false;
+    ++stats.pushes;
+    stats.pushed_frames += frames;
+    previously_empty = false;
     return true;
 }
 
 bool AudioOutput::queue(std::span<const std::int16_t> samples) {
     if (samples.empty())
         return true;
+    std::scoped_lock lock(impl_->mutex);
     if (!impl_->stream)
         return false;
     if (samples.size() % static_cast<std::size_t>(impl_->channels) != 0 ||
@@ -171,56 +184,58 @@ bool AudioOutput::queue(std::span<const std::int16_t> samples) {
     impl_->scratch.resize(samples.size());
     for (std::size_t i = 0; i < samples.size(); ++i)
         impl_->scratch[i] = static_cast<float>(samples[i]) * (1.0f / 32768.0f);
-    return queue(std::span<const float>(impl_->scratch));
+    return impl_->put(impl_->scratch.data(), static_cast<int>(samples.size() * sizeof(float)),
+                      samples.size() / static_cast<std::size_t>(impl_->channels));
 }
 
 bool AudioOutput::queue(std::span<const Stereo> samples) {
     static_assert(sizeof(Stereo) == 2 * sizeof(float));
     if (samples.empty())
         return true;
-    if (!impl_->stream || impl_->channels != 2) {
+    std::scoped_lock lock(impl_->mutex);
+    if (!impl_->stream || impl_->channels != 2 ||
+        samples.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) / sizeof(Stereo)) {
         ++impl_->stats.rejected_samples;
         return false;
     }
-    if (impl_->channels != 2 ||
-        samples.size_bytes() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-        ++impl_->stats.rejected_samples;
-        return false;
-    }
-    if (!SDL_PutAudioStreamData(impl_->stream, samples.data(), static_cast<int>(samples.size_bytes())))
-        return false;
-    ++impl_->stats.pushes;
-    impl_->stats.pushed_frames += samples.size();
-    impl_->previously_empty = false;
-    return true;
+    return impl_->put(samples.data(), static_cast<int>(samples.size_bytes()), samples.size());
 }
 
 bool AudioOutput::clear() {
-    if (!impl_->stream || !SDL_ClearAudioStream(impl_->stream))
+    std::scoped_lock lock(impl_->mutex);
+    return impl_->clear();
+}
+
+bool AudioOutput::Impl::clear() {
+    if (!stream || !SDL_ClearAudioStream(stream))
         return false;
-    ++impl_->stats.clears;
-    impl_->observed_nonempty = false;
-    impl_->previously_empty = true;
+    ++stats.clears;
+    observed_nonempty = false;
+    previously_empty = true;
     return true;
 }
 
 bool AudioOutput::pause(bool paused) {
-    if (!impl_->stream)
+    std::scoped_lock lock(impl_->mutex);
+    return impl_->pause(paused);
+}
+
+bool AudioOutput::Impl::pause(bool paused) {
+    if (!stream)
         return false;
-    std::scoped_lock lock(impl_->state_mutex);
-    if (paused == impl_->app_paused)
+    if (paused == app_paused)
         return true;
-    if (!impl_->lifecycle_suspended &&
-        !(paused ? SDL_PauseAudioStreamDevice(impl_->stream) : SDL_ResumeAudioStreamDevice(impl_->stream)))
+    if (!lifecycle_suspended &&
+        !(paused ? SDL_PauseAudioStreamDevice(stream) : SDL_ResumeAudioStreamDevice(stream)))
         return false;
-    impl_->app_paused = paused;
+    app_paused = paused;
     return true;
 }
 
 void AudioOutput::suspend(bool suspended) {
     if (!impl_->stream)
         return;
-    std::scoped_lock lock(impl_->state_mutex);
+    std::scoped_lock lock(impl_->mutex);
     impl_->lifecycle_suspended = suspended;
     if (suspended || impl_->app_paused)
         SDL_PauseAudioStreamDevice(impl_->stream);
@@ -229,17 +244,17 @@ void AudioOutput::suspend(bool suspended) {
 }
 
 bool AudioOutput::update(bool audible, bool mute, std::size_t prefill_frames) {
+    std::scoped_lock lock(impl_->mutex);
     if (!impl_->stream)
         return false;
     if (!audible || mute) {
-        if (mute && queued_frames() != 0)
-            clear();
-        if (!impl_->app_paused)
-            pause(true);
+        if (mute && impl_->depth().value_or(0) != 0)
+            impl_->clear();
+        impl_->pause(true);
         return false;
     }
-    if (impl_->app_paused && queued_frames() >= prefill_frames) {
-        pause(false);
+    if (impl_->app_paused && impl_->depth().value_or(0) >= prefill_frames) {
+        impl_->pause(false);
     }
     return !impl_->app_paused;
 }
@@ -254,13 +269,17 @@ bool AudioOutput::set_frequency_ratio(float ratio) {
            SDL_SetAudioStreamFrequencyRatio(impl_->stream, ratio);
 }
 
-AudioOutputStats AudioOutput::stats() const { return impl_->stats; }
+AudioOutputStats AudioOutput::stats() const {
+    std::scoped_lock lock(impl_->mutex);
+    return impl_->stats;
+}
 
 void AudioOutput::report(Diagnostics& diagnostics) const {
-    diagnostics.audio_startup_ns = impl_->stats.startup_ns;
-    diagnostics.audio_timeout = impl_->stats.startup_timeout;
-    diagnostics.audio_empty = impl_->stats.empty_transitions;
-    diagnostics.audio_clears = impl_->stats.clears;
+    const auto snapshot = stats();
+    diagnostics.audio_startup_ns = snapshot.startup_ns;
+    diagnostics.audio_timeout = snapshot.startup_timeout;
+    diagnostics.audio_empty = snapshot.empty_transitions;
+    diagnostics.audio_clears = snapshot.clears;
 }
 
 SoundOutput::SoundOutput(SoundOutputConfig config)
@@ -271,6 +290,11 @@ SoundOutput::SoundOutput(SoundOutputConfig config)
       quiet_(config.quiet_threshold), trim_(config.trim), paused_(config.device.start_paused) {}
 
 bool SoundOutput::push(std::span<const float> pcm) {
+    std::scoped_lock lock(mutex_);
+    return push_locked(pcm);
+}
+
+bool SoundOutput::push_locked(std::span<const float> pcm) {
     if (paused_ || suspended_ || pcm.empty())
         return true;
     const auto depth = output_.try_queued_frames();
@@ -289,37 +313,45 @@ bool SoundOutput::push(std::span<const Stereo> pcm) {
     static_assert(sizeof(Stereo) == 2 * sizeof(float));
     if (channels() != 2)
         return false;
+    std::scoped_lock lock(mutex_);
     // Copy through SDL's float-input contract. Stereo still exposes named lanes.
     queued_stereo_.resize(pcm.size() * 2);
     for (std::size_t i = 0; i < pcm.size(); ++i) {
         queued_stereo_[2 * i] = pcm[i].left;
         queued_stereo_[2 * i + 1] = pcm[i].right;
     }
-    return push(std::span<const float>(queued_stereo_));
+    return push_locked(queued_stereo_);
 }
 
 bool SoundOutput::reset() {
+    std::scoped_lock lock(mutex_);
+    return reset_locked();
+}
+
+bool SoundOutput::reset_locked() {
     queue_.reset();
     stats_.trim = 0;
     return !available() || (output_.clear() && (!trim_ || output_.set_frequency_ratio(1)));
 }
 
 bool SoundOutput::pause(bool paused) {
+    std::scoped_lock lock(mutex_);
     if (paused == paused_)
         return true;
     if (available() && !output_.pause(paused))
         return false;
     paused_ = paused;
-    return !paused || reset();
+    return !paused || reset_locked();
 }
 
 void SoundOutput::suspend(bool suspended) {
+    std::scoped_lock lock(mutex_);
     if (suspended == suspended_)
         return;
     suspended_ = suspended;
     output_.suspend(suspended);
     if (suspended)
-        reset();
+        reset_locked();
 }
 
 } // namespace def::sdl
