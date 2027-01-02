@@ -26,6 +26,10 @@ Every game keeps its own transitions. The engine has no list of them, only three
    time of the picture and describes the same effect with the parts above. It works at least at four pixels for
    each one of the original (`enlarge_screen`), more if the art is denser.
 
+The picture outside of what changes stays as it is without the effect: with the player's image filter and the density
+of the pack. Draw the normal picture and lay the changing part over it, or filter first and make the effect at a
+multiple of that density. Otherwise the whole screen changes its look when an effect begins.
+
 Draw in this order: scene, replacement art, light, shape or movement of the whole picture, then bars that the
 original leaves out.
 
