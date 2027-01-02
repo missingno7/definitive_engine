@@ -24,7 +24,8 @@ Every game keeps its own transitions. The engine has no list of them, only three
    default, and the comparisons with the original use it.
 3. **Smooth effects** is an option of the player (`Standard::smooth_effects`). The game samples its progress at the
    time of the picture and describes the same effect with the parts above. It works at least at four pixels for
-   each one of the original (`enlarge_screen`), more if the art is denser.
+   each one of the original. `enlarge_screen` repeats whole pixels to reach the next multiple of the art's
+   density at or above the requested minimum.
 
 The picture outside of what changes stays as it is without the effect: with the player's image filter and the density
 of the pack. Draw the normal picture and lay the changing part over it, or filter first and make the effect at a

@@ -33,12 +33,14 @@ int main() {
             }
 
     // The same circle at every density: its area grows with the square, its edge is one pixel of the picture wide.
-    for (const int density : {1, 2, 4, 8}) {
+    for (const int density : {1, 2, 3, 4, 8}) {
         ScreenSize size{64, 48};
         std::vector<std::uint32_t> picture(size.pixels(), red), spare;
         enlarge_screen(picture, size, density, spare);
         CHECK(size.density == density && picture.size() == size.pixels());
-        mask_screen(std::span(picture), size, inside_circle(32, 24, 17.5), black);
+        mask_screen(std::span(picture), size, [](double x, double y) {
+            return 17.5 - std::hypot(x - 32, y - 24);
+        }, black);
         double area = 0;
         std::size_t edge = 0;
         for (const auto pixel : picture) {
@@ -68,6 +70,17 @@ int main() {
         CHECK(size.density == 4 && picture.size() == 32);
     }
     {
+        ScreenSize size{2, 1, 2};
+        std::vector<std::uint32_t> picture{1, 2, 3, 4, 5, 6, 7, 8}, spare;
+        enlarge_screen(picture, size, 3, spare);
+        CHECK(size.density == 4 && picture.size() == 32);
+        for (std::size_t row = 0; row < 4; ++row)
+            for (std::size_t column = 0; column < 8; ++column)
+                CHECK(picture[row * 8 + column] == 1 + row / 2 * 4 + column / 2);
+        CHECK(refuses([&] { enlarge_screen(picture, size, 17, spare); }));
+        CHECK(refuses([&] { enlarge_screen(picture, size, 8, picture); }));
+    }
+    {
         std::vector<std::uint32_t> old{red, black}, next{blue, blue};
         auto half = old;
         blend_screens(half, next, .5);
@@ -78,12 +91,34 @@ int main() {
         CHECK(none == old && all == next);
         CHECK(refuses([&] { blend_screens(none, std::span(next).first(1), 0); }));
     }
+    {
+        const ScreenSize size{1, 1};
+        std::uint32_t pixel = 0x00123456, reveal = 0x00765432;
+        auto picture = std::span(&pixel, 1);
+        auto next = std::span(&reveal, 1);
+        blend_screens({}, {}, .5);
+        blend_screens(picture, next, 0);
+        CHECK(pixel == 0x00123456);
+        blend_screens(picture, next, 1);
+        CHECK(pixel == reveal);
+        mask_screen(picture, size, [](double, double) { return -1.; }, 0x00234567u);
+        CHECK(pixel == 0x00234567);
+        mask_screen(picture, size, [](double, double) { return std::numeric_limits<double>::quiet_NaN(); }, red);
+        CHECK(pixel == 0x00234567);
+        CHECK(refuses([&] { mask_screen({}, {0, 1}, inside_box(0, 0, 1, 1), red); }));
+        CHECK(refuses([&] { mask_screen({}, {1, 0}, inside_box(0, 0, 1, 1), red); }));
+        CHECK(refuses([&] { mask_screen({}, {std::numeric_limits<int>::max(), 1, 4}, inside_box(0, 0, 1, 1), red); }));
+    }
     // A picture that leaves to the left by half a pixel of the game. Marks are copied as they are.
     {
         const ScreenSize size{3, 1, 2};
         const std::vector<std::uint16_t> source{1, 2, 3, 4, 5, 6, 1, 2, 3, 4, 5, 6};
         std::vector<std::uint16_t> out(source.size());
-        const auto read = read_screen(std::span(source), size, std::uint16_t(9));
+        const auto read = [&](Point2 p) -> std::uint16_t {
+            const auto x = std::size_t(std::floor(p.x * size.density));
+            const auto y = std::size_t(std::floor(p.y * size.density));
+            return x < 6 && y < 2 ? source[y * 6 + x] : 9;
+        };
         const auto half = [](double x, double y) { return std::optional(Point2{x + .5, y}); };
         bend_screen(std::span(out), size, {0, 0, 3, 1}, half, read);
         CHECK((out == std::vector<std::uint16_t>{2, 3, 4, 5, 6, 9, 2, 3, 4, 5, 6, 9}));
@@ -95,8 +130,10 @@ int main() {
         bend_screen(std::span(some), size, {0, 0, 3, 1},
                     [](double x, double) { return x < 1 ? std::optional(Point2{2, 0}) : std::nullopt; }, read);
         CHECK((some == std::vector<std::uint16_t>{5, 5, 3, 4, 5, 6, 5, 5, 3, 4, 5, 6}));
-        CHECK(refuses([&] { read_screen(std::span(source).first(3), size, std::uint16_t(0)); }));
         CHECK(refuses([&] { bend_screen(std::span(out).first(3), size, {0, 0, 3, 1}, half, read); }));
+        some = source;
+        bend_screen(std::span(some), size, {1, -4, std::numeric_limits<int>::max(), 9}, half, read);
+        CHECK((some == std::vector<std::uint16_t>{1, 2, 4, 5, 6, 9, 1, 2, 4, 5, 6, 9}));
     }
     return 0;
 }

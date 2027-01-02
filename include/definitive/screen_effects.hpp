@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <limits>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -27,18 +29,26 @@ struct ScreenSize {
 };
 
 namespace detail {
+inline void check_screen_dimensions(const ScreenSize& size) {
+    constexpr int limit = std::numeric_limits<int>::max();
+    if (size.width < 1 || size.height < 1 || size.density < 1 || size.density > 16 ||
+        size.width > limit / size.density || size.height > limit / size.density)
+        throw std::invalid_argument("invalid screen size");
+}
 inline void check_screen(const ScreenSize& size, std::size_t pixels) {
-    if (size.width < 1 || size.height < 1 || size.density < 1 || size.density > 16 || pixels != size.pixels())
+    check_screen_dimensions(size);
+    const auto columns = std::size_t(size.width) * size.density;
+    if (pixels / columns != std::size_t(size.height) * size.density || pixels % columns != 0)
         throw std::invalid_argument("invalid screen size");
 }
 inline std::uint32_t mix_xrgb(std::uint32_t below, std::uint32_t above, int part) {
     const auto two = [&](std::uint32_t mask) {
-        const auto a = std::uint64_t(below & mask), b = std::uint64_t(above & mask);
-        return std::uint32_t((a * std::uint32_t(256 - part) + b * std::uint32_t(part) + (mask & 0x00808080u)) >> 8) & mask;
+        const auto a = below & mask, b = above & mask;
+        return ((a * std::uint32_t(256 - part) + b * std::uint32_t(part) + (mask & 0x00808080u)) >> 8) & mask;
     };
     return 0xff000000u | two(0x00ff00ffu) | two(0x0000ff00u);
 }
-// Calls row(y, place of its first pixel) and visits the places in the middle of the pixels.
+// Visit the centers of the output pixels in logical coordinates.
 template<class Visit>
 void visit_screen(const ScreenSize& size, const Visit& visit) {
     const int columns = size.width * size.density, rows = size.height * size.density;
@@ -49,16 +59,24 @@ void visit_screen(const ScreenSize& size, const Visit& visit) {
 }
 } // namespace detail
 
-// Repeat each pixel, so that shapes can be finer than the art. Does nothing to a picture that is dense enough.
+// Repeat whole source pixels until the picture reaches at least the requested density.
 // Keep `spare` between pictures, then a running effect allocates nothing.
 template<class Pixel>
 void enlarge_screen(std::vector<Pixel>& picture, ScreenSize& size, int density, std::vector<Pixel>& spare) {
     detail::check_screen(size, picture.size());
-    const int times = density / size.density;
-    if (times <= 1)
+    if (density < 1 || density > 16)
+        throw std::invalid_argument("invalid target density");
+    if (density <= size.density)
         return;
+    const int times = (density + size.density - 1) / size.density;
+    const ScreenSize expanded{size.width, size.height, size.density * times};
+    detail::check_screen_dimensions(expanded);
+    if (&picture == &spare)
+        throw std::invalid_argument("screen and spare share storage");
     const int from_columns = size.width * size.density, from_rows = size.height * size.density;
-    const int columns = from_columns * times;
+    const int columns = size.width * expanded.density;
+    if (spare.max_size() / std::size_t(columns) < std::size_t(from_rows) * times)
+        throw std::length_error("expanded screen exceeds buffer limit");
     spare.resize(std::size_t(columns) * from_rows * times);
     for (int y = 0; y < from_rows; ++y) {
         const auto row = spare.begin() + std::ptrdiff_t(y) * times * columns;
@@ -67,7 +85,7 @@ void enlarge_screen(std::vector<Pixel>& picture, ScreenSize& size, int density, 
         for (int copy = 1; copy < times; ++copy) std::copy_n(row, columns, row + std::ptrdiff_t(copy) * columns);
     }
     picture.swap(spare);
-    size.density *= times;
+    size = expanded;
 }
 
 // `inside(x, y)` tells how many pixels of the game a place lies inside of the part that stays, negative for outside.
@@ -77,9 +95,9 @@ void mask_screen(std::span<std::uint32_t> picture, const ScreenSize& size, const
     detail::check_screen(size, picture.size());
     detail::visit_screen(size, [&](std::size_t at, double x, double y) {
         const double part = inside(x, y) * size.density + .5;
-        if (part >= 1)
+        if (!(part < 1))
             return;
-        picture[at] = detail::mix_xrgb(behind(at), picture[at], part <= 0 ? 0 : int(part * 256));
+        picture[at] = part <= 0 ? behind(at) : detail::mix_xrgb(behind(at), picture[at], int(part * 256));
     });
 }
 template<class Inside>
@@ -87,19 +105,20 @@ void mask_screen(std::span<std::uint32_t> picture, const ScreenSize& size, const
     mask_screen(picture, size, inside, [colour](std::size_t) { return colour; });
 }
 
-// The shapes that more than one transition uses. Others are a line in the game.
-inline auto inside_circle(double x, double y, double radius) {
-    return [=](double px, double py) { return radius - std::hypot(px - x, py - y); };
-}
 inline auto inside_box(double left, double top, double right, double bottom) {
     return [=](double x, double y) { return std::min({x - left, right - x, y - top, bottom - y}); };
 }
 
-// A dissolve of old hardware scatters pixels because it cannot mix colours. This is what it means. 0 leaves the picture.
+// A dissolved fraction between the two pictures. The endpoints preserve the source words.
 inline void blend_screens(std::span<std::uint32_t> picture, std::span<const std::uint32_t> next, double part) {
     if (picture.size() != next.size() || !std::isfinite(part))
         throw std::invalid_argument("invalid blend of screens");
     const int weight = int(std::lround(std::clamp(part, 0., 1.) * 256));
+    if (!weight || picture.empty()) return;
+    if (weight == 256) {
+        std::memmove(picture.data(), next.data(), picture.size_bytes());
+        return;
+    }
     for (std::size_t i = 0; i < picture.size(); ++i) picture[i] = detail::mix_xrgb(picture[i], next[i], weight);
 }
 
@@ -109,8 +128,12 @@ inline void blend_screens(std::span<std::uint32_t> picture, std::span<const std:
 template<class Pixel, class From, class Read>
 void bend_screen(std::span<Pixel> picture, const ScreenSize& size, const Box& part, const From& from, const Read& read) {
     detail::check_screen(size, picture.size());
-    const int left = std::max(part.x, 0) * size.density, right = std::min(part.x + part.w, size.width) * size.density;
-    const int top = std::max(part.y, 0) * size.density, bottom = std::min(part.y + part.h, size.height) * size.density;
+    const auto edge = [&](std::int64_t value, int extent) {
+        return int(std::clamp<std::int64_t>(value, 0, extent)) * size.density;
+    };
+    const int left = edge(part.x, size.width), right = edge(std::int64_t(part.x) + part.w, size.width);
+    const int top = edge(part.y, size.height), bottom = edge(std::int64_t(part.y) + part.h, size.height);
+    if (left >= right || top >= bottom) return;
     const double step = 1. / size.density;
     for (int row = top; row < bottom; ++row) {
         auto* line = picture.data() + std::size_t(row) * size.width * size.density;
@@ -120,15 +143,4 @@ void bend_screen(std::span<Pixel> picture, const ScreenSize& size, const Box& pa
     }
 }
 
-// Reads a picture of the same kind. Places outside of it are `outside`.
-template<class Pixel>
-auto read_screen(std::span<const Pixel> source, const ScreenSize& size, Pixel outside) {
-    detail::check_screen(size, source.size());
-    return [=](Point2 place) {
-        const double column = std::floor(place.x * size.density), row = std::floor(place.y * size.density);
-        const int columns = size.width * size.density, rows = size.height * size.density;
-        return column >= 0 && column < columns && row >= 0 && row < rows
-                   ? source[std::size_t(row) * columns + std::size_t(column)] : outside;
-    };
-}
 } // namespace def
