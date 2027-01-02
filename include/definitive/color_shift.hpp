@@ -6,8 +6,8 @@
 namespace def {
 // How painted art follows the palette of its game. Live art takes the palette itself. Art with colours of its own
 // cannot, so the engine compares the palette it was painted for with the one on the screen and finds the change
-// of light between them. Fades to any colour, flashes and grey pictures come out exactly. Another palette, such
-// as a dark room, gives the nearest change of brightness and tint. Nothing has to be declared for it.
+// of light between them. A palette collapsed to one colour produces that solid colour. Other changes, such as a
+// partial fade, a grey picture or a dark room, use a fitted change of brightness and tint.
 class ColorShift {
 public:
     ColorShift() = default;  // leaves every colour as it is

@@ -59,6 +59,20 @@ int main() {
     const std::vector<Color> few{{0, 0, 0}, {200, 200, 200}}, dim{{0, 0, 0}, {100, 100, 100}};
     const auto half = ColorShift::between(few, dim)({240, 20, 0});
     CHECK(half.r > 100 && half.r < 130 && half.g < 40 && half.b < 25);
+    const std::vector<Color> flat{Color{31, 77, 201}, Color{31, 77, 201}};
+    const auto fully = ColorShift::between(few, flat);
+    CHECK((fully({255, 0, 0, 9}) == Color{31, 77, 201, 9}));
+    CHECK((fully({0, 0, 0, 57}) == Color{31, 77, 201, 57}));
+    CHECK((ColorShift::between(flat, flat)({5, 76, 182, 0}) == Color{5, 76, 182, 0}));
+    const std::vector<Color> duplicated{{0, 0, 0}, {200, 200, 200}, {0, 0, 0}, {200, 200, 200}};
+    const std::vector<Color> duplicated_dim{{0, 0, 0}, {100, 100, 100}, {0, 0, 0}, {100, 100, 100}};
+    CHECK(ColorShift::between(few, dim) == ColorShift::between(duplicated, duplicated_dim));
+    const std::array black_only{Color{0, 0, 0}};
+    const std::array tint_only{Color{15, 30, 60}};
+    CHECK((ColorShift::between(black_only, tint_only)({255, 1, 200, 71}) == Color{15, 30, 60, 71}));
+    const std::array single{Color{200, 200, 200}};
+    const std::array dark{Color{100, 100, 100}};
+    CHECK((ColorShift::between(single, dark)({12, 72, 152, 71}) == Color{6, 36, 76, 71}));
     CHECK(ColorShift::between({}, {}).changes() == false);
     bool refused = false;
     try {

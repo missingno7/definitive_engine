@@ -37,8 +37,9 @@ original leaves out.
 ## Painted art and the palette
 
 `ColorShift::between(palette the art was painted for, palette shown now)` finds the change of light. The game does
-not say that it fades. It leaves out entries that turn for another reason, such as a water cycle. The result is
-exact for a fade to any colour and for a grey picture, and the nearest brightness and tint for another palette.
+not say that it fades. It leaves out entries that turn for another reason, such as a water cycle. When distinct
+source colours have all reached one colour, the painted art reaches that exact colour. Partial fades, grey pictures
+and other changes use a regularized fit. With few distinct colours the fit favours uniform dimming.
 This is needed with exact effects too: painted art must go dark with the rest.
 
 Give it the colours of the pixels that the art replaces rather than each entry once. Then a colour counts as much as

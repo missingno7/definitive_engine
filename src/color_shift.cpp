@@ -11,6 +11,17 @@ ColorShift ColorShift::between(std::span<const Color> painted_for, std::span<con
     const auto same = [](Color a, Color b) { return a.r == b.r && a.g == b.g && a.b == b.b; };
     if (std::ranges::equal(painted_for, shown, same))
         return {};
+    const auto flat = [same](std::span<const Color> colors) {
+        return std::ranges::all_of(colors, [&](Color c) { return same(c, colors.front()); });
+    };
+    if (flat(shown) && !flat(painted_for)) {
+        ColorShift result;
+        result.changes_ = true;
+        result.rows_[0][3] = int(shown.front().r) << bits;
+        result.rows_[1][3] = int(shown.front().g) << bits;
+        result.rows_[2][3] = int(shown.front().b) << bits;
+        return result;
+    }
     // Least squares: each channel shown is a sum of the painted channels and a constant.
     constexpr int terms = 4;
     constexpr double largest = 255;
