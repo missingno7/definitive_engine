@@ -140,7 +140,7 @@ public:
         const auto json = parse_settings_json(read.text);
         if (read.status != TextReadStatus::Loaded || !json.warning.empty()) {
             unreadable_ = true;
-            problem_ = "Settings unreadable. The next save will set the file aside.";
+            problem_ = "Settings unreadable. The next save will keep a backup.";
             warnings_.push_back(problem_);
             return;
         }
@@ -176,7 +176,7 @@ public:
     bool save_pending() {
         if (!pending_) return true;
         if (unreadable_) {
-            if (!move_aside(backup_notice_)) return false;
+            if (!backup_unreadable()) return false;
             unreadable_ = false;
         }
         SettingsJsonWriter writer;
@@ -248,25 +248,21 @@ private:
     }
     void invalid(std::string_view id) { warnings_.push_back("Invalid value for " + std::string(id) + "; using the default"); }
     void remember(const Field& field) { saved_[field.key] = {field.text(active_), field.number.quoted()}; }
-    bool move_aside(std::string& notice) {
+    bool backup_unreadable() {
         std::error_code error;
-        if (!std::filesystem::is_regular_file(file_, error)) {
-            problem_ = "Could not set the unreadable settings file aside";
-            return false;
-        }
         auto backup = file_;
         backup += ".unreadable";
-        for (unsigned suffix = 1; std::filesystem::exists(backup, error) && !error; ++suffix) {
+        // Keep the original in place until the new settings are ready to replace it.
+        for (unsigned suffix = 1; !std::filesystem::copy_file(file_, backup, error); ++suffix) {
+            if (error != std::errc::file_exists) {
+                problem_ = "Could not back up unreadable settings: " + error.message();
+                return false;
+            }
             backup = file_;
             backup += ".unreadable." + std::to_string(suffix);
         }
-        if (!error) std::filesystem::rename(file_, backup, error);
-        if (error) {
-            problem_ = "Could not set the unreadable settings file aside: " + error.message();
-            return false;
-        }
-        notice = "Unreadable settings set aside as " + backup.filename().string();
-        warnings_.push_back(notice);
+        backup_notice_ = "Unreadable settings backed up as " + backup.filename().string();
+        warnings_.push_back(backup_notice_);
         return true;
     }
     void remember_bindings() {

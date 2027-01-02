@@ -2,6 +2,13 @@
 #include <iostream>
 #include <fstream>
 #include <source_location>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #define DEF_TTF_SHOTS
 #include "menu_shots.hpp"
 
@@ -469,7 +476,7 @@ void configuration_files() {
     check(broken.config.commit("hard"));
     check(read(folder / "settings.json.unreadable") == "{ truncated" ||
           std::filesystem::exists(folder / "settings.json.unreadable.1"));
-    check(broken.config.save_problem().find("set aside") != std::string::npos && broken.config.commit("mute"));
+    check(broken.config.save_problem().find("backed up") != std::string::npos && broken.config.commit("mute"));
     check(broken.config.save_problem().empty());
     Game cannot_write(path);
     cannot_write.menu.layout({0, 0, 640, 360}, {0, 0, 640, 360});
@@ -478,6 +485,32 @@ void configuration_files() {
     check(std::ranges::any_of(cannot_write.menu.draw(), [&](const auto& c) {
         return c.label == cannot_write.config.save_problem();
     }));
+}
+
+void failed_replacement_keeps_unreadable_settings() {
+#ifdef _WIN32
+    const auto path = std::filesystem::current_path() / "system-menu-configuration" / "blocked.json";
+    auto old_backup = path;
+    old_backup += ".unreadable";
+    auto new_backup = path;
+    new_backup += ".unreadable.1";
+    std::filesystem::remove(new_backup);
+    std::ofstream(path) << "{broken";
+    std::ofstream(old_backup) << "{earlier";
+    Configuration<Values, Keys> config(path, {}, fields, defaults());
+    config.load();
+    const auto lock = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    check(lock != INVALID_HANDLE_VALUE);
+    const bool saved = config.commit("hard");
+    CloseHandle(lock);
+    check(!saved && read_text_file(path, 64).text == "{broken");
+    check(read_text_file(old_backup, 64).text == "{earlier" && read_text_file(new_backup, 64).text == "{broken");
+    check(config.save_pending() && read_text_file(path, 64).text.find("hard") != std::string::npos);
+    std::filesystem::remove(path);
+    std::filesystem::remove(old_backup);
+    std::filesystem::remove(new_backup);
+#endif
 }
 
 void navigation_details() {
@@ -1190,6 +1223,7 @@ int main(int argc, char** argv) try {
     check(!review_regressions());
     release_and_save();
     reserved_bindings_on_disk();
+    failed_replacement_keeps_unreadable_settings();
     seven_phone_rows();
     check(!reported_faults());
     run(0); run(1); run(3); run(-1);

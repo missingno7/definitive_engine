@@ -12,8 +12,8 @@ Standard fields supply the same labels, help and stops in every game.
 
 `Configuration` owns values, bindings and layout. Load before applying command-line
 overrides. The menu saves player edits to `settings.json`. It ignores unknown
-members and reports invalid values. A file that cannot be parsed moves aside
-when the player saves next.
+members and reports invalid values. When the player saves after a parse error,
+the menu keeps a copy of the old file beside the new one.
 
 ~~~cpp
 using namespace def;
