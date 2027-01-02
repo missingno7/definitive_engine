@@ -1,6 +1,8 @@
 #include <definitive/settings_file.hpp>
 #include "../src/settings_file_detail.hpp"
 
+#include <algorithm>
+#include <array>
 #include <filesystem>
 #include <chrono>
 #include <fstream>
@@ -90,6 +92,42 @@ int main() {
         loaded.status != TextReadStatus::Loaded || loaded.text != "second" ||
         std::filesystem::exists(root / "console.json.tmp"))
         throw std::runtime_error("failed console write lost old contents or left the temporary file");
+
+    const auto binary = root / "scores.bin";
+    const std::array<std::uint8_t, 4> expected{0, '\n', 0x80, 0xff};
+    if (read_binary_file(binary, 4).status != TextReadStatus::Missing ||
+        write_binary_file_atomic(binary, expected).status != TextWriteStatus::Written)
+        throw std::runtime_error("binary create");
+    const auto bytes = read_binary_file(binary, expected.size());
+    if (bytes.status != TextReadStatus::Loaded || !std::ranges::equal(bytes.bytes, expected) ||
+        read_binary_file(binary, expected.size() - 1).status != TextReadStatus::TooLarge)
+        throw std::runtime_error("binary round trip or limit");
+    if (write_binary_file_atomic(binary, {}).status != TextWriteStatus::Written ||
+        read_binary_file(binary, 0).status != TextReadStatus::Loaded)
+        throw std::runtime_error("empty binary file");
+
+    // Interleave two writes to the same destination before either closes its stream.
+    written = detail::write_text_file(path, false, [&](std::ostream& out) {
+        out << "first";
+        const auto inner = write_text_file_atomic(path, "second");
+        if (inner.status != TextWriteStatus::Written || read_text_file(path, 8).text != "second")
+            throw std::runtime_error("one writer disturbed another's staging");
+    });
+    if (written.status != TextWriteStatus::Written || read_text_file(path, 8).text != "first")
+        throw std::runtime_error("outer writer could not publish");
+
+    try {
+        detail::write_text_file(path, false, [](std::ostream& out) {
+            out << "partial";
+            throw 7;
+        });
+        throw std::runtime_error("lost writer exception");
+    } catch (int value) {
+        if (value != 7) throw;
+    }
+    if (read_text_file(path, 8).text != "first" ||
+        std::distance(std::filesystem::directory_iterator(root), std::filesystem::directory_iterator{}) != 3)
+        throw std::runtime_error("failed write altered destination or left staging");
 
     std::filesystem::remove_all(root, ec);
 }

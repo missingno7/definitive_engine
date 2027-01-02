@@ -123,9 +123,7 @@ void release_and_save() {
     const auto file = std::filesystem::current_path() / "system-menu-configuration" / "retry.json";
     std::filesystem::create_directories(file.parent_path());
     std::filesystem::remove(file);
-    auto temporary = file;
-    temporary += ".tmp";
-    std::filesystem::create_directory(temporary);
+    std::filesystem::create_directory(file);
     {
         Configuration<Values, Keys> config(file, {}, fields, defaults(), controls);
         host.config = &config;
@@ -164,8 +162,8 @@ void release_and_save() {
         menu.open(Sheet::touch);
         menu.edit(decltype(menu)::Tool::opacity_down);
         menu.edit(decltype(menu)::Tool::apply);
-        check(!menu.paused() && !config.save_problem().empty() && !std::filesystem::exists(file));
-        std::filesystem::remove(temporary);
+        check(!menu.paused() && !config.save_problem().empty() && std::filesystem::is_directory(file));
+        std::filesystem::remove(file);
         menu.open(); key(SDL_SCANCODE_F10);
         check(config.save_problem().empty() && std::filesystem::exists(file));
         check(host.stops == std::vector<bool>({true, false, true, false, true, false, true, false}));
@@ -173,10 +171,13 @@ void release_and_save() {
         check(!config.active().fullscreen && read_text_file(file, kSettingsMaxBytes).text.find("fullscreen") == std::string::npos);
         menu.open(Sheet::settings, "picture");
         check(std::ranges::any_of(menu.draw(), [](const UiDraw& draw) { return draw.label.find("Off") != std::string::npos; }));
-        std::filesystem::create_directory(temporary);
+        const auto previous = file.parent_path() / "retry.previous";
+        std::filesystem::rename(file, previous);
+        std::filesystem::create_directory(file);
         config.active().volume = 70;
         check(!config.commit("volume") && !config.save_problem().empty());
-        std::filesystem::remove(temporary);
+        std::filesystem::remove(file);
+        std::filesystem::rename(previous, file);
     }
     Configuration<Values, Keys> reload(file, {}, fields, defaults(), controls);
     reload.load();

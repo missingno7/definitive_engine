@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bytes.hpp"
 #include <cstddef>
 #include <filesystem>
 #include <string>
@@ -21,6 +22,14 @@ struct TextReadResult {
 // Read at most max_bytes from a user-owned text file. The caller owns its format and defaults.
 TextReadResult read_text_file(const std::filesystem::path& path, std::size_t max_bytes);
 
+struct BinaryReadResult {
+    TextReadStatus status = TextReadStatus::Failed;
+    std::vector<std::uint8_t> bytes;
+    std::error_code error;
+};
+
+BinaryReadResult read_binary_file(const std::filesystem::path& path, std::size_t max_bytes);
+
 enum class TextWriteStatus { Written, CreateFailed, WriteFailed, ReplaceFailed };
 
 struct TextWriteResult {
@@ -28,11 +37,12 @@ struct TextWriteResult {
     std::error_code error;
 };
 
-// Write a sibling temporary file and replace the destination after the write completes.
+// Stage beside the destination and replace it after the write completes.
 // Vita and Switch remove an existing destination before renaming the closed temporary file.
 // On those platforms a failed rename or an interruption after removal can lose the old file.
 // A failed write preserves the destination. No power-loss durability.
 TextWriteResult write_text_file_atomic(const std::filesystem::path& path, std::string_view text);
+TextWriteResult write_binary_file_atomic(const std::filesystem::path& path, ByteView bytes);
 
 enum class SettingsLoad { loaded, missing, invalid, io_error };
 enum class SettingsSave { saved, invalid, io_error };
