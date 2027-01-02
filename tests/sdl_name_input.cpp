@@ -75,8 +75,9 @@ int main() try {
     event.key.repeat = true;
     name.event(event);
     name.suspend(true);
-    check(!name.event(event), "Suspended input accepted a key");
+    check(!name.event(event) && !SDL_TextInputActive(window), "Suspended input stayed active");
     name.suspend(false);
+    check(SDL_TextInputActive(window), "Active text input did not restart");
     name.event(event);
     expect(NameEdit::erase);
     expect(NameEdit::erase);

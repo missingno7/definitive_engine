@@ -140,8 +140,10 @@ private:
     }
     bool dispatch(const SDL_Event& e, std::optional<Pointer> p) {
         switch (e.type) {
-        case SDL_EVENT_WINDOW_FOCUS_LOST: case SDL_EVENT_WILL_ENTER_BACKGROUND:
-        case SDL_EVENT_RENDER_DEVICE_RESET:
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+        case SDL_EVENT_WILL_ENTER_BACKGROUND: case SDL_EVENT_DID_ENTER_BACKGROUND:
+        case SDL_EVENT_RENDER_DEVICE_LOST: case SDL_EVENT_RENDER_DEVICE_RESET:
+        case SDL_EVENT_RENDER_TARGETS_RESET:
             clear_input();
             release_controls();
             return false;
@@ -339,8 +341,8 @@ private:
             if (paused()) command(MenuCommand::Close);
             else open();
         }
-        else if (const auto c = menu_key(key, false, e.mod & SDL_KMOD_SHIFT, false, true); paused() && c) {
-            if (!e.repeat || menu_key(key, true, false, false, true)) command(*c);
+        else if (const auto c = menu_key(key, false, e.mod & SDL_KMOD_SHIFT); paused() && c) {
+            if (!e.repeat || menu_key(key, true, false)) command(*c);
         } else if (alias && !e.repeat) toggle();
         return true;
     }
@@ -362,7 +364,7 @@ private:
         else {
             PadControl control{};
             if (button == SDL_GAMEPAD_BUTTON_START) toggle();
-            else if (const auto c = pad_button(button, control) ? menu_pad(control, swapped_, true, true) : std::nullopt) {
+            else if (const auto c = pad_button(button, control) ? menu_pad(control, swapped_, true) : std::nullopt) {
                 if (button >= SDL_GAMEPAD_BUTTON_DPAD_UP && button <= SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
                     axes_ = {};
                     axis_device_.reset();

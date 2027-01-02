@@ -370,8 +370,12 @@ std::vector<UiDraw> Menu::draw(std::string_view title, const MenuHints& hints) c
         text(b, label, active ? kTitle : kText, center, pixels, role);
     };
     const auto one_line = [&](Box b, std::string message, int pixels, std::uint32_t color) {
+        pixels = style_.type.largest(pixels, [&](int size) {
+            const auto ink = style_.type.extent(message, size);
+            return ink.w <= b.w && ink.h <= b.h;
+        });
         const auto fits = [&](std::string_view s) { return style_.type.extent(s, pixels).w <= b.w; };
-        if (!fits(message)) {
+        if (!message.empty() && !fits(message)) {
             std::size_t end = message.size();
             do {
                 --end;

@@ -1,6 +1,6 @@
 #pragma once
 #include <algorithm>
-#include <cctype>
+#include "detail/ascii.hpp"
 #include <string_view>
 
 namespace def::keyboard {
@@ -65,9 +65,7 @@ inline constexpr KeyName names[] = {
 };
 
 inline bool same_name(std::string_view a, std::string_view b) {
-    return std::ranges::equal(a, b, [](unsigned char x, unsigned char y) {
-        return std::tolower(x) == std::tolower(y);
-    });
+    return def::detail::ascii_equal(a, b);
 }
 inline const KeyName* by_usage(int usage) {
     const auto row = std::ranges::lower_bound(names, usage, {}, &KeyName::usage);

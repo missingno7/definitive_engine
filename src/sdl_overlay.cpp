@@ -110,7 +110,10 @@ void Overlay::update() {
     SDL_Rect rect;
     require(SDL_GetRenderSafeArea(renderer_, &rect));
     output_ = {0, 0, std::max(1, w), std::max(1, h)};
-    safe_ = rect.w > 0 && rect.h > 0 ? Box{rect.x, rect.y, rect.w, rect.h} : output_;
+    const SDL_Rect full{0, 0, output_.w, output_.h};
+    SDL_Rect bounded{};
+    safe_ = SDL_GetRectIntersection(&rect, &full, &bounded) ?
+        Box{bounded.x, bounded.y, bounded.w, bounded.h} : output_;
     auto window = SDL_GetRenderWindow(renderer_);
     density_ = window ? SDL_GetWindowDisplayScale(window) : 1.f;
     if (!(density_ > 0))

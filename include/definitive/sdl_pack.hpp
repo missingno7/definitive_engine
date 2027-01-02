@@ -62,7 +62,9 @@ inline void append_pack_layers(std::vector<PackLayer>& layers, const PackCatalog
 
 // The folder beside the program, where a player puts packs without naming them, if there is something.
 inline std::optional<std::filesystem::path> installed_pack() {
-    auto folder = base_path() / "hd";
+    const auto base = base_path();
+    if (base.empty()) return {};
+    auto folder = base / "hd";
     std::error_code error;
     return std::filesystem::exists(folder, error) ? std::optional(std::move(folder)) : std::nullopt;
 }

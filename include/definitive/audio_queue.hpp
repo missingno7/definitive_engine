@@ -36,7 +36,6 @@ public:
         if (!rate || target > rate || period > rate)
             throw std::invalid_argument("invalid PCM queue");
     }
-    bool started() const { return started_; }
     std::size_t target() const { return target_; }
     void reset() { *this = AudioQueue(rate_, target_, period_); }
     // A standby producer may skip synthesis only within this budget.

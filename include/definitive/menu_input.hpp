@@ -5,8 +5,7 @@
 namespace def {
 enum class MenuCommand { Up, Down, Left, Right, Activate, Clear, NextTab, PrevTab, Close };
 
-inline std::optional<MenuCommand> menu_key(int usage, bool repeat, bool shift,
-                                           bool repeat_confirm = false, bool clear = false) {
+inline std::optional<MenuCommand> menu_key(int usage, bool repeat, bool shift) {
     using enum MenuCommand;
     switch (usage) {
     case 82: return Up;
@@ -16,14 +15,14 @@ inline std::optional<MenuCommand> menu_key(int usage, bool repeat, bool shift,
     case 43: return shift ? PrevTab : NextTab;
     case 75: return PrevTab;
     case 78: return NextTab;
-    case 40: case 44: case 88: if (!repeat || repeat_confirm) return Activate; break;
+    case 40: case 44: case 88: if (!repeat) return Activate; break;
     case 41: if (!repeat) return Close; break;
-    case 42: case 76: if (clear && !repeat) return Clear; break;
+    case 42: case 76: if (!repeat) return Clear; break;
     }
     return {};
 }
 
-inline std::optional<MenuCommand> menu_pad(PadControl control, bool swapped, bool back, bool clear) {
+inline std::optional<MenuCommand> menu_pad(PadControl control, bool swapped, bool back) {
     using enum MenuCommand;
     switch (control) {
     case PadControl::dpad_up: case PadControl::stick_up: return Up;
@@ -36,7 +35,7 @@ inline std::optional<MenuCommand> menu_pad(PadControl control, bool swapped, boo
     case PadControl::left_shoulder: return PrevTab;
     case PadControl::right_shoulder: return NextTab;
     case PadControl::back: if (back) return Close; break;
-    case PadControl::west: if (clear) return Clear; break;
+    case PadControl::west: return Clear;
     default: break;
     }
     return {};

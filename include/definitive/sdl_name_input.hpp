@@ -10,6 +10,7 @@
 #include <string>
 
 #include <definitive/name_letters.hpp>
+#include <definitive/detail/ascii.hpp>
 #include <definitive/sdl_pointer.hpp>
 #include <definitive/virtual_keys.hpp>
 
@@ -65,7 +66,7 @@ public:
         fallback_ = touch && !system_;
         keys_.clear();
         for (const char c : std::string_view("ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890-"))
-            if (permitted(c) || permitted(lower(c))) keys_ += c;
+            if (permitted(c) || permitted(def::detail::ascii_lower(c))) keys_ += c;
         grid_.emplace(int(keys_.size()) + commands(), 10);
         if (!system_ || touch) start();
     }
@@ -221,14 +222,13 @@ public:
     }
 
 private:
-    static char lower(char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; }
     static char upper(char c) { return c >= 'a' && c <= 'z' ? char(c - 'a' + 'A') : c; }
     bool permitted(char c) const { return c && policy_.allowed.find(c) != std::string_view::npos; }
     bool shift() const { return !policy_.capitals && permitted('a') && permitted('A'); }
     int commands() const { return 2 + int(permitted(' ')) + int(shift()) + int(policy_.cancel_button); }
     char letter(int key) const {
         const auto c = keys_[key];
-        return (lowercase_ || !permitted(c)) ? lower(c) : c;
+        return (lowercase_ || !permitted(c)) ? def::detail::ascii_lower(c) : c;
     }
     std::string label(int key) const {
         const int count = int(keys_.size());
@@ -240,7 +240,7 @@ private:
     }
     void insert(char value) {
         if (policy_.capitals) value = upper(value);
-        if (!permitted(value) && permitted(lower(value))) value = lower(value);
+        if (!permitted(value)) value = def::detail::ascii_lower(value);
         if (!permitted(value) || pending_.size() >= 64 ||
             (count_ == 0 && value == ' ' && !policy_.leading_space)) return;
         if (count_ >= policy_.limit) {

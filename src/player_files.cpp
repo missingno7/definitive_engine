@@ -154,11 +154,15 @@ bool stage_name(const fs::path& path) {
 std::error_code detail::recover_console_file(const fs::path& path) {
     std::error_code error;
     const auto backup = backup_for(path);
+    if (present(path, error)) {
+        if (fs::is_regular_file(fs::symlink_status(backup, error))) fs::remove(backup, error);
+        return {};
+    }
+    if (error) return error;
     if (!present(backup, error)) return error;
     if (!fs::is_regular_file(fs::symlink_status(backup, error)))
         return error ? error : exists;
-    if (present(path, error)) fs::remove(backup, error);
-    else if (!error) fs::rename(backup, path, error);
+    fs::rename(backup, path, error);
     return error;
 }
 
@@ -170,6 +174,8 @@ std::error_code detail::publish_console_file(const fs::path& stage, const fs::pa
     if (occupied && !replace) return exists;
     const auto backup = backup_for(path);
     if (occupied) {
+        if (present(backup, error)) return exists;
+        if (error) return error;
         if (!fs::is_regular_file(fs::symlink_status(path, error))) return error ? error : exists;
         fs::rename(path, backup, error);
         if (error) return error;
@@ -192,11 +198,16 @@ struct StagedFile::State {
     std::unique_ptr<File> lease;
 #endif
 
-    explicit State(const fs::path& destination) : path(destination), directory(parent_of(path)) {
+    explicit State(const fs::path& destination) : path(destination) {
         if (!path.has_filename()) {
             creation_error = std::make_error_code(std::errc::invalid_argument);
             return;
         }
+#if !defined(__vita__) && !defined(__SWITCH__)
+        path = fs::absolute(path, creation_error);
+        if (creation_error) return;
+#endif
+        directory = parent_of(path);
         static std::atomic_uint sequence{};
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
         for (int attempt = 0; attempt < 32; ++attempt) {
@@ -251,7 +262,9 @@ struct StagedFile::State {
     }
 };
 
-StagedFile::StagedFile(const fs::path& destination) : state_(std::make_unique<State>(destination)) {}
+StagedFile::StagedFile(const fs::path& destination) : state_(std::make_unique<State>(destination)) {
+    if (state_->creation_error) state_->output.setstate(std::ios::failbit);
+}
 StagedFile::~StagedFile() = default;
 std::ostream& StagedFile::stream() { return state_->output; }
 

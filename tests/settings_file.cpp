@@ -8,13 +8,77 @@
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#elif !defined(__vita__) && !defined(__SWITCH__)
+#include <csignal>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
-int main() {
+namespace {
+#if !defined(__vita__) && !defined(__SWITCH__)
+int abandoned_writer(const std::filesystem::path& directory) {
+    def::StagedFile stage(directory / "settings.json");
+    stage.stream() << "unpublished";
+    stage.stream().flush();
+    if (!stage.stream()) return 1;
+    std::ofstream(directory / "writer-ready") << "1";
+    for (;;) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+}
+
+void check_interruption(const std::filesystem::path& root) {
+#ifdef _WIN32
+    std::wstring exe(32768, L'\0');
+    const auto length = GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size()));
+    if (!length || length == exe.size()) throw std::runtime_error("cannot resolve test executable");
+    exe.resize(length);
+    wchar_t command[] = L"settings_file_tests child";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(exe.c_str(), command, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                        root.c_str(), &startup, &process))
+        throw std::runtime_error("cannot start the interrupted writer");
+    CloseHandle(process.hThread);
+#else
+    const auto pid = fork();
+    if (pid < 0) throw std::runtime_error("cannot start the interrupted writer");
+    if (!pid) _exit(abandoned_writer(root));
+#endif
+    const auto marker = root / "writer-ready";
+    const auto timeout = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    std::error_code error;
+    while (!std::filesystem::exists(marker, error) && !error && std::chrono::steady_clock::now() < timeout)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    const bool ready = std::filesystem::exists(marker, error);
+    const bool live_safe = ready && !def::cleanup_player_writes(root) &&
+        std::distance(std::filesystem::directory_iterator(root, error), std::filesystem::directory_iterator{}) == 3;
+#ifdef _WIN32
+    const bool killed = TerminateProcess(process.hProcess, 31) &&
+        WaitForSingleObject(process.hProcess, 5000) == WAIT_OBJECT_0;
+    CloseHandle(process.hProcess);
+#else
+    const bool killed = kill(pid, SIGKILL) == 0 && waitpid(pid, nullptr, 0) == pid;
+#endif
+    if (!live_safe || !killed || def::read_text_file(root / "settings.json", 8).text != "replaced" ||
+        def::cleanup_player_writes(root) ||
+        std::distance(std::filesystem::directory_iterator(root), std::filesystem::directory_iterator{}) != 2)
+        throw std::runtime_error("interrupted stage was published, lost or left behind");
+    std::filesystem::remove(marker);
+}
+#endif
+}
+
+int main(int argc, char**) {
+#if !defined(__vita__) && !defined(__SWITCH__)
+    if (argc == 2) return abandoned_writer(std::filesystem::current_path());
+#else
+    (void)argc;
+#endif
     using namespace def;
     const auto root = std::filesystem::temp_directory_path() /
                       ("definitive-settings-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -72,6 +136,9 @@ int main() {
 #endif
     if (std::distance(std::filesystem::directory_iterator(root), std::filesystem::directory_iterator{}) != 1)
         throw std::runtime_error("staging files left behind");
+#if !defined(__vita__) && !defined(__SWITCH__)
+    check_interruption(root);
+#endif
 
     const auto console = root / "console.json";
     const auto stage = root / "test-stage";
