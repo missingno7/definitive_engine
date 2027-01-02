@@ -33,6 +33,7 @@ struct PackGlow {
     std::shared_ptr<const Image> image;
 };
 
+// A lamp that an item carries. light.hpp turns it into light on the scene.
 struct PackLight {
     int x{}, y{}, reach{}, flicker{};
     Color color;
@@ -57,7 +58,6 @@ struct PackItem {
     std::vector<std::shared_ptr<const Image>> frames;
     std::vector<PackTileVariant> tile_variants;
     std::optional<PackGlow> glow;
-    std::optional<PackLight> light;
     int shadow_height{};
     PackSound sound;
     // Generate the original audition only when exporting it or comparing a
@@ -121,6 +121,9 @@ struct PackLayer {
     std::vector<PackEntryCheck> checks;
     bool contains_original_art = false;
     std::optional<PackTerrain> terrain;
+    // Light is apart from art: a pack can light what another one paints. An empty lamp puts out the one below.
+    std::map<std::uint64_t, std::optional<PackLight>> lights;
+    std::map<std::uint64_t, Color> room_lights;  // of layers: how the room before them is lit
 };
 
 // An indexed file stores one palette index in each grayscale pixel and
@@ -132,6 +135,9 @@ void append_pack_layers(std::vector<PackLayer>& layers, const PackCatalog& base,
                         std::span<const std::filesystem::path> directories, const PackImageReader& read_image,
                         const std::function<void(const PackEntryCheck&)>& warn);
 const PackItem* pack_replacement(std::span<const PackLayer> layers, std::uint64_t binding);
+// The topmost layer that says something about the light of an item decides.
+const PackLight* pack_light(std::span<const PackLayer> layers, std::uint64_t binding);
+const Color* pack_room_light(std::span<const PackLayer> layers, std::uint64_t binding);
 // Counts replacement lookups for the lifetime of a test capture.
 class PackUsage {
 public:
@@ -164,6 +170,7 @@ public:
         layers_ = layers;
     }
     const PackItem* replacement(std::uint64_t key) const { return pack_replacement(layers_, key); }
+    const PackLight* light(std::uint64_t key) const { return pack_light(layers_, key); }
     bool empty() const { return layers_.empty(); }
 
     std::optional<PoseRun> pose(CompositeRun run, Point2 root, bool mirror_x, bool mirror_y) const {

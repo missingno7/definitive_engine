@@ -94,6 +94,53 @@ int main() try {
         CHECK(usage.counts() == (def::PackUsage::Items{{1, 1}, {2, 1}, {3, 1}}));
     }
 
+    {
+        // A layer can keep its art and still say how the room before it is lit. A tile carries a lamp.
+        def::PackCatalog scene("light");
+        for (const auto kind : {def::PackKind::layer, def::PackKind::tile}) {
+            def::PackItem item;
+            item.kind = kind;
+            item.binding = std::uint64_t(kind) + 1;
+            item.name = kind == def::PackKind::layer ? "room" : "torch";
+            item.width = item.height = 1;
+            item.frames.push_back(std::make_shared<def::Image>(1, 1, std::vector{original}));
+            scene.add(std::move(item));
+        }
+        Scratch lights;
+        lights.dir += "-light";
+        CHECK(fs::create_directory(lights.dir));
+        std::ofstream(lights.dir / "two.png").put('2');
+        const auto load = [&](const char* room, const char* torch) {
+            std::ofstream(lights.dir / "pack.json") << R"({"version":1,"game":"light","items":{
+                "room":{"kind":"layer","width":1,"height":1,)" << room << R"(},
+                "torch":{"kind":"tile","width":1,"height":1,)" << torch << "}}}";
+            std::vector<def::PackLayer> layers;
+            def::append_pack_layers(layers, scene, {&lights.dir, 1}, read, [](const auto&) {});
+            return layers;
+        };
+        const auto of = [](def::PackKind kind) { return std::uint64_t(kind) + 1; };
+        const auto room = of(def::PackKind::layer), torch = of(def::PackKind::tile);
+        const auto lamps = load(R"("roomLight":"204060")", R"("light":{"rgb":"ff8000","reach":200,"opacity":90})");
+        CHECK(*def::pack_room_light(lamps, room) == (def::Color{0x20, 0x40, 0x60}));
+        CHECK(def::pack_light(lamps, torch)->reach == 200 && !def::pack_light(lamps, room));
+        CHECK(def::pack_light(lamps, torch)->color == (def::Color{255, 128, 0, 90}));
+        CHECK(lamps.front().checks.front().status == replaced);
+        // Lamps alone replace no art, above or below it.
+        CHECK(!def::pack_replacement(lamps, torch) && !def::pack_replacement(lamps, room));
+        const auto art = load(R"("file":"two.png","color":"painted")", R"("file":"two.png","color":"painted")");
+        const auto out = load(R"("roomLight":"ffffff")", R"("light":"none")");
+        const auto stack = [](auto below, const auto& above) {
+            below.insert(below.end(), above.begin(), above.end());
+            return below;
+        };
+        for (const auto& both : {stack(lamps, art), stack(art, lamps)})
+            CHECK(def::pack_replacement(both, torch)->frames.size() == 1 && def::pack_light(both, torch)->reach == 200);
+        CHECK(!def::pack_light(stack(lamps, out), torch) && def::pack_light(stack(out, lamps), torch));
+        CHECK(*def::pack_room_light(stack(lamps, out), room) == (def::Color{255, 255, 255}));
+        const auto wrong = load(R"("roomLight":"20406")", R"("roomLight":"204060")");
+        CHECK(!def::pack_room_light(wrong, room) && !def::pack_room_light(wrong, torch));
+    }
+
     auto terrain = layer;
     for (const auto key : {5u, 6u, 7u, 8u}) {
         auto& art = terrain.replacements[key];

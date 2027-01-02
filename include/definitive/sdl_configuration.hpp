@@ -10,7 +10,7 @@
 
 namespace def::sdl {
 enum class Standard {
-    fullscreen, filter, scale, pixel_shape, vsync, frame_cap, interpolation, pack_artwork, widescreen,
+    fullscreen, filter, scale, pixel_shape, vsync, frame_cap, interpolation, smooth_effects, pack_artwork, lighting, widescreen,
     volume, music, effects, mute, directional_sound, pack_sounds, touch_controls, custom, hidden
 };
 inline constexpr const char* picture_scales[]{"fit", "integer", "stretch"};
@@ -27,7 +27,9 @@ inline constexpr StandardRow standard_rows[]{
     {SettingsPage::picture, "vsync", "VSync", "Synchronize with the display"},
     {SettingsPage::picture, "frame_cap", "Frame cap", "0 follows the host default", {SettingNumber::integer, 0, 240, 1, {}, frame_caps}},
     {SettingsPage::picture, "interpolation", "Interpolation", "Smooth motion between game updates"},
+    {SettingsPage::picture, "smooth_effects", "Smooth effects", "Fades and transitions in full colour and detail"},
     {SettingsPage::picture, "pack_artwork", "Pack artwork", "Use replacement artwork"},
+    {SettingsPage::picture, "lighting", "Lighting", "Lamps, fire and shadows"},
     {SettingsPage::picture, "widescreen", "Widescreen", "Show the wide view"},
     {SettingsPage::sound, "volume", "Volume", "Overall listening level", {SettingNumber::integer, 0, 100, 10}},
     {SettingsPage::sound, "music", "Music", "Music level", {SettingNumber::integer, 0, 100, 10}},

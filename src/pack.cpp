@@ -445,42 +445,49 @@ PackTerrain load_terrain(const Fields& manifest, const PackCatalog& catalog, con
     return terrain;
 }
 
+Color load_rgb(std::string_view text, std::uint8_t alpha = 255) {
+    unsigned rgb = 0;
+    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), rgb, 16);
+    if (text.size() != 6 || parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size())
+        throw std::runtime_error("invalid RGB");
+    return detail::unpack_rgb(rgb, alpha);
+}
+
 PackGlow load_glow(const PackItem& item, const Fields& fields) {
     if (audible(item.kind) || item.kind == PackKind::layer)
         throw std::runtime_error("glow requires a sprite or tile");
     const Fields glow(fields.require("glow", JsonKind::compound));
     const int x = glow.number("x"), y = glow.number("y"), radius = glow.number("radius");
     const int opacity = glow.number("opacity", 80);
-    auto color = glow.require("rgb", JsonKind::string);
-    unsigned rgb = 0;
-    const auto parsed = std::from_chars(color.data(), color.data() + color.size(), rgb, 16);
+    auto color = load_rgb(glow.require("rgb", JsonKind::string));
     if (x < 0 || x > item.width || y < 0 || y > item.height || radius < 1 || radius > 32 ||
-        opacity < 1 || opacity > 255 || color.size() != 6 || parsed.ec != std::errc{} ||
-        parsed.ptr != color.data() + color.size())
-        throw std::runtime_error("invalid glow geometry, opacity or RGB");
+        opacity < 1 || opacity > 255)
+        throw std::runtime_error("invalid glow geometry or opacity");
     const int side = 2 * radius + 1;
     std::vector<Color> pixels(side * side);
     for (int row = -radius; row <= radius; ++row)
         for (int col = -radius; col <= radius; ++col) {
             const auto strength = std::max(0., 1. - std::hypot(col, row) / radius);
-            pixels[(row + radius) * side + col + radius] =
-                detail::unpack_rgb(rgb, std::uint8_t(std::lround(opacity * strength * strength)));
+            color.a = std::uint8_t(std::lround(opacity * strength * strength));
+            pixels[(row + radius) * side + col + radius] = color;
         }
     return {x, y, std::make_shared<Image>(side, side, std::move(pixels))};
 }
 
-PackLight load_light(const PackItem& item, const Fields& fields) {
+std::optional<PackLight> load_light(const PackItem& item, const Fields& fields) {
+    if (fields.find("light")->kind == JsonKind::string) {
+        if (fields.require("light", JsonKind::string) != "none")
+            throw std::runtime_error("invalid light");
+        return std::nullopt;
+    }
     const Fields spec(fields.require("light", JsonKind::compound));
     const int x = spec.number("x", item.width / 2), y = spec.number("y", item.height / 2);
     const int reach = spec.number("reach"), opacity = spec.number("opacity", 80), flicker = spec.number("flicker");
-    const auto color = spec.require("rgb", JsonKind::string);
-    unsigned rgb = 0;
-    const auto parsed = std::from_chars(color.data(), color.data() + color.size(), rgb, 16);
-    if (audible(item.kind) || x < 0 || x > item.width || y < 0 || y > item.height || reach < 1 || reach > 64 ||
-        opacity < 1 || opacity > 255 || flicker < 0 || flicker > 100 || color.size() != 6 ||
-        parsed.ec != std::errc{} || parsed.ptr != color.data() + color.size())
-        throw std::runtime_error("invalid terrain light");
-    return {x, y, reach, flicker, detail::unpack_rgb(rgb, std::uint8_t(opacity))};
+    const auto color = load_rgb(spec.require("rgb", JsonKind::string), std::uint8_t(opacity));
+    if (audible(item.kind) || item.kind == PackKind::layer || x < 0 || x > item.width || y < 0 || y > item.height || reach < 1 || reach > 256 ||
+        opacity < 1 || opacity > 255 || flicker < 0 || flicker > 100)
+        throw std::runtime_error("invalid light");
+    return PackLight{x, y, reach, flicker, color};
 }
 
 std::string html(std::string_view text) {
@@ -587,12 +594,13 @@ static PackLayer read_pack(const PackCatalog& base, const fs::path& directory,
             const bool variants = fields.find("variants") != nullptr;
             const bool glow = fields.find("glow") != nullptr;
             const bool light = fields.find("light") != nullptr;
+            const auto* room = fields.find("roomLight");
             const int height = fields.number("shadowHeight");
             if (height < 0 || height > 64 || (height && audible(original->kind)))
                 throw std::runtime_error("invalid shadow height");
             const bool slot = art_slot(original->kind) && original->frames.empty();
             const auto* file = fields.find("file");
-            auto item = !file && (slot || variants || glow || light || height) ? *original
+            auto item = !file && (slot || variants || glow || light || room || height) ? *original
                         : load_item(*original, fields, dir, read_image, pixels);
             std::optional<PackMusicCapture> captured;
             if (original->capture_music && (check_original_media || layer.contains_original_art) &&
@@ -609,11 +617,20 @@ static PackLayer read_pack(const PackCatalog& base, const fs::path& directory,
                 load_variants(item, fields, groups, dir, read_image, pixels, variants_by_file);
             if (glow)
                 item.glow = load_glow(item, fields);
-            if (light) item.light = load_light(item, fields);
             item.shadow_height = height;
+            if (room && item.kind != PackKind::layer)
+                throw std::runtime_error("only a layer has a room light");
+            if (light)
+                layer.lights[item.binding] = load_light(item, fields);
+            if (room)
+                layer.room_lights[item.binding] = load_rgb(fields.require("roomLight", JsonKind::string));
+            if ((light || room) && !file && !variants && !glow && !height) {
+                layer.checks.push_back({field.key, PackStatus::replaced, {}});
+                continue;
+            }
             const bool painted = file && !audible(item.kind) && item.frames.front()->indices().empty();
             const auto detail = painted ? item.live_colors : std::string();
-            const bool faithful = identical && !variants && !glow && !light && !height;
+            const bool faithful = identical && !variants && !glow && !height;
             if (faithful)
                 layer.faithful.insert(item.binding);
             else {
@@ -668,6 +685,20 @@ const PackItem* pack_replacement(std::span<const PackLayer> layers, std::uint64_
         if (it->faithful.contains(binding))
             return nullptr;
     }
+    return nullptr;
+}
+
+const PackLight* pack_light(std::span<const PackLayer> layers, std::uint64_t binding) {
+    for (auto it = layers.rbegin(); it != layers.rend(); ++it)
+        if (const auto found = it->lights.find(binding); found != it->lights.end())
+            return found->second ? &*found->second : nullptr;
+    return nullptr;
+}
+
+const Color* pack_room_light(std::span<const PackLayer> layers, std::uint64_t binding) {
+    for (auto it = layers.rbegin(); it != layers.rend(); ++it)
+        if (const auto found = it->room_lights.find(binding); found != it->room_lights.end())
+            return &found->second;
     return nullptr;
 }
 
