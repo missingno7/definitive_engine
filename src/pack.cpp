@@ -67,6 +67,8 @@ fs::path local_file(const fs::path& directory, const std::string& name, std::str
     for (const auto& part : relative)
         if (part == "." || part == ".." || part.empty())
             throw std::runtime_error("unexpected media path component");
+    if (directory.empty())
+        throw std::runtime_error("a built-in layer has no files");
     const auto full = fs::canonical(directory / relative);
     if (std::mismatch(directory.begin(), directory.end(), full.begin(), full.end()).first != directory.end())
         throw std::runtime_error("media path escapes pack");
@@ -566,10 +568,8 @@ const PackItem* PackCatalog::find(std::string_view name) const {
     return p == names_.end() ? nullptr : find(p->second);
 }
 
-static PackLayer read_pack(const PackCatalog& base, const fs::path& directory,
-                           const PackImageReader& read_image, bool check_original_media) {
-    const auto dir = fs::canonical(directory);
-    const auto raw = read(local_file(dir, "pack.json", ".json"), manifest_limit);
+static PackLayer read_manifest(const PackCatalog& base, std::string_view raw, const fs::path& dir,
+                               const PackImageReader& read_image, bool check_original_media) {
     const Fields manifest(raw);
     if (manifest.number("version") != 1 || manifest.require("game", JsonKind::string) != base.game())
         throw std::runtime_error("incompatible pack version or game");
@@ -648,6 +648,13 @@ static PackLayer read_pack(const PackCatalog& base, const fs::path& directory,
         if (!seen.contains(item.name))
             layer.checks.push_back({item.name, PackStatus::missing, {}});
     return layer;
+}
+
+static PackLayer read_pack(const PackCatalog& base, const fs::path& directory,
+                           const PackImageReader& read_image, bool check_original_media) {
+    const auto dir = fs::canonical(directory);
+    return read_manifest(base, read(local_file(dir, "pack.json", ".json"), manifest_limit), dir, read_image,
+                         check_original_media);
 }
 
 namespace {
@@ -731,6 +738,14 @@ static void report_pack(std::ostream& out, const PackLayer& layer) {
 
 PackLayer load_pack(const PackCatalog& base, const fs::path& directory, const PackImageReader& read_image) {
     return read_pack(base, directory, read_image, false);
+}
+
+PackLayer load_built_in_pack(const PackCatalog& base, std::string_view manifest) {
+    auto layer = read_manifest(base, manifest, {}, {}, false);
+    for (const auto& entry : layer.checks)
+        if (entry.status == PackStatus::invalid || entry.status == PackStatus::unknown)
+            throw std::logic_error("built-in layer: " + entry.name + ' ' + entry.detail);
+    return layer;
 }
 
 namespace {

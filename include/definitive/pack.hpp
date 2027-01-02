@@ -131,6 +131,9 @@ struct PackLayer {
 using PackImageReader = std::function<std::vector<Color>(const std::filesystem::path&, int&, int&)>;
 PackLayer load_pack(const PackCatalog& base, const std::filesystem::path& directory,
                     const PackImageReader& read_image);
+// Improvements that belong to the program itself, such as lamps, in the same form as a pack but without files. Put it
+// below the packs of the player. A mistake in it is a fault of the program.
+PackLayer load_built_in_pack(const PackCatalog& base, std::string_view manifest);
 void append_pack_layers(std::vector<PackLayer>& layers, const PackCatalog& base,
                         std::span<const std::filesystem::path> directories, const PackImageReader& read_image,
                         const std::function<void(const PackEntryCheck&)>& warn);

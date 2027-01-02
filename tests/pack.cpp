@@ -137,6 +137,20 @@ int main() try {
             CHECK(def::pack_replacement(both, torch)->frames.size() == 1 && def::pack_light(both, torch)->reach == 200);
         CHECK(!def::pack_light(stack(lamps, out), torch) && def::pack_light(stack(out, lamps), torch));
         CHECK(*def::pack_room_light(stack(lamps, out), room) == (def::Color{255, 255, 255}));
+        const auto built_in = [&](const char* entry) {
+            return def::load_built_in_pack(scene, std::string(R"({"version":1,"game":"light","items":{)") + entry + "}}");
+        };
+        const std::vector own{built_in(R"("torch":{"kind":"tile","width":1,"height":1,"light":{"rgb":"102030","reach":9}})")};
+        CHECK(def::pack_light(own, torch)->reach == 9 && def::pack_light(stack(own, lamps), torch)->reach == 200);
+        for (const auto* fault : {R"("torch":{"kind":"tile","width":1,"height":1,"file":"two.png","color":"painted"})", R"("lamp":{})"}) {
+            bool refused = false;
+            try {
+                built_in(fault);
+            } catch (const std::logic_error&) {
+                refused = true;
+            }
+            CHECK(refused);
+        }
         const auto wrong = load(R"("roomLight":"20406")", R"("roomLight":"204060")");
         CHECK(!def::pack_room_light(wrong, room) && !def::pack_room_light(wrong, torch));
     }

@@ -6,6 +6,8 @@ A pack gives lamps to its items and a light to the room. An item can declare `li
 
 **Light is apart from art.** A pack can light the original graphics without any art of its own. Of several layers the topmost one that says something decides, for each item on its own. A layer that only repaints a torch keeps the lamp below it, and a layer with lamps alone changes no picture. `"light": "none"` puts a lamp out. Read both with `pack_light` and `pack_room_light`. Without a room light the game skips the whole pass.
 
+A game can bring its own lamps in the program. Write them as the text of a manifest and load it with `load_built_in_pack`, below the packs of the player. This is the same layer on every platform and needs no extra file.
+
 1. For a lit picture collect lamps from tiles, including some beside the view, and moving objects at their sampled positions. `pack_lamp` converts each item lamp to world coordinates. Use a stable seed to stagger flicker across placements.
 2. Pass the world view, room color, lamps and a solid-cell query to `LightMap::spread`. The grid stays fixed in world coordinates, so moving the camera does not shift the light. The default cell size is four logical pixels. The light calculation uses the same grid at any output resolution or art density.
 3. Draw the scene, then apply light with a playfield clip. Draw emissive details over it and HUD or text afterward.

@@ -12,19 +12,26 @@ public:
         haze_.invalidate();
     }
     void draw(const LightMap& map, const LightMap::View& view, const SDL_FRect& field) {
-        const float sx = field.w / float(view.width), sy = field.h / float(view.height);
-        const SDL_FRect place{field.x + float(map.offset_x()) * sx, field.y + float(map.offset_y()) * sy,
-                              float(map.columns() * map.cell()) * sx, float(map.rows() * map.cell()) * sy};
-        lay(shade_, map, map.shade(), place, SDL_BLENDMODE_MOD);
-        lay(haze_, map, map.haze(), place, SDL_BLENDMODE_ADD);
+        shade_.upload(map.columns(), map.rows(), map.shade(), scaler(Filter::Linear));
+        haze_.upload(map.columns(), map.rows(), map.haze(), scaler(Filter::Linear));
+        lay(shade_, map, view, field, SDL_BLENDMODE_MOD);
+        lay(haze_, map, view, field, SDL_BLENDMODE_ADD);
+    }
+    // The shining air of the last draw once more, for a thing with a ground of its own that is drawn over the light.
+    // Clip to that thing.
+    void draw_haze(const LightMap& map, const LightMap::View& view, const SDL_FRect& field) {
+        lay(haze_, map, view, field, SDL_BLENDMODE_ADD);
     }
 
 private:
     SDL_Renderer* renderer_;
     Picture shade_, haze_;
-    void lay(Picture& picture, const LightMap& map, std::span<const Color> colors, const SDL_FRect& place, SDL_BlendMode blend) {
-        picture.upload(map.columns(), map.rows(), colors, scaler(Filter::Linear));
-        if (!SDL_SetTextureBlendMode(picture.get(), blend) || !SDL_RenderTexture(renderer_, picture.get(), nullptr, &place))
+    void lay(Picture& picture, const LightMap& map, const LightMap::View& view, const SDL_FRect& field, SDL_BlendMode blend) {
+        const float sx = field.w / float(view.width), sy = field.h / float(view.height);
+        const SDL_FRect place{field.x + float(map.offset_x()) * sx, field.y + float(map.offset_y()) * sy,
+                              float(map.columns() * map.cell()) * sx, float(map.rows() * map.cell()) * sy};
+        if (!picture.get() || !SDL_SetTextureBlendMode(picture.get(), blend) ||
+            !SDL_RenderTexture(renderer_, picture.get(), nullptr, &place))
             throw std::runtime_error(SDL_GetError());
     }
 };
