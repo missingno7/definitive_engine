@@ -20,7 +20,7 @@ A slow first present can supply a large first block of audio. The queue shortens
 
 An app can enter the background before the next SDL poll. The lifecycle watch gates the device immediately. Keep device suspension independent of app pause so returning from the background cannot unpause a game menu. Rebase elapsed time on resume and handle the ordered game event in the host.
 
-Custom event loops call `Lifecycle::device_event` on their polling thread. Device recovery opens a fresh queue with the same input format, gain, rate trim and app pause. When native layout is requested and unavailable at startup, the input format uses stereo. SDL converts it for the eventual device. Remove the lifecycle watch and join PCM producers before destroying the output. Destroy the output before quitting SDL audio.
+Custom event loops call `Lifecycle::device_event` on their polling thread. `AudioOutput` reopens a fresh queue with the same input format, gain, frequency ratio and app pause. `SoundOutput` restarts its queue controller after a reopen. When native layout is requested and unavailable at startup, the input format uses stereo. SDL converts it for the eventual device. Remove the lifecycle watch and join PCM producers before destroying the output. Destroy the output before quitting SDL audio.
 
 ## Optional AdLib synthesis
 
