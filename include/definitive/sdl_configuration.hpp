@@ -254,7 +254,10 @@ private:
         for (unsigned suffix = 0;; ++suffix) {
             auto backup = file_;
             backup += ".unreadable";
-            if (suffix) backup += "." + std::to_string(suffix);
+            if (suffix) {
+                backup += ".";
+                backup += std::to_string(suffix);
+            }
             if (std::filesystem::exists(std::filesystem::symlink_status(backup, error)))
                 continue;
             if (error && error != std::errc::no_such_file_or_directory)
