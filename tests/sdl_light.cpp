@@ -1,4 +1,5 @@
 #include <definitive/sdl_light.hpp>
+#include <array>
 #include <iostream>
 
 // The light multiplies what is drawn, adds its haze and stays in its field.
@@ -27,8 +28,25 @@ int main() try {
                       lit.r > 200 && near(lit.g, 50);
     if (!good)
         std::cerr << int(dim.r) << ' ' << int(dim.g) << ' ' << int(lit.r) << ' ' << int(lit.g) << '\n';
+    // The air over one thing, drawn again on black, is the air of the whole field there and nothing beside it.
+    const SDL_FRect thing{70, 50, 20, 20};
+    const auto shown = [&](bool whole) {
+        SDL_SetRenderClipRect(renderer, nullptr);
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
+        light.draw_haze(map, view, {0, 20, 160, 80}, whole ? SDL_FRect{0, 20, 160, 80} : thing);
+        SDL_RenderPresent(renderer);
+        std::array<def::Color, 2> seen;
+        SDL_ReadSurfacePixel(surface, 80, 60, &seen[0].r, &seen[0].g, &seen[0].b, &seen[0].a);
+        SDL_ReadSurfacePixel(surface, 65, 60, &seen[1].r, &seen[1].g, &seen[1].b, &seen[1].a);
+        return seen;
+    };
+    const auto all = shown(true), one = shown(false);
+    const bool haze = all[0].r > 30 && near(one[0].r, all[0].r) && all[1].r > 0 && one[1].r == 0;
+    if (!haze)
+        std::cerr << int(all[0].r) << ' ' << int(one[0].r) << ' ' << int(all[1].r) << ' ' << int(one[1].r) << '\n';
     light.invalidate();
-    return good ? 0 : 1;
+    return good && haze ? 0 : 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 2;
