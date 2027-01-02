@@ -3,9 +3,48 @@
 #include <definitive/indexed.hpp>
 #include <definitive/planar.hpp>
 #include <definitive/pulse.hpp>
+#include <limits>
 #include <stdexcept>
 
+namespace {
+void clock_limits() {
+    constexpr auto max = std::numeric_limits<std::uint64_t>::max();
+    constexpr auto max_rate = std::numeric_limits<std::uint32_t>::max();
+    def::Clock split(max_rate, max_rate, max_rate), once = split;
+    split.advance_units(max - 1);
+    split.advance_units(1);
+    if (once.advance_units(max) != 4'294'967'297ULL || once.phase_numerator() != 0 ||
+        split.target() != once.target() || split.phase_numerator() != once.phase_numerator())
+        throw std::runtime_error("maximal rational advance lost ticks or phase");
+
+    def::Clock overflow(2, 1, 3);
+    overflow.advance_units(2);
+    overflow.advance_units(max);
+    try {
+        overflow.advance_units(max);
+        throw std::runtime_error("clock accepted overflowing target");
+    } catch (const std::overflow_error&) {
+        if (overflow.target() != 12'297'829'382'473'034'411ULL || overflow.phase_numerator() != 1)
+            throw std::runtime_error("overflow changed clock state");
+    }
+
+    const def::Clock rate(60000, 1001);
+    for (const auto tick : {1ULL, 2ULL, 60000ULL, 12'345'678'901ULL}) {
+        const auto time = rate.elapsed_units_at_or_after(tick);
+        auto before = rate, at = rate;
+        if (before.advance_ns(time - 1) >= tick || at.advance_ns(time) != tick)
+            throw std::runtime_error("deadline is not the first unit that reaches its tick");
+    }
+    if (rate.elapsed_units_at_or_after(0) != 0 ||
+        rate.elapsed_units_at_or_after(max) != max ||
+        once.elapsed_units_at_or_after(once.target()) != max ||
+        def::Clock(2, 1, 1).elapsed_units_at_or_after(max) != max / 2 + 1)
+        throw std::runtime_error("deadline limit or rounding");
+}
+}
+
 int main() {
+    clock_limits();
     def::Indexed layer(8, 8);
     layer.glyph(0, 0, 219, 9);
     layer.glyph(0, 0, 'A', 7, true);
