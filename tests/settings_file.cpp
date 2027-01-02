@@ -50,14 +50,12 @@ int main() {
     const SettingsFile settings(path, 8);
     std::vector<std::string> warnings;
     std::string error;
-    auto decode = [](std::string_view text) { return text == "replaced"; };
-    if (SettingsFile(root / "absent", 8).load(decode, warnings) != SettingsLoad::missing ||
-        settings.load(decode, warnings) != SettingsLoad::loaded ||
-        settings.load([](auto) { return false; }, warnings) != SettingsLoad::invalid ||
-        SettingsFile(path, 7).load(decode, warnings) != SettingsLoad::invalid ||
-        SettingsFile(root, 8).load(decode, warnings) != SettingsLoad::io_error ||
-        settings.save([] { return "too big for this file"; }, error) != SettingsSave::invalid ||
-        settings.load(decode, warnings) != SettingsLoad::loaded)
+    if (SettingsFile(root / "absent", 8).read(warnings).status != TextReadStatus::Missing ||
+        settings.read(warnings).text != "replaced" ||
+        SettingsFile(path, 7).read(warnings).status != TextReadStatus::TooLarge ||
+        SettingsFile(root, 8).read(warnings).status != TextReadStatus::Failed ||
+        settings.write("too big for this file", error) != SettingsSave::invalid ||
+        settings.read(warnings).text != "replaced" || warnings.size() != 2)
         throw std::runtime_error("settings file status");
 
 #ifdef _WIN32
@@ -69,7 +67,7 @@ int main() {
     written = write_text_file_atomic(path, "new");
     CloseHandle(lock);
     if (written.status != TextWriteStatus::ReplaceFailed ||
-        settings.load(decode, warnings) != SettingsLoad::loaded)
+        settings.read(warnings).text != "replaced")
         throw std::runtime_error("failed replacement lost old contents");
 #endif
     if (std::distance(std::filesystem::directory_iterator(root), std::filesystem::directory_iterator{}) != 1)

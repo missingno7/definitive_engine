@@ -44,7 +44,6 @@ struct TextWriteResult {
 TextWriteResult write_text_file_atomic(const std::filesystem::path& path, std::string_view text);
 TextWriteResult write_binary_file_atomic(const std::filesystem::path& path, ByteView bytes);
 
-enum class SettingsLoad { loaded, missing, invalid, io_error };
 enum class SettingsSave { saved, invalid, io_error };
 
 class SettingsFile {
@@ -52,27 +51,8 @@ public:
     SettingsFile(std::filesystem::path path, std::size_t max_bytes)
         : path_(std::move(path)), max_bytes_(max_bytes) {}
 
-    // Decode receives the complete bounded text. Return false for invalid data.
-    template <class Decode>
-    SettingsLoad load(Decode decode, std::vector<std::string>& warnings) const {
-        const auto file = read(warnings);
-        switch (file.status) {
-        case TextReadStatus::Loaded:
-            return decode(std::string_view(file.text)) ? SettingsLoad::loaded : SettingsLoad::invalid;
-        case TextReadStatus::Missing: return SettingsLoad::missing;
-        case TextReadStatus::TooLarge: return SettingsLoad::invalid;
-        case TextReadStatus::Failed: return SettingsLoad::io_error;
-        }
-        return SettingsLoad::io_error;
-    }
-
-    // Encode returns the serialized settings. Size is checked before replacement.
-    template <class Encode>
-    SettingsSave save(Encode encode, std::string& error) const {
-        return write(encode(), error);
-    }
-
     TextReadResult read(std::vector<std::string>& warnings) const;
+    // Size is checked before replacement.
     SettingsSave write(std::string_view text, std::string& error) const;
 
 private:

@@ -147,7 +147,6 @@ struct VisualObject {
     std::optional<VisualExtent> extent{};
     std::string_view role{}; // static name of the object's presentation role
     bool mirrored{};
-    VisualId visual_owner() const { return owner.value_or(id); }
 };
 
 // Construct snapshots at game-owned publication points. A snapshot owns its records and exposes
