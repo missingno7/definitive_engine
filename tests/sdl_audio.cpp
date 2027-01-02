@@ -6,10 +6,94 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <thread>
 #include <vector>
+
+namespace {
+SDL_AudioStream* last_opened{};
+std::promise<void>* pause_started{};
+std::shared_future<void> finish_pause;
+
+SDL_AudioStream* open_dummy(SDL_AudioDeviceID device, const SDL_AudioSpec* format,
+                            SDL_AudioStreamCallback callback, void* context) {
+    last_opened = SDL_OpenAudioDeviceStream(device, format, callback, context);
+    return last_opened;
+}
+
+bool pause_dummy(SDL_AudioStream* stream) {
+    if (pause_started) {
+        pause_started->set_value();
+        finish_pause.wait();
+    }
+    return SDL_PauseAudioStreamDevice(stream);
+}
+}
+
+// Observe the dummy driver's actual logical ID and hold its device call
+// without adding a test option to the playback interface.
+#define SDL_OpenAudioDeviceStream open_dummy
+#define SDL_PauseAudioStreamDevice pause_dummy
+#include "../src/sdl_audio_output.cpp"
+#undef SDL_OpenAudioDeviceStream
+#undef SDL_PauseAudioStreamDevice
+
+namespace {
+bool loss_at_each_cut() {
+    for (int cut = 0; cut != 3; ++cut) {
+        def::sdl::AudioOutput output({48000, 2, true});
+        if (!output.available() || !output.set_gain(.25f) || !output.set_frequency_ratio(1.0625f)) return false;
+        const auto old = SDL_GetAudioStreamDevice(last_opened);
+        def::sdl::Lifecycle life(output);
+        const auto dispatch = [&](Uint32 type, SDL_AudioDeviceID device = 0) {
+            SDL_Event e{};
+            e.type = type;
+            if (type == SDL_EVENT_AUDIO_DEVICE_REMOVED) e.adevice.which = device;
+            if (!SDL_PushEvent(&e)) return false;
+            def::Diagnostics stats;
+            def::sdl::poll(stats, [&](const auto& queued) { life.device_event(queued); });
+            return true;
+        };
+        const std::array<float, 96> pcm{};
+        if (!output.queue(pcm) || output.queued_frames() != 48) return false;
+        if (cut == 0 && !dispatch(SDL_EVENT_AUDIO_DEVICE_REMOVED, old)) return false;
+        if (!dispatch(SDL_EVENT_WILL_ENTER_BACKGROUND) || !life.suspended()) return false;
+        if (cut == 1 && (!dispatch(SDL_EVENT_AUDIO_DEVICE_REMOVED, old) || output.available())) return false;
+        if (!dispatch(SDL_EVENT_DID_ENTER_FOREGROUND) || life.suspended()) return false;
+        if (cut == 2 && !dispatch(SDL_EVENT_AUDIO_DEVICE_REMOVED, old)) return false;
+        if (!output.available() || !old || SDL_GetAudioStreamDevice(last_opened) == old ||
+            output.queued_frames() || SDL_GetAudioStreamGain(last_opened) != .25f ||
+            SDL_GetAudioStreamFrequencyRatio(last_opened) != 1.0625f ||
+            !SDL_AudioStreamDevicePaused(last_opened) || !output.queue(pcm) ||
+            output.queued_frames() != 48) return false;
+    }
+    return true;
+}
+
+bool submission_during_pause() {
+    def::sdl::SoundOutput output({{48000, 2}, 1200, 480});
+    def::sdl::Lifecycle life(output);
+    std::promise<void> entered, released;
+    auto starting = entered.get_future();
+    pause_started = &entered;
+    finish_pause = released.get_future().share();
+    auto watch = std::async(std::launch::async, [] {
+        SDL_Event e{};
+        e.type = SDL_EVENT_WILL_ENTER_BACKGROUND;
+        return SDL_PushEvent(&e);
+    });
+    const bool waiting = starting.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+    const std::array<def::Stereo, 480> pcm{};
+    auto submission = std::async(std::launch::async, [&] { return output.push(pcm); });
+    const bool returned = submission.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+    released.set_value();
+    const bool sent = watch.get(), accepted = submission.get();
+    pause_started = nullptr;
+    return waiting && returned && sent && accepted && life.suspended() && output.queued_frames() == 0;
+}
+}
 
 int main() {
     if (!SDL_Init(SDL_INIT_AUDIO | SDL_INIT_EVENTS)) {
@@ -147,6 +231,8 @@ int main() {
             !sound.push(pcm) || sound.stats().pushes != suspended + 1)
             return 27;
     }
+    if (!loss_at_each_cut()) return 31;
+    if (!submission_during_pause()) return 32;
     SDL_Quit();
     std::cout << "SDL PCM queue ok\n";
     return 0;

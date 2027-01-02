@@ -3,11 +3,21 @@
 #include <definitive/sdl_gamepads.hpp>
 #include <definitive/sdl_data_folder.hpp>
 #include <algorithm>
+#include <vector>
 
 struct Device {
     bool asleep{};
     void suspend(bool value) { asleep = value; }
 };
+
+bool SDLCALL watch_only(void*, SDL_Event* event) {
+    event->common.timestamp = 0;
+    return true;
+}
+
+bool SDLCALL keep_relay(void*, SDL_Event* event) {
+    return event->common.timestamp != 0;
+}
 
 bool pad_policies() {
     using namespace def::sdl;
@@ -58,6 +68,7 @@ int main() {
         waits.stalled(254'000'000) || !waits.stalled(254'000'000))
         return 8;
     if (app_event(SDL_EVENT_WINDOW_CLOSE_REQUESTED) != AppEvent::quit ||
+        app_event(SDL_EVENT_RENDER_DEVICE_LOST) != AppEvent::quit ||
         app_event(SDL_EVENT_WINDOW_FOCUS_LOST) != AppEvent::focus_lost ||
         app_event(SDL_EVENT_RENDER_TARGETS_RESET) != AppEvent::reset)
         return 6;
@@ -85,7 +96,7 @@ int main() {
     std::array order{SDL_EVENT_WINDOW_FOCUS_LOST, SDL_EVENT_WINDOW_FOCUS_GAINED,
                      SDL_EVENT_WILL_ENTER_BACKGROUND, SDL_EVENT_DID_ENTER_BACKGROUND,
                      SDL_EVENT_WILL_ENTER_FOREGROUND, SDL_EVENT_DID_ENTER_FOREGROUND,
-                     SDL_EVENT_RENDER_DEVICE_LOST};
+                     SDL_EVENT_RENDER_TARGETS_RESET};
     std::ranges::sort(order);
     do {
         const auto before = [&](auto a, auto b) {
@@ -172,6 +183,24 @@ int main() {
             }, [&] { return frames == 2; });
         if (!posted || elapsed || resumed_stats[def::Phase::frame].samples != 0 || !life.take_resume())
             return 23;
+
+        SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
+        SDL_SetEventFilter(watch_only, nullptr);
+        for (auto type : {SDL_EVENT_DID_ENTER_BACKGROUND, SDL_EVENT_WILL_ENTER_FOREGROUND,
+                          SDL_EVENT_DID_ENTER_FOREGROUND, SDL_EVENT_TERMINATING}) {
+            event = {};
+            event.type = type;
+            if (!SDL_PushEvent(&event)) return 28;
+        }
+        SDL_SetEventFilter(nullptr, nullptr);
+        // The pushed copies stand in for the native watch calls. Remove them
+        // to reproduce SDL's watch-only lifecycle delivery.
+        SDL_FilterEvents(keep_relay, nullptr);
+        std::vector<def::sdl::AppEvent> delivered;
+        def::sdl::poll(stats, [&](const SDL_Event& e) { delivered.push_back(app_event(e.type)); });
+        if (delivered != std::vector{AppEvent::suspended, AppEvent::resumed, AppEvent::quit} ||
+            life.suspended() || !life.take_resume())
+            return 29;
     }
     SDL_Quit();
     return 0;

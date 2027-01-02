@@ -47,7 +47,6 @@ if(DEF_BUILD_SDL)
         set_tests_properties(${module} PROPERTIES TIMEOUT 15 ENVIRONMENT
             "SDL_VIDEO_DRIVER=dummy;SDL_AUDIO_DRIVER=dummy;SDL_RENDER_DRIVER=software")
     endforeach()
-    def_audio(sdl_audio_tests)
     def_run_log(sdl_run_log_tests)
     include("../cmake/Overlay.cmake")
     def_overlay(sdl_system_menu_tests)

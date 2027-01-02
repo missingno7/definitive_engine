@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cstdio>
 #include <fstream>
 
 #if defined(_WIN32)
@@ -155,6 +156,7 @@ std::error_code detail::recover_console_file(const fs::path& path) {
     std::error_code error;
     const auto backup = backup_for(path);
     if (present(path, error)) {
+        if (!fs::is_regular_file(fs::symlink_status(path, error))) return error ? error : exists;
         if (fs::is_regular_file(fs::symlink_status(backup, error))) fs::remove(backup, error);
         return {};
     }

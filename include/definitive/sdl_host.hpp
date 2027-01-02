@@ -29,6 +29,7 @@ inline AppEvent app_event(Uint32 type) {
     case SDL_EVENT_QUIT:
     case SDL_EVENT_TERMINATING:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+    case SDL_EVENT_RENDER_DEVICE_LOST:
         return AppEvent::quit;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         return AppEvent::focus_lost;
@@ -41,7 +42,6 @@ inline AppEvent app_event(Uint32 type) {
         return AppEvent::resumed;
     case SDL_EVENT_RENDER_DEVICE_RESET:
     case SDL_EVENT_RENDER_TARGETS_RESET:
-    case SDL_EVENT_RENDER_DEVICE_LOST:
         return AppEvent::reset;
     default:
         return AppEvent::other;
@@ -145,8 +145,8 @@ public:
     }
 };
 
-// A mobile app can be frozen before the next poll. Only notify the audio
-// device and update atomics here. The game receives ordered events via poll.
+// One watch per host event loop. A mobile app can freeze before the next
+// poll, so gate the device immediately and deliver game events through poll.
 class Lifecycle {
     std::atomic<bool> asleep_{};
     std::atomic<bool> resumed_{};
@@ -239,6 +239,8 @@ void run(Display& display, Lifecycle& life, Diagnostics& stats, Event event, Fra
         [&] {
             poll(stats, [&](const SDL_Event& e) {
                 life.device_event(e);
+                if (e.type == SDL_EVENT_RENDER_DEVICE_LOST)
+                    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "The renderer device was lost.");
                 if (e.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
                     resumed = true;
                     display.reset_present_waits();

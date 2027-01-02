@@ -113,7 +113,7 @@ AudioOutput::~AudioOutput() {
 
 bool AudioOutput::available() const {
     std::scoped_lock lock(impl_->mutex);
-    return impl_->stream != nullptr;
+    return impl_->stream != nullptr && !impl_->reopen;
 }
 int AudioOutput::sample_rate() const { return impl_->rate; }
 int AudioOutput::channels() const { return impl_->channels; }
@@ -128,7 +128,7 @@ std::optional<std::size_t> AudioOutput::try_queued_frames() const {
 }
 
 std::optional<std::size_t> AudioOutput::Impl::depth() {
-    if (!stream)
+    if (!stream || reopen)
         return {};
     const int bytes = SDL_GetAudioStreamQueued(stream);
     if (bytes < 0)
@@ -236,16 +236,14 @@ bool AudioOutput::pause(bool paused) {
 }
 
 bool AudioOutput::Impl::pause(bool paused) {
-    if (!stream) {
-        app_paused = paused;
+    if (paused == app_paused)
+        return stream && !reopen;
+    app_paused = paused;
+    if (!stream || reopen) return false;
+    if (!lifecycle_suspended && !(paused ? SDL_PauseAudioStreamDevice(stream) : SDL_ResumeAudioStreamDevice(stream))) {
+        reopen = true;
         return false;
     }
-    if (paused == app_paused)
-        return true;
-    if (!lifecycle_suspended &&
-        !(paused ? SDL_PauseAudioStreamDevice(stream) : SDL_ResumeAudioStreamDevice(stream)))
-        return false;
-    app_paused = paused;
     return true;
 }
 
@@ -277,31 +275,35 @@ bool AudioOutput::device_event(const SDL_Event& event) {
     const bool audio = event.type == SDL_EVENT_AUDIO_DEVICE_ADDED || event.type == SDL_EVENT_AUDIO_DEVICE_REMOVED;
     if (!foreground && (!audio || event.adevice.recording)) return false;
     auto& sink = *impl_;
-    std::scoped_lock control(sink.device_mutex);
-    if (!sink.rate) return false;
-    const bool removed = event.type == SDL_EVENT_AUDIO_DEVICE_REMOVED && sink.stream &&
-        SDL_GetAudioStreamDevice(sink.stream) == event.adevice.which;
-    if (removed) sink.reopen = true;
-    if (!sink.reopen) return false;
     SDL_AudioStream* old;
+    bool suspended;
     {
+        std::scoped_lock control(sink.device_mutex);
+        if (!sink.rate) return false;
+        if (event.type == SDL_EVENT_AUDIO_DEVICE_REMOVED && sink.stream) {
+            const auto bound = SDL_GetAudioStreamDevice(sink.stream);
+            if (!bound || bound == event.adevice.which) sink.reopen = true;
+        }
+        if (!sink.reopen) return false;
         std::scoped_lock lock(sink.mutex);
         old = std::exchange(sink.stream, nullptr);
+        suspended = sink.lifecycle_suspended;
         sink.observed_nonempty = false;
         sink.previously_empty = true;
     }
+    // Opening and closing can deliver SDL events. Neither of the locks used
+    // by the lifecycle watch can be held across those calls.
     if (old) SDL_DestroyAudioStream(old);
-    if (sink.lifecycle_suspended) return true;
-    auto* opened = sink.open();
+    if (suspended) return true;
+    std::unique_ptr<SDL_AudioStream, decltype(&SDL_DestroyAudioStream)> opened(sink.open(), SDL_DestroyAudioStream);
     if (!opened) return true;
-    if (!sink.app_paused && !SDL_ResumeAudioStreamDevice(opened)) {
-        SDL_DestroyAudioStream(opened);
+    std::scoped_lock control(sink.device_mutex);
+    if (!sink.app_paused && !sink.lifecycle_suspended && !SDL_ResumeAudioStreamDevice(opened.get()))
         return true;
-    }
     std::scoped_lock lock(sink.mutex);
-    SDL_SetAudioStreamGain(opened, sink.gain);
-    SDL_SetAudioStreamFrequencyRatio(opened, sink.ratio);
-    sink.stream = opened;
+    SDL_SetAudioStreamGain(opened.get(), sink.gain);
+    SDL_SetAudioStreamFrequencyRatio(opened.get(), sink.ratio);
+    sink.stream = opened.release();
     sink.reopen = false;
     return true;
 }
@@ -446,7 +448,6 @@ void SoundOutput::suspend(bool suspended) {
 void SoundOutput::device_event(const SDL_Event& event) {
     if (event.type != SDL_EVENT_AUDIO_DEVICE_ADDED && event.type != SDL_EVENT_AUDIO_DEVICE_REMOVED &&
         event.type != SDL_EVENT_DID_ENTER_FOREGROUND) return;
-    std::scoped_lock device_lock(device_mutex_);
     if (!output_.device_event(event)) return;
     std::scoped_lock lock(mutex_);
     reset_locked();

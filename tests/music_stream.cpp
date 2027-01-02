@@ -109,9 +109,9 @@ int main(int argc, char** argv) try {
     require(track.frames() == frames && track.pcm.capacity() == 0, "music was loaded into memory");
     def::MusicStream stream(track);
     auto memory = [] {
-        def::PackSound track(48000, {25, 50});
-        def::MusicStream cursor(track);
-        track.pcm[0] = 0;
+        def::PackSound memory_track(48000, {25, 50});
+        def::MusicStream cursor(memory_track);
+        memory_track.pcm[0] = 0;
         return cursor;
     }();
     require(memory.pcm_at(0) == std::array<std::int16_t, 2>{25, 25},

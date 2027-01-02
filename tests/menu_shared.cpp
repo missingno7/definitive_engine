@@ -61,4 +61,15 @@ int main() {
         std::string_view(def::keyboard::by_pc(up->pc_make)->legacy) != "up")
         return 13;
 
+    for (const auto safe : {def::Box{0, 0, 1280, 720}, def::Box{100, 0, 2200, 1080}}) {
+        def::Menu menu;
+        menu.pages({{"Touch", {{.label = "Touch controls", .id = "controls"}}}});
+        menu.layout(safe, {.footer_rows = 1});
+        menu.open();
+        const std::string help = "Draw the controls whenever a finger touches.";
+        const auto drawing = menu.draw("Settings", {.help = help});
+        const auto footer = std::ranges::find(drawing, def::UiDraw::TextRole::help, &def::UiDraw::text_role);
+        if (footer == drawing.end() || footer->label != help || footer->text_pixels != 8)
+            return 14;
+    }
 }
