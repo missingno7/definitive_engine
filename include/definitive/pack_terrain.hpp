@@ -24,7 +24,11 @@ public:
 
     void update(std::span<const PackLayer> layers, std::span<const std::uint64_t> grid,
                 int width, int height, std::uint64_t epoch, std::uint64_t revision);
-    const TerrainChoice& at(int column, int row) const { return choices_.at(row * width_ + column); }
+    const TerrainChoice& at(int column, int row) const {
+        if (column < 0 || column >= width_ || row < 0 || row >= height_)
+            throw std::out_of_range("terrain cell outside the grid");
+        return choices_[std::size_t(row) * width_ + column];
+    }
 
 private:
     struct Placed {

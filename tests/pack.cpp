@@ -80,6 +80,7 @@ int main() try {
     CHECK(tile.frames.empty() && tile.glow && tile.glow->image->pixel(2, 2) == (def::Color{255, 128, 0, 60}));
     CHECK(tile.glow->image->pixel(0, 0).a == 0);
     CHECK(def::TerrainResolver::connection(tile, 1, 0, {}) == 0);
+    CHECK(def::TerrainResolver::connection(tile, -1, 0, {}) == 0);
     CHECK(!def::TerrainResolver::connection(tile, 2, 0, {}));
     CHECK(!def::TerrainResolver::connection(tile, 1, 0, {std::uint64_t{1}, {}, {}, {}}));
     CHECK(tile.tile_variants[0].image->pixel(0, 0) == changed);
@@ -106,6 +107,11 @@ int main() try {
     def::TerrainResolver terrain_resolver;
     const auto layers = std::span(&terrain, 1);
     terrain_resolver.update(layers, cells, 5, 2, 1, 1);
+    try {
+        terrain_resolver.at(5, 0);
+        CHECK(false);
+    } catch (const std::out_of_range&) {
+    }
     CHECK(terrain_resolver.at(0, 0).surface == &terrain.replacements.at(5));
     CHECK(terrain_resolver.at(0, 1).mirror && terrain_resolver.at(0, 1).column == 1);
     CHECK(!terrain_resolver.at(2, 0).surface && !terrain_resolver.at(2, 0).connection);

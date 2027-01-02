@@ -228,7 +228,7 @@ PackItem load_item(const PackItem& base, const Fields& fields, const fs::path& d
     const int frame_width = width / count;
     const int scale = frame_width / base.width;
     if (base.kind != PackKind::layer && (scale < 1 || scale > 8 || frame_width != base.width * scale ||
-                                        height != base.height * scale))
+                                        height != std::int64_t(base.height) * scale))
         throw std::runtime_error("wrong image size, expected a matching 1x–8x density");
     if (pixels.size() > pixel_budget - total_pixels)
         throw std::runtime_error("pack exceeds decoded image budget");
@@ -542,8 +542,13 @@ void PackCatalog::add(PackItem item) {
                })) {
         throw std::invalid_argument("invalid pack image: " + item.name);
     }
-    names_.emplace(item.name, item.binding);
-    items_.emplace(item.binding, std::move(item));
+    const auto entry = names_.emplace(item.name, item.binding).first;
+    try {
+        items_.emplace(item.binding, std::move(item));
+    } catch (...) {
+        names_.erase(entry);
+        throw;
+    }
 }
 
 const PackItem* PackCatalog::find(std::uint64_t binding) const {

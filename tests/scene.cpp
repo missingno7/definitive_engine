@@ -41,6 +41,18 @@ int main() try {
             "world object interpolation");
     require(near(middle.objects[1].position.x, 17) && near(middle.objects[1].position.y, 22),
             "attached object follows parent");
+    auto foreign = *after.find(attached);
+    foreign.parent = VisualId{100, 1};
+    try {
+        after.world_position(foreign);
+        require(false, "accepted an attachment to a missing parent");
+    } catch (const std::invalid_argument&) {
+    }
+    try {
+        after.attach(std::span(middle.objects).first(1));
+        require(false, "accepted an incomplete pose buffer");
+    } catch (const std::invalid_argument&) {
+    }
     require(middle.objects[1].visual_owner() == attached,
             "resolved attachment retains its identity independently of visual ownership");
     require(middle.objects[0].size == LogicalSize{16, 24}, "logical bounds are preserved");
@@ -97,6 +109,19 @@ int main() try {
     } catch (const std::invalid_argument&) {
         require(true, "rejects duplicate identity");
     }
+
+    constexpr unsigned depth = 60'000;
+    std::vector<VisualObject> chain;
+    chain.reserve(depth);
+    for (unsigned i = 0; i < depth; ++i) {
+        chain.push_back({{i, 1}, 0, {1, 1}, {1, 0}});
+        if (i + 1 < depth) chain.back().parent = VisualId{i + 1, 1};
+    }
+    const SceneSnapshot deep(0, {}, std::move(chain));
+    const auto resolved = sample_scene(deep, deep, 1);
+    require(resolved.objects.front().position.x == depth &&
+                resolved.objects.back().position.x == 1,
+            "deep attachment order");
 
     std::cout << "scene: " << checks << " checks passed\n";
     return 0;

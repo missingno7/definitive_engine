@@ -19,20 +19,27 @@ bool in_rows(const PackTerrain& terrain, int y) {
 
 std::array<std::optional<std::uint64_t>, 4> TerrainResolver::neighbors(
     std::span<const std::uint64_t> grid, int width, int height, int x, int y) {
-    const auto at = [&](int col, int row) -> std::optional<std::uint64_t> {
+    const auto at = [&](std::int64_t col, std::int64_t row) -> std::optional<std::uint64_t> {
         if (col < 0 || col >= width || row < 0 || row >= height)
             return std::nullopt;
-        return grid[row * width + col];
+        const auto index = std::uint64_t(row) * width + col;
+        if (index >= grid.size()) return std::nullopt;
+        return grid[static_cast<std::size_t>(index)];
     };
-    return {at(x, y - 1), at(x + 1, y), at(x, y + 1), at(x - 1, y)};
+    const auto column = std::int64_t(x), row = std::int64_t(y);
+    return {at(column, row - 1), at(column + 1, row), at(column, row + 1), at(column - 1, row)};
 }
 
 std::optional<std::size_t> TerrainResolver::connection(const PackItem& item, int column, int row,
     const std::array<std::optional<std::uint64_t>, 4>& nearby) {
-    const auto mod = [](int coordinate, int repeat) { return (coordinate % repeat + repeat) % repeat; };
+    const auto mod = [](int coordinate, int repeat) {
+        const int offset = coordinate % repeat;
+        return offset < 0 ? offset + repeat : offset;
+    };
     for (std::size_t n = 0; n < item.tile_variants.size(); ++n) {
         const auto& variant = item.tile_variants[n];
-        if (mod(column, variant.repeat_x) != variant.column || mod(row, variant.repeat_y) != variant.row)
+        if (variant.repeat_x <= 0 || variant.repeat_y <= 0 ||
+            mod(column, variant.repeat_x) != variant.column || mod(row, variant.repeat_y) != variant.row)
             continue;
         bool matches = true;
         for (std::size_t i = 0; i < nearby.size(); ++i) {
@@ -49,7 +56,8 @@ std::optional<std::size_t> TerrainResolver::connection(const PackItem& item, int
 
 void TerrainResolver::update(std::span<const PackLayer> layers, std::span<const std::uint64_t> grid,
                              int width, int height, std::uint64_t epoch, std::uint64_t revision) {
-    if (width <= 0 || height <= 0 || grid.size() != std::size_t(width) * height)
+    if (width <= 0 || height <= 0 || grid.size() > std::numeric_limits<int>::max() ||
+        grid.size() != std::uint64_t(width) * height)
         throw std::invalid_argument("invalid terrain grid");
     const bool reset = width_ != width || height_ != height || epoch_ != epoch;
     if (!reset && revision_ == revision)
@@ -90,11 +98,11 @@ void TerrainResolver::update(std::span<const PackLayer> layers, std::span<const 
             for (const auto& placement : placed_)
                 if (placement.rule == &rule) paint(placement);
             const int first = std::max(0, terrain.from_row);
-            const int last = std::min(height, terrain.to_row + 1) - rule.height;
+            const int last = std::min(height - 1, terrain.to_row) + 1 - rule.height;
             std::vector<int> anchors;
             if (reset) {
                 for (int y = first; y <= last; ++y)
-                    for (int x = 0; x + rule.width <= width; ++x) anchors.push_back(y * width + x);
+                    for (int x = 0; x <= width - rule.width; ++x) anchors.push_back(y * width + x);
             } else {
                 for (const int cell : changed) {
                     const int col = cell % width, row = cell / width;
@@ -139,7 +147,7 @@ void TerrainResolver::update(std::span<const PackLayer> layers, std::span<const 
     for (const int i : changed) {
         dirty[i] = true;
         if (i >= width) dirty[i - width] = true;
-        if (i + width < int(grid.size())) dirty[i + width] = true;
+        if (i < int(grid.size()) - width) dirty[i + width] = true;
         if (i % width) dirty[i - 1] = true;
         if (i % width + 1 < width) dirty[i + 1] = true;
     }

@@ -198,8 +198,23 @@ public:
                     parents_[i] = static_cast<std::size_t>(found - objects_.data());
                 }
             std::vector<unsigned char> marks(objects_.size());
-            for (std::size_t i = 0; i < objects_.size(); ++i)
-                visit(i, marks);
+            std::vector<std::size_t> chain;
+            for (std::size_t i = 0; i < objects_.size(); ++i) {
+                auto parent = i;
+                while (parent != absent && marks[parent] == 0) {
+                    chain.push_back(parent);
+                    marks[parent] = 1;
+                    parent = parents_[parent];
+                }
+                if (parent != absent && marks[parent] == 1)
+                    throw std::invalid_argument("cyclic visual attachment");
+                while (!chain.empty()) {
+                    const auto child = chain.back();
+                    chain.pop_back();
+                    if (parents_[child] != absent) order_.push_back(child);
+                    marks[child] = 2;
+                }
+            }
         }
     }
 
@@ -217,6 +232,7 @@ public:
         // A caller can also supply a copy with a different local offset.
         if (object.parent) {
             const auto* first = find(*object.parent);
+            if (!first) throw std::invalid_argument("missing attachment parent");
             for (auto parent = static_cast<std::size_t>(first - objects_.data());
                  parent != absent; parent = parents_.empty() ? absent : parents_[parent]) {
                 point.x += objects_[parent].position.x;
@@ -228,6 +244,8 @@ public:
 
     template<class Draw>
     void attach(std::span<Draw> draw) const {
+        if (draw.size() != objects_.size())
+            throw std::invalid_argument("expected one pose per scene object");
         for (auto i : order_) {
             const auto parent = parents_[i];
             draw[i].position.x += draw[parent].position.x;
@@ -238,16 +256,6 @@ public:
 private:
     static constexpr auto absent = std::numeric_limits<std::size_t>::max();
     static bool finite(Point2 p) { return std::isfinite(p.x) && std::isfinite(p.y); }
-    void visit(std::size_t i, std::vector<unsigned char>& marks) {
-        if (marks[i] == 2) return;
-        if (marks[i] == 1) throw std::invalid_argument("cyclic visual attachment");
-        marks[i] = 1;
-        if (parents_[i] != absent) {
-            visit(parents_[i], marks);
-            order_.push_back(i);
-        }
-        marks[i] = 2;
-    }
     std::uint64_t epoch_;
     Point2 camera_;
     std::vector<VisualObject> objects_;
