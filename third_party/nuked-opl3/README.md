@@ -2,7 +2,7 @@
 
 Copyright (C) 2013–2020 Nuke.YKT. This shared library is licensed under the GNU LGPL version 2.1 or later. See [LICENSE](LICENSE). The Definitive Engine and its C++ adapter are MIT-licensed.
 
-The source is based on [Nuked OPL3 `765ec962e473`](https://github.com/nukeykt/Nuked-OPL3/tree/765ec962e473), with the UGH! Definitive and Overkill Definitive optimizations from 2026-12-31. The engine adds the opaque `chip.h` ABI and renders short blocks in nine-channel melodic mode. Between buffered writes it advances the shared clocks once, carries each operator's phase, envelope and feedback across the block, then applies the chip's stereo sample delay. At a buffered write boundary it steps samples normally. Rhythm and upper-bank synthesis use the regular processing order. The 44.1 kHz stream uses the regular resampler. The 48 kHz melodic path uses integer arithmetic throughout.
+The source is based on commit `765ec962e473` of [Nuked OPL3](https://github.com/nukeykt/Nuked-OPL3), with the UGH! Definitive and Overkill Definitive optimizations from 2026-12-31. The engine adds the opaque `chip.h` ABI and renders short blocks in nine-channel melodic mode. Between buffered writes it advances the shared clocks once, carries each operator's phase, envelope and feedback across the block, then applies the chip's stereo sample delay. At a buffered write boundary it steps samples normally. Rhythm and upper-bank synthesis use the regular processing order. The 44.1 kHz stream uses the regular resampler. The 48 kHz melodic path uses integer arithmetic throughout.
 
 ## Build a replacement
 

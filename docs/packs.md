@@ -42,7 +42,7 @@ Paths are relative to the layer folder. Media must stay inside that folder. Use 
 
 ## Pictures and animation
 
-Use straight-alpha PNG. The pivot is measured in logical pixels from the unflipped top left. For images, tiles, clips and glyphs, each frame uses the declared logical dimensions multiplied by the same whole density from 1× to 8×. Layer images have their own sizing rules in the game. Lay frames left to right with no gutters. PNG dimensions may be at most 8,192 in each direction and a strip may have up to 1,024 frames.
+Use straight-alpha PNG. The pivot is measured in logical pixels from the unflipped top left. For images, tiles, clips and glyphs, each frame uses the declared logical dimensions multiplied by the same whole density from 1× to 8×. Layer images have their own sizing rules in the game. Lay frames left to right with no gutters. PNG dimensions may be at most 8,192 in each direction and a strip may have up to 1,024 frames. The SDL image reader also limits a PNG to 16 × 1,024 × 1,024 pixels.
 
 A positive `periodMs` gives one full presentation cycle, up to 600,000 milliseconds. `placePhase` offsets that clock by a stable placement key. For a declared animation slot the pack can use `periodMs: 0` and follow the game’s published phase. Other multi-frame images need a positive period.
 
@@ -65,7 +65,7 @@ Later layers take priority within each rule type. When a cell changes, its art r
 
 ## Sounds and music
 
-A `sound` slot takes mono signed PCM16 WAV from 8 to 192 kHz, up to one minute, with no loop field. A `music` slot takes mono or stereo PCM16 WAV or Ogg Vorbis, also from 8 to 192 kHz. A music item can set `"loopStart": 22050` to jump to source frame 22,050 when playback repeats. A frame holds one sample per channel. Indices start at zero. The game still decides when to repeat, stop, fade or cut a cue.
+A `sound` slot takes mono signed PCM16 WAV from 8 to 192 kHz, up to one minute, with no loop field. A `music` slot takes mono or stereo PCM16 WAV or Ogg Vorbis, also from 8 to 192 kHz. A music item can set `"loopStart": 22050` to make the stream repeat from source frame 22,050. A frame holds one sample per channel. Indices start at zero. With no loop field the game's repeat flag controls what happens at the end. The game can stop, fade or cut the cue in either case.
 
 The checker opens music files and validates format, length and loop position. Music file size is limited to 4,294,967,295 bytes for WAV and 2,147,483,647 bytes for Vorbis. An original music export can be an audition of a sequencer. An identical entry selects the original playback path. See [sound playback](sound.md) for the runtime contract.
 

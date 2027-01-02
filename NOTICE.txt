@@ -33,3 +33,9 @@ the license, source provenance and instructions for rebuilding the library.
 
 The music stream includes stb_vorbis by Sean Barrett, pinned to stb commit
 1ee679ca. The engine uses its MIT license. See third_party/stb/LICENSE.
+
+The bitmap UI uses the first 128 VGA BIOS 8x8 glyphs in CP437 order, via
+pre2_definitive e1fdcad (src/app/vga_font8x8.hpp). That source uses the
+vgafont8 table in SeaBIOS vgasrc/vgafonts.c at
+f93d9a49f7f1e6a90d1831fc415424d38681ea4e. SeaBIOS identifies the fonts in
+fntcol16.zip as public domain.
