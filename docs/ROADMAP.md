@@ -25,7 +25,11 @@ shared.
 4. **Prove the principles.** Use the shared parts in all nine games, then perhaps in one or two more. Generalise
    what fits them all, and remove what does not.
 5. **Management of packs.** Installing, choosing, combining and updating packs with art, sound, light and other
-   improvements. It starts when the principles of point 4 hold.
+   improvements. It starts when the principles of point 4 hold. Packs lie in layers:
+   - the original data, which the player supplies and nobody distributes;
+   - our own enhancements of it, such as lamps, effects and additions to existing maps, without anything of the
+     original, so they can belong to the default look;
+   - a pack of the player's choice on top. What it says wins, what it leaves out comes from below.
 
 ## Later
 
