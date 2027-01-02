@@ -702,11 +702,18 @@ const PackItem* pack_replacement(std::span<const PackLayer> layers, std::uint64_
     return nullptr;
 }
 
-const PackLight* pack_light(std::span<const PackLayer> layers, std::uint64_t binding) {
-    for (auto it = layers.rbegin(); it != layers.rend(); ++it)
-        if (const auto found = it->lights.find(binding); found != it->lights.end())
-            return found->second ? &*found->second : nullptr;
-    return nullptr;
+const PackLight* pack_light(std::span<const PackLayer> layers, std::uint64_t binding,
+                           std::optional<std::uint64_t> fallback) {
+    const auto find = [&](std::uint64_t key) -> const std::optional<PackLight>* {
+        for (auto it = layers.rbegin(); it != layers.rend(); ++it)
+            if (const auto found = it->lights.find(key); found != it->lights.end())
+                return &found->second;
+        return nullptr;
+    };
+    const auto* declaration = find(binding);
+    if (!declaration && fallback && *fallback != binding)
+        declaration = find(*fallback);
+    return declaration && *declaration ? &**declaration : nullptr;
 }
 
 const Color* pack_room_light(std::span<const PackLayer> layers, std::uint64_t binding) {

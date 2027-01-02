@@ -138,8 +138,9 @@ void append_pack_layers(std::vector<PackLayer>& layers, const PackCatalog& base,
                         std::span<const std::filesystem::path> directories, const PackImageReader& read_image,
                         const std::function<void(const PackEntryCheck&)>& warn);
 const PackItem* pack_replacement(std::span<const PackLayer> layers, std::uint64_t binding);
-// The topmost layer that says something about the light of an item decides.
-const PackLight* pack_light(std::span<const PackLayer> layers, std::uint64_t binding);
+// The topmost declaration for an item decides. An explicit "none" also stops fallback.
+const PackLight* pack_light(std::span<const PackLayer> layers, std::uint64_t binding,
+                           std::optional<std::uint64_t> fallback = {});
 const Color* pack_room_light(std::span<const PackLayer> layers, std::uint64_t binding);
 // Counts replacement lookups for the lifetime of a test capture.
 class PackUsage {
@@ -174,6 +175,9 @@ public:
     }
     const PackItem* replacement(std::uint64_t key) const { return pack_replacement(layers_, key); }
     const PackLight* light(std::uint64_t key) const { return pack_light(layers_, key); }
+    const PackLight* light(const PresentedObject& object) const {
+        return pack_light(layers_, object.asset, object.animation ? std::optional(object.animation->clip) : std::nullopt);
+    }
     bool empty() const { return layers_.empty(); }
 
     std::optional<PoseRun> pose(CompositeRun run, Point2 root, bool mirror_x, bool mirror_y) const {

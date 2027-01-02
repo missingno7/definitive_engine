@@ -137,6 +137,17 @@ int main() try {
             CHECK(def::pack_replacement(both, torch)->frames.size() == 1 && def::pack_light(both, torch)->reach == 200);
         CHECK(!def::pack_light(stack(lamps, out), torch) && def::pack_light(stack(out, lamps), torch));
         CHECK(*def::pack_room_light(stack(lamps, out), room) == (def::Color{255, 255, 255}));
+        {
+            const auto pose = of(def::PackKind::image);
+            auto lit_clip = lamps;
+            lit_clip[0].lights[pose] = std::nullopt;
+            const def::PresentedObject object{{1, 0}, pose, {1, 1}, {}, def::AnimationPhase{torch, .5}};
+            def::ScenePack pack;
+            pack.use(&scene, lamps);
+            CHECK(pack.light(object)->reach == 200);
+            pack.use(&scene, lit_clip);
+            CHECK(!pack.light(object));
+        }
         const auto built_in = [&](const char* entry) {
             return def::load_built_in_pack(scene, std::string(R"({"version":1,"game":"light","items":{)") + entry + "}}");
         };
