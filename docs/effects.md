@@ -40,6 +40,10 @@ not say that it fades. It leaves out entries that turn for another reason, such 
 exact for a fade to any colour and for a grey picture, and the nearest brightness and tint for another palette.
 This is needed with exact effects too: painted art must go dark with the rest.
 
+Give it the colours of the pixels that the art replaces rather than each entry once. Then a colour counts as much as
+is seen of it, and the result is nearer. Measure it against the live art. Where colours reach their end one after the
+other or some of them stay, as in DuckTales, a rule of the game's own for each channel or a mask is better.
+
 Art that needs more than a change of light, such as lit windows at night, would need its own version to blend in.
 No game asks for that yet.
 
