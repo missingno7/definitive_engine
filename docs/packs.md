@@ -1,249 +1,92 @@
 # Asset packs
 
-## Author a pack
+A pack replaces named pictures and sounds in one game. The game still chooses what to draw, when a cue starts and what happens in the rules. Start with one replacement and check it in the scene where it appears.
 
-Dave Definitive can publish its classic assets from a local copy of the game.
-The directory must be new. Open its `index.html` to browse the assets.
+## Export and try a pack
 
-```text
+Use your game’s data and pack options. These commands use the SDL build of Dangerous Dave and a local `gamedata` folder.
+
+~~~text
 dave_definitive --data-dir gamedata --export-pack private-reference
 dave_definitive --data-dir gamedata --check-pack my-pack
 dave_definitive --data-dir gamedata --pack my-pack
-```
+~~~
 
-Keep the export private. It contains original pictures, palette indices, game
-screens and speaker audio. Both the manifest and the gallery identify it as
-original material. For a pack you intend to share, create a fresh folder and
-copy the manifest entries you need. Supply your own files for those entries.
-The checker warns when decoded media matches the original, even if it has
-been re-encoded. This check compares complete items.
+Export into a new directory. Open `index.html` to find item names and see the original media in context where captures are available. Keep the export private. It contains original material. Create a fresh folder for a pack you share and copy only the declarations you need. Supply your own files. See [the catalog](catalog.md) for browsing and route evidence.
 
-Put `pack.json` at the root. Paths in it are relative to that directory. Use
-the names and logical geometry from the export. Dave prefixes visual names
-with the display mode. For example, the VGA blue crystal uses
-`vga/pickup/crystal-blue`.
+Put `pack.json` at the root. Copy the exact game ID, item name, kind and logical geometry from the export. For example, an exported tile entry may look like this after you change its media paths and animation settings. The name and geometry here are illustrative.
 
-Large exports have a `pack-layers.txt` list of `layer-N` directories and
-an `index.html` that links to their galleries. Each layer has its own
-`pack.json` and media paths. Give the listed pack's root to `--pack` or
-`--check-pack` so they can load or check all the layers in order. With
-`--test-pack`, choose the `1x`, `2x` or `4x` directory as that root.
-The exporter writes the layers directly in the new output directory.
-
-```json
+~~~json
 {
   "version": 1,
-  "game": "dave",
+  "game": "example",
   "containsOriginalArt": false,
   "items": {
-    "vga/pickup/crystal-blue": {
+    "level/brick": {
       "kind": "tile",
       "width": 16,
       "height": 16,
       "pivotX": 0,
       "pivotY": 0,
       "color": "painted",
-      "file": "my-art/crystal-blue.png",
+      "file": "art/brick.png",
       "frames": 4,
       "periodMs": 900,
       "placePhase": true
     }
   }
 }
-```
+~~~
 
-Use PNG with straight alpha. A sprite, glyph or tile can use any whole density
-from 1× to 8× with the same logical proportions. For an animation, put the
-frames side by side from left to right with no gutters. `periodMs` is the
-duration of a full cycle. `placePhase` gives each presentation slot a stable
-offset within that cycle. An animation the game already publishes as a clip
-can follow the game's phase with `periodMs` set to zero. Dave publishes the
-explosion this way.
+Paths are relative to the layer folder. Media must stay inside that folder. Use the lowercase extension for each format.
 
-Use layer names from the export to place a painted PNG in a backdrop slot.
-Dave declares a shared landscape, per-level landscapes, HUD trim and a text
-panel backing. A layer slot without media keeps its original clear view, or
-uses the shared landscape where the game declares one.
+## Pictures and animation
 
-To pick tile art by surroundings, define `tileGroups` at the manifest root.
-Each group is an object containing tile names with value `true`. Add a
-`variants` object to the tile entry. Each named variant contains a `file`
-and any of `north`, `east`, `south` and `west` with a group name. Prefix a
-group name with `!` to require its absence. An unlisted direction has no
-constraint. Use `repeatX` and `column`, or `repeatY` and `row`, to select a
-place in a repeating pattern. Coordinates are zero-based; put the most
-specific variants first. The first matching rule supplies the painted PNG
-and unmatched cells use the entry's main image or their faithful art.
+Use straight-alpha PNG. The pivot is measured in logical pixels from the unflipped top left. For images, tiles, clips and glyphs, each frame uses the declared logical dimensions multiplied by the same whole density from 1× to 8×. Layer images have their own sizing rules in the game. Lay frames left to right with no gutters. PNG dimensions may be at most 8,192 in each direction and a strip may have up to 1,024 frames.
 
-### Terrain maps
+A positive `periodMs` gives one full presentation cycle, up to 600,000 milliseconds. `placePhase` offsets that clock by a stable placement key. For a declared animation slot the pack can use `periodMs: 0` and follow the game’s published phase. Other multi-frame images need a positive period.
 
-Start with the tile entries and groups above. A map can also use a root
-`terrain` object with `cellSize`, `fromRow` and `toRow`. Rows count from the
-top. The range is inclusive. Resolution follows this order.
+`"color": "painted"` keeps your colors. `"color": "live"` follows a game palette where the original item has one. Supply an `indices` PNG alongside `file` at the same dimensions. Each pixel stores its palette index in grayscale and its cutout in alpha, either 0 or 255. The ordinary PNG shows the art in the gallery. The checker can relay a game’s warning about palette effects on painted replacements.
 
-1. `structures` maps an art slot name to a `pattern`. Write space-separated
-   cells from top to bottom and use `\n` between rows. A cell can be a tile
-   name, `@group`, `*` for any occupied cell, `.` for an empty cell or `_`
-   to ignore it. `mirror: true` also tries the horizontal mirror. The slot
-   covers the pattern's logical rectangle. The resolver draws only cells
-   claimed by the pattern.
-2. `regions` maps a tile group to a `surface` art slot and optional `border`
-   slot. The surface repeats in map coordinates and uses one animation clock
-   across the region. The border is a strip of 16 one-cell frames. Each index
-   is a bit mask of exposed edges in north, east, south, west order. The
-   optional `fringe` names a subgroup drawn faintly along with the same
-   surface.
-3. A matching connection in the tile's `variants` supplies the cell art.
-4. The tile's main image supplies the cell art. The original fills missing
-   art.
+Use declared layer slots for backdrops or other surfaces. An item can supply a `glow` with logical `x` and `y` offsets from its top left, `radius` from 1 to 32, six-digit `rgb` and `opacity` from 1 to 255. See [light](light.md) for lamp and room fields.
 
-Order overlapping rules from most specific to least specific. Later pack
-layers take priority within each rule type. A changed cell in a placed
-structure resolves again immediately. Unchanged cells of that placement
-keep their part of the picture until the map is reloaded.
+### Terrain
 
-An item can specify `light` with logical offsets `x`, `y`, `reach` from 1 to
-256, six-digit `rgb`, `opacity` and optional `flicker` from 0 to 100. The
-client can submit it as a 2D light at the item's position. A layer can name
-the light of the room before it in `roomLight`, six digits as well. See
-[light](light.md). `shadowHeight`
-gives the client a logical height for a soft ground shadow. These fields can
-accompany the faithful image. The client decides when and where to draw them.
+Terrain rules apply where a game publishes a tile grid and uses the resolver. Define `tileGroups` at the root, with each group mapping tile names to `true`. A tile’s `variants` map names to entries containing `file` and optional `north`, `east`, `south` and `west` group tests. Prefix a group with `!` to require its absence. An omitted direction is unconstrained. `repeatX` and `column`, or `repeatY` and `row`, match a zero-based place in a repeating pattern. Put specific variants first.
 
-An item can contain a `glow` object with logical `x` and `y` offsets from
-its top left, `radius` from 1 to 32, a six-digit `rgb` value and `opacity`
-from 1 to 255. Dave draws the glow over the playfield, clipped to the
-playfield bounds. A tile variant or glow can accompany an image or use the
-faithful image when the entry supplies no `file`.
+A root `terrain` object can set `cellSize` and an inclusive top-down range with `fromRow` and `toRow`. The resolver applies these choices in order.
 
-Painted art keeps its own colors. Live art uses the game's palette. Copy the
-`color: "live"` and `indices` fields from the export to retain it. The
-`indices` PNG stores an index in grayscale and a binary cutout in alpha.
-The PNG in `file` displays that art in the gallery. Use the same dimensions
-for both files.
+1. `structures` maps an art slot to a `pattern` of space-separated cells, with rows separated by newlines. Use tile names, `@group`, `*` for occupied, `.` for empty and `_` to ignore a cell. `mirror: true` also tries the horizontal mirror. The slot covers the pattern’s logical rectangle. Ignored cells stay available to other rules.
+2. `regions` maps a group to a repeating `surface`, an optional `border` and an optional `fringe` group. A border strip has 16 frames indexed by an exposed-edge bit mask in north, east, south, west order. The fringe uses the same surface with reduced opacity.
+3. A matching connection variant supplies a tile image.
+4. The tile’s main image supplies the cell art. The game fills in its original art where needed.
 
-Sound entries carry mono signed 16-bit PCM WAV at 8–192 kHz, up to 60 seconds.
-Music entries use [streamed WAV or Ogg Vorbis](pack-music.md), with an optional loop start in source frames.
-Dave plays a replacement at the original cue's position and for the time the
-original driver holds the cue. Longer files are cut off and shorter files end
-in silence. The speaker's existing priorities and waits still apply. The
-gallery shows a play control and links to a game frame where the exporter
-observed the cue. Dave captures the title, attract loop, level starts and
-early play in each display mode. Unobserved items have a direct media
-preview and a description of their use.
+Later layers take priority within each rule type. When a cell changes, its art resolves again. The unchanged cells of a placed structure retain their art until the map reloads.
 
-The checker lists replaced, identical, missing, invalid and unknown items.
-A game can name what it does to the palette of an item (`PackItem::live_colors`). The checker then says it of painted art,
-which cannot follow.
-Missing or invalid items fall through to the next layer or to the faithful
-art. In Dave, repeat `--pack DIR` to add layers. The last valid declaration
-wins. An explicitly included faithful item restores the original at that
-name. The checker returns status 2 for an invalid item or unknown name.
+## Sounds and music
 
-## Generate a test pack
+A `sound` slot takes mono signed PCM16 WAV from 8 to 192 kHz, up to one minute, with no loop field. A `music` slot takes mono or stereo PCM16 WAV or Ogg Vorbis, also from 8 to 192 kHz. A music item can set `"loopStart": 22050` to jump to source frame 22,050 when playback repeats. A frame holds one sample per channel. Indices start at zero. The game still decides when to repeat, stop, fade or cut a cue.
 
-The `--test-pack DIR` command writes independent `1x`, `2x` and `4x`
-packs beneath a new directory. The generator uses coloured edges, pivot
-marks, frame numbers and the item name where it fits. Audio slots get a
-short deterministic tone. The gallery gives the full name for small items.
-Animations use a different number of frames. The first tile gets an
-east-neighbour variant, and generated animations carry a glow. Use the same
-checker and playback arguments as for an authored pack. UGH uses
-`--asset-pack` for the replacement folder.
+The checker opens music files and validates format, length and loop position. Music file size is limited to 4,294,967,295 bytes for WAV and 2,147,483,647 bytes for Vorbis. An original music export can be an audition of a sequencer. An identical entry selects the original playback path. See [sound playback](sound.md) for the runtime contract.
 
-The SDL scene test loads each density through the manifest reader and the
-binder. It checks bounds, the selected animation frame, a glow and a decoded
-tone. The terrain test separately checks placement priority and a changed
-structure cell. Game replays show which declarations their real scene and
-mixer actually use.
+## Layers and validation
 
-## Publish a game's assets
+The last valid declaration for an item wins. Missing or invalid items fall through to an earlier layer or to the original. An identical item without supplemental fields explicitly restores that item’s original path. This matters for indexed art. An isolated PNG cannot preserve a native mask or raster operation.
 
-Build a `def::PackCatalog` from the game's existing decoders. Give every
-replaceable presentation binding a unique stable name and its faithful media.
-Keep original numbers as metadata. Describe where the item appears. For a
-part, set its owner to the full name of the item that places it and give it a
-role. Publish logical geometry and pivot at the same boundary. The binding
-is for the renderer or mixer inside the running game. It is absent from the
-manifest.
+A layered export places `pack-layers.txt` at its root with one immediate child directory per line in load order. Each child has its own manifest. Pass the root to the game so it can load or check the full list. The export can split a large catalog automatically. Each layer has an 8 MiB manifest limit and a decoded image budget of 44 × 1,024 × 1,024 pixels. Ordinary media files have a 64 MiB limit. Music uses the larger limits above. These checks are in [pack.cpp](../src/pack.cpp).
 
-Use `def::export_pack` and supply captured `PackPreview` frames with the
-bindings visible at the capture. Use `def::load_pack` for both checking and
-loading. SDL clients can pass `def::sdl::read_pack_png` with SDL 3.4 or newer.
-Pass the loaded layers to `def::pack_replacement` when binding a sprite,
-clip or sample. Keep the game phase for phase-bound clips. Publish
-`Playback::Hold` on a one-shot phase to retain its last frame at phase 1. Use
-`def::pack_animation` when a pack supplies a presentation clock.
+The shared checker reports replaced, identical, missing, invalid and unknown names. Invalid or unknown entries give status 2 when the command completes. A broken manifest can reject the layer itself. The checker flags complete media items that match decoded originals, including some re-encodings. You still need to account for the source of every file you share.
 
-SDL clients can use [ScenePack](../include/definitive/sdl_scene_pack.hpp) to bind
-sprites, clips and whole extents and to apply pack clocks, tile variants and
-glows. Supply the game's published scene and an optional tile-neighbour lookup.
-Dave and Overkill use the SDL binder. UGH uses `def::ScenePack` frame
-selection in its indexed compositor.
+Use the game’s `--test-pack DIR` option where available to generate independent `1x`, `2x` and `4x` samples in a new directory. They use generated pictures and tones. Check or load one density directory at a time, including its layer list if present.
 
-For terrain, supply `def::TerrainResolver` with the published, top-down
-map of tile bindings. Publish zero for empty, a new epoch on reload, and a
-new revision for cell edits. The resolver revisits affected placements,
-changed cells and adjoining connection rules. `def::sdl::TerrainPicture`
-draws the selected art against a client-supplied strip of world scanlines.
-The client owns its collision data and its definition of a solid cell.
+## Add pack support to a game
 
-Keep the loaded data on the presentation side. The rules continue to emit
-their normal asset keys and sound events. Classic indexed effects and native
-timing remain in the faithful renderer and driver. In particular, rendering
-an isolated frame to a PNG does not encode the hardware operation that
-composites it into a classic screen. A faithful export validates the decoded
-media and selects the game's faithful path.
+Build a `PackCatalog` from the same decoded assets the original presentation uses. Give each replaceable binding a unique stable name and capture its logical size, pivot and base media. `PackItem::binding` is local to the program. Keep original numbers and source descriptions as metadata. Use the `owner` and `role` fields to describe part artwork. For music that needs a sequencer, `capture_music` can provide an audition on demand.
 
-Add a test that exports and parses every entry, checks its decoded media, and
-runs the classic and export-loaded presentations with the same input. Compare
-pixels, PCM, rules state and ordered events. A separate edited pack should
-change the picture or audio while preserving the original state and events.
-Dave runs these checks in `sdl_pack_round_trip`.
+Use `select_pack_command` and `run_pack_command` for export, generated packs and checks. Pass captured `PackPreview` frames with their visible bindings if available. The checker and playback use the same loader. The SDL image reader in [sdl_pack.hpp](../include/definitive/sdl_pack.hpp) requires SDL 3.4 or newer. Keep the CLI and original data admission in the game.
 
-### Remaining clients
+Resolve art and audio only in presentation code. Use `append_pack_layers` for a layer list and `pack_replacement` for a binding. `def::ScenePack` works with native compositors. The [SDL binder](../include/definitive/sdl_scene_pack.hpp) also handles draws, pack clocks and glows. Keep phase-bound one-shots on the game's phase and use `Playback::Hold` to retain the last frame.
 
-| Game | Declarations and binding work |
-| --- | --- |
-| Overkill | Flight objects, terrain, cockpit and front raster stamps, glyphs, speaker cues and AdLib tunes have bindings. Special direct raster effects need a presentation binding at their original cut. |
-| Prehistorik 2 | Declare decoded art, the object and level tiles, character and enemy poses, room layers, text, instruments, effects and music cues. Carry the original palette and its updates into the live bindings. Export the sounds from the faithful mixer at its own clock and compare the block timeline. |
-| Aladdin | Declare level and parallax graphics, animation poses and parts, fixed screens and fonts. Declare the FM, PSG and DAC sound bindings after sequencer decisions. Use digital and analog captures to check the faithful export path. |
-| UGH! | Gameplay images, clips, tiles, panel stamps, startup stills and replayable front sprite stamps use the catalogue. Cue replacements use the split mixer and the original sequencer. Demo and exceptional direct raster draws keep their native presentation. |
-| Rayman | Declare animated objects by set, pose and part, level layers and tiles, UI graphics, sound sample identities and music. Retain the game's phase, sample loop and gain at their current presentation bindings. |
-| Vlak | Declare sprites and map tiles from its original screen art, text and overlays, and any sound events actually published by the client. Verify the faithful pack against the existing original screen decode. |
+For terrain, give [TerrainResolver](../include/definitive/pack_terrain.hpp) a top-down grid with zero for empty, a new epoch on reload and a new revision on cell edits. The SDL terrain drawer takes world scanlines from the game. Collision and the meaning of a solid cell stay in the rules. The scene binder and terrain choices borrow their catalog or layers. Rebind or recreate them when those layers change.
 
-Dave's Aqueduct converter uses `legacy` metadata to map the offline
-artwork's source filenames to manifest names. The game loads the resulting
-folder through the same path as any pack. Its wall joins, water and
-landscape assignments are in the manifest.
-
-The pilot covers a radial glow. Particle emitters and additional attached
-layer effects can enter when a client needs them. Dave publishes speaker cues.
-# Recorded use
-
-Recorded route tests can report catalog references, items in the scene,
-replacement lookups and cue starts. A lookup counts when the route has pack
-layers, whether it finds a replacement or falls back to original art.
-See the [port guide](catalog-port.md) for recording and exporting reports.
-
-## Object publication
-
-| Publisher | Shared scene boundary | What the compositor still owns |
-| --- | --- | --- |
-| UGH | The game publishes ordered objects, attachment offsets and role-specific lifetimes. | Palette-index rendering, water tint and the reveal width of the demo picture. |
-| Overkill | Each flight step publishes ordered draws, stable instances, whole-beam extents and emitter identities. | Cockpit and front raster stamps, the scrolling terrain ring and transition cuts. |
-| Prehistorik 2 | The native scene exposes identity, the gorilla's parts, attachments and timed hit and blink passes through `SceneSnapshot`. | Descending planar passes, OR dots, per-sprite foreground, the HUD strip and camera cuts. |
-| Rayman | Its local adapter already publishes shared roots. | Ordered spans for the renderer's repeated parts, sprite passes, margins and boss meter. |
-| Aladdin | The native scene still uses actor generations and frame-local piece ordinals. | First-opaque sprite arbitration across the Genesis planes, palettes, per-piece flip and the wide merge. |
-
-Dave publishes world and page objects through the shared scene. Vlak publishes
-the board, train and cue sources using shared identities. Its live indexed
-raster still decides which tile, title strip or text cell last wrote a pixel.
-
-See [Objects](objects.md) for whole poses and published text.
-Existing layered exports use `pack-layers.txt` and `layer-N/pack.json`. The
-engine preserves layer order and budgets each layer when writing an export.
-
-Rayman's density exports may carry its native part inventory beside the
-layers. Use the original manifest selection for item lists. Pack checks
-must read the full ordered layer list when several directories form one pack.
+Test an original export round trip and a changed pack. The first should preserve faithful pixels and PCM. The second should change its declared presentation while keeping game state and ordered events the same. See [verification](verification.md).
