@@ -1,4 +1,5 @@
 #include <definitive/settings_json.hpp>
+#include <definitive/detail/utf8.hpp>
 
 #include <algorithm>
 #include <cerrno>
@@ -34,23 +35,6 @@ struct Json {
         }
         fail("unexpected character");
         return false;
-    }
-    static void utf8(std::string& out, unsigned cp) {
-        if (cp < 0x80) {
-            out += static_cast<char>(cp);
-        } else if (cp < 0x800) {
-            out += static_cast<char>(0xC0 | (cp >> 6));
-            out += static_cast<char>(0x80 | (cp & 0x3F));
-        } else if (cp < 0x10000) {
-            out += static_cast<char>(0xE0 | (cp >> 12));
-            out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-            out += static_cast<char>(0x80 | (cp & 0x3F));
-        } else {
-            out += static_cast<char>(0xF0 | (cp >> 18));
-            out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
-            out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-            out += static_cast<char>(0x80 | (cp & 0x3F));
-        }
     }
     bool hex4(unsigned& value) {
         value = 0;
@@ -108,7 +92,7 @@ struct Json {
                 } else if (cp >= 0xDC00 && cp < 0xE000) {
                     return fail("bad surrogate pair");
                 }
-                if (out) utf8(*out, cp);
+                if (out) detail::append_utf8(*out, cp);
                 continue;
             }
             default: return fail("bad escape");

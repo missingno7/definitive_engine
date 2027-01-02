@@ -1,6 +1,7 @@
 #include <definitive/host.hpp>
 #include <definitive/replay.hpp>
 #include <algorithm>
+#include <limits>
 #include <sstream>
 #include <thread>
 #include <vector>
@@ -134,5 +135,14 @@ int main() {
     if (json.str().find("\"stalls_over_50_ms\":1") == std::string::npos ||
         json.str().find("\"max_ns\":80000000,\"p50_ms\":10,\"p95_ms\":80") == std::string::npos)
         return 4;
+    auto& timing = stats[def::Phase::frame];
+    timing.samples = std::numeric_limits<std::uint64_t>::max();
+    timing.milliseconds.fill(0);
+    timing.milliseconds[1] = timing.samples / 50;
+    timing.milliseconds[10] = timing.samples - timing.milliseconds[1];
+    std::ostringstream large;
+    stats.write(large);
+    if (large.str().find("\"p50_ms\":10,\"p95_ms\":10,\"p99_ms\":10") == std::string::npos)
+        return 5;
     return 0;
 }

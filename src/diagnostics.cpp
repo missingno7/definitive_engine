@@ -16,7 +16,8 @@ void Timing::add(std::uint64_t ns) {
 }
 
 unsigned Timing::percentile_ms(unsigned percent) const {
-    std::uint64_t rank = (samples * std::min(percent, 100u) + 99) / 100;
+    percent = std::min(percent, 100u);
+    std::uint64_t rank = samples / 100 * percent + (samples % 100 * percent + 99) / 100;
     for (unsigned i = 0; i < milliseconds.size(); ++i) {
         if (rank <= milliseconds[i])
             return i;
