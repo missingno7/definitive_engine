@@ -136,16 +136,15 @@ private:
     }
 
     void grouped_toolbar(Box safe) {
-        using enum Action;
         const int unit = std::min(safe.w, safe.h);
         const int gap = std::max(3, unit / 100);
         const int max_width = std::max(1, safe.w - 2 * gap);
         bool short_rows = compact_;
         std::vector<std::vector<Action>> groups = short_rows
-            ? std::vector<std::vector<Action>>{{smaller, larger}, {toggle, reset}, {opacity_down, opacity_up},
-                                              {fixed_stick, mirror, reset_all}, {cancel, apply}}
-            : std::vector<std::vector<Action>>{{smaller, larger, toggle, reset},
-                                              {opacity_down, opacity_up, fixed_stick, mirror, reset_all}, {cancel, apply}};
+            ? std::vector<std::vector<Action>>{{Action::smaller, Action::larger}, {Action::toggle, Action::reset}, {Action::opacity_down, Action::opacity_up},
+                                              {Action::fixed_stick, Action::mirror, Action::reset_all}, {Action::cancel, Action::apply}}
+            : std::vector<std::vector<Action>>{{Action::smaller, Action::larger, Action::toggle, Action::reset},
+                                              {Action::opacity_down, Action::opacity_up, Action::fixed_stick, Action::mirror, Action::reset_all}, {Action::cancel, Action::apply}};
         const auto button_width = [&](Action tool, int size) {
             return 2 * gap + std::max(type_.extent(tool_label(tool, compact_), size).w,
                                      type_.extent(tool_label(tool, compact_, true, true), size).w);
@@ -162,8 +161,8 @@ private:
         };
         if (width_needed(type_.minimum()) > max_width) {
             short_rows = true;
-            groups = {{smaller, larger}, {toggle, reset}, {opacity_down, opacity_up},
-                      {fixed_stick}, {mirror, reset_all}, {cancel, apply}};
+            groups = {{Action::smaller, Action::larger}, {Action::toggle, Action::reset}, {Action::opacity_down, Action::opacity_up},
+                      {Action::fixed_stick}, {Action::mirror, Action::reset_all}, {Action::cancel, Action::apply}};
         }
         const int width = std::min(max_width, std::max(short_rows ? unit * 7 / 8 : unit * 5 / 4,
                                                      width_needed(type_.minimum())));
@@ -181,7 +180,7 @@ private:
             int x = gap;
             for (auto tool : row) {
                 const int w = button_width(tool, button_font_) + extra;
-                panel_.button(int(tool), {x, y, w, height}, tool == apply);
+                panel_.button(int(tool), {x, y, w, height}, tool == Action::apply);
                 x += w + gap;
             }
             y += height + gap;

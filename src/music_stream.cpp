@@ -149,8 +149,8 @@ struct MusicStream::State {
             return fail();
         if constexpr (std::endian::native == std::endian::big) {
             for (std::size_t i = 0; i < samples; ++i) {
-                const auto word = std::bit_cast<std::uint16_t>(buffer[i]);
-                buffer[i] = std::bit_cast<std::int16_t>(std::uint16_t((word >> 8) | (word << 8)));
+                const auto word = std::uint16_t(buffer[i]);
+                buffer[i] = std::int16_t(std::uint16_t((word >> 8) | (word << 8)));
             }
         }
         return true;

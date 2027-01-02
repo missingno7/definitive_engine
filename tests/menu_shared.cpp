@@ -39,17 +39,16 @@ int main() {
     if (cursor.first != 0 || cursor.row != 1)
         return 7;
 
-    using enum def::BindingDevice;
     def::BindingEditor<int> editor;
     const auto rejected = [](int, std::size_t) { return "Reserved input"; };
     const auto accepted = [](int, std::size_t) { return ""; };
-    editor.start(1, keyboard, 6);
-    if (editor.input(gamepad, accepted) || editor.waiting() || editor.note().empty()) return 10;
-    editor.start(2, gamepad);
-    if (editor.input(keyboard, accepted) || !editor.waiting() || editor.input(gamepad, rejected) ||
-        !editor.waiting() || editor.note().empty() || editor.input(gamepad, accepted) != 2 || editor.waiting())
+    editor.start(1, def::BindingDevice::keyboard, 6);
+    if (editor.input(def::BindingDevice::gamepad, accepted) || editor.waiting() || editor.note().empty()) return 10;
+    editor.start(2, def::BindingDevice::gamepad);
+    if (editor.input(def::BindingDevice::keyboard, accepted) || !editor.waiting() || editor.input(def::BindingDevice::gamepad, rejected) ||
+        !editor.waiting() || editor.note().empty() || editor.input(def::BindingDevice::gamepad, accepted) != 2 || editor.waiting())
         return 11;
-    editor.start(3, keyboard, 6);
+    editor.start(3, def::BindingDevice::keyboard, 6);
     editor.tick(6);
     if (editor.waiting()) return 12;
 

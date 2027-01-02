@@ -6,36 +6,34 @@ namespace def {
 enum class MenuCommand { Up, Down, Left, Right, Activate, Clear, NextTab, PrevTab, Close };
 
 inline std::optional<MenuCommand> menu_key(int usage, bool repeat, bool shift) {
-    using enum MenuCommand;
     switch (usage) {
-    case 82: return Up;
-    case 81: return Down;
-    case 80: return Left;
-    case 79: return Right;
-    case 43: return shift ? PrevTab : NextTab;
-    case 75: return PrevTab;
-    case 78: return NextTab;
-    case 40: case 44: case 88: if (!repeat) return Activate; break;
-    case 41: if (!repeat) return Close; break;
-    case 42: case 76: if (!repeat) return Clear; break;
+    case 82: return MenuCommand::Up;
+    case 81: return MenuCommand::Down;
+    case 80: return MenuCommand::Left;
+    case 79: return MenuCommand::Right;
+    case 43: return shift ? MenuCommand::PrevTab : MenuCommand::NextTab;
+    case 75: return MenuCommand::PrevTab;
+    case 78: return MenuCommand::NextTab;
+    case 40: case 44: case 88: if (!repeat) return MenuCommand::Activate; break;
+    case 41: if (!repeat) return MenuCommand::Close; break;
+    case 42: case 76: if (!repeat) return MenuCommand::Clear; break;
     }
     return {};
 }
 
 inline std::optional<MenuCommand> menu_pad(PadControl control, bool swapped, bool back) {
-    using enum MenuCommand;
     switch (control) {
-    case PadControl::dpad_up: case PadControl::stick_up: return Up;
-    case PadControl::dpad_down: case PadControl::stick_down: return Down;
-    case PadControl::dpad_left: case PadControl::stick_left: return Left;
-    case PadControl::dpad_right: case PadControl::stick_right: return Right;
-    case PadControl::south: return swapped ? Close : Activate;
-    case PadControl::east: return swapped ? Activate : Close;
-    case PadControl::guide: case PadControl::start: return Close;
-    case PadControl::left_shoulder: return PrevTab;
-    case PadControl::right_shoulder: return NextTab;
-    case PadControl::back: if (back) return Close; break;
-    case PadControl::west: return Clear;
+    case PadControl::dpad_up: case PadControl::stick_up: return MenuCommand::Up;
+    case PadControl::dpad_down: case PadControl::stick_down: return MenuCommand::Down;
+    case PadControl::dpad_left: case PadControl::stick_left: return MenuCommand::Left;
+    case PadControl::dpad_right: case PadControl::stick_right: return MenuCommand::Right;
+    case PadControl::south: return swapped ? MenuCommand::Close : MenuCommand::Activate;
+    case PadControl::east: return swapped ? MenuCommand::Activate : MenuCommand::Close;
+    case PadControl::guide: case PadControl::start: return MenuCommand::Close;
+    case PadControl::left_shoulder: return MenuCommand::PrevTab;
+    case PadControl::right_shoulder: return MenuCommand::NextTab;
+    case PadControl::back: if (back) return MenuCommand::Close; break;
+    case PadControl::west: return MenuCommand::Clear;
     default: break;
     }
     return {};

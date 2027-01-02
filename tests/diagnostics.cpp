@@ -11,24 +11,23 @@ void work(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); 
 
 // A long frame has to be explained by phases that do not overlap.
 int slow_frames() {
-    using enum def::Phase;
     def::Diagnostics stats;
-    { def::Measure off(&stats, render); }
+    { def::Measure off(&stats, def::Phase::render); }
     stats.step(5);
     stats.frame(9'000'000, stats.cut());
-    if (stats[render].samples || stats[frame].samples || stats.slowest[0].interval_ns)
+    if (stats[def::Phase::render].samples || stats[def::Phase::frame].samples || stats.slowest[0].interval_ns)
         return 10; // disabled: nothing is collected
     stats.enabled = true;
     const auto start = std::chrono::steady_clock::now();
     {
-        def::Measure outer(&stats, render);
+        def::Measure outer(&stats, def::Phase::render);
         work(2);
         {
-            def::Measure inner(&stats, predict);
+            def::Measure inner(&stats, def::Phase::predict);
             work(4);
         }
         std::thread([&] {
-            auto timing = def::Measure::background(&stats, audio);
+            auto timing = def::Measure::background(&stats, def::Phase::audio);
             work(3);
         }).join();
     }
@@ -37,11 +36,11 @@ int slow_frames() {
     stats.step(41);
     stats.step(42);
     const auto cost = stats.cut();
-    if (cost[predict] < 4'000'000 || cost[render] < 5'000'000 || cost.measured() > elapsed)
+    if (cost[def::Phase::predict] < 4'000'000 || cost[def::Phase::render] < 5'000'000 || cost.measured() > elapsed)
         return 11;
-    if (cost[render] + cost[predict] != stats[render].total_ns) // inclusive total, exclusive parts
+    if (cost[def::Phase::render] + cost[def::Phase::predict] != stats[def::Phase::render].total_ns) // inclusive total, exclusive parts
         return 12;
-    if (cost[audio] || stats[audio].samples != 1 || cost.step != 42 || cost.steps != 2)
+    if (cost[def::Phase::audio] || stats[def::Phase::audio].samples != 1 || cost.step != 42 || cost.steps != 2)
         return 13;
     if (const auto idle = stats.cut(); idle.measured() || idle.steps || idle.step != 42)
         return 14; // a frame without a step still names the last one
@@ -52,8 +51,8 @@ int slow_frames() {
             return 15;
     std::ostringstream json;
     stats.write(json);
-    const auto& peak = stats.peaks[static_cast<unsigned>(predict)];
-    if (peak.ns != cost[predict] || peak.step != 42)
+    const auto& peak = stats.peaks[static_cast<unsigned>(def::Phase::predict)];
+    if (peak.ns != cost[def::Phase::predict] || peak.step != 42)
         return 17;
     if (stats.total.steps != 2 || json.str().find("\"slowest\":[{\"frame\":") == std::string::npos ||
         json.str().find("\"last_step\":42,\"exclusive_ns\":{\"render\":") == std::string::npos)
@@ -63,7 +62,6 @@ int slow_frames() {
 
 // The costs of an iteration belong to the interval that contains it, input included.
 int host_frames() {
-    using enum def::Phase;
     def::Diagnostics stats;
     stats.enabled = true;
     int iteration = 0;
@@ -83,7 +81,7 @@ int host_frames() {
     const auto elapsed = now() - start;
     // A busy machine may stretch any other interval, so look for the one with the slow input.
     const auto slow = std::ranges::find(stats.slowest, std::uint64_t{3}, [](const auto& f) { return f.cost.step; });
-    if (slow == stats.slowest.end() || slow->cost.steps != 1 || slow->cost[input] < 30'000'000 ||
+    if (slow == stats.slowest.end() || slow->cost.steps != 1 || slow->cost[def::Phase::input] < 30'000'000 ||
         slow->interval_ns < 30'000'000)
         return 20;
     std::uint64_t measured = 0;
@@ -91,7 +89,7 @@ int host_frames() {
         measured += f.cost.measured();
     if (measured > elapsed) // no time is counted twice, whichever interval it falls into
         return 21;
-    return stats.total[idle] ? 0 : 22;
+    return stats.total[def::Phase::idle] ? 0 : 22;
 }
 } // namespace
 

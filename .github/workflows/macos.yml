@@ -1,0 +1,35 @@
+# A workflow of its own: hosted macOS machines are often not available, and a job that waits for one is
+# cancelled after a quarter of an hour. That does not turn the result of ci.yml red.
+name: macOS
+
+on:
+  push:
+    branches: [main, 'work/**']
+  pull_request:
+
+env:
+  SDL: fa2c02bb6e21974a89ea9824bc53c9932abe5f9c  # libsdl-org/SDL release-3.4.16
+  TTF: a1ce3670aec736ecbf0936c43f2f0cc53aa61e5b  # libsdl-org/SDL_ttf release-3.2.2
+
+jobs:
+  macos:
+    name: macOS, Apple Clang
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: SDL3 and SDL3_ttf
+        run: |
+          brew install -q ninja freetype
+          git init -q ../sdl && git -C ../sdl fetch -q --depth 1 https://github.com/libsdl-org/SDL "$SDL" && git -C ../sdl checkout -q FETCH_HEAD
+          cmake -S ../sdl -B ../sdl/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/../sdl3" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DSDL_TESTS=OFF > /dev/null
+          cmake --build ../sdl/b --target install > /dev/null
+          git init -q ../ttf && git -C ../ttf fetch -q --depth 1 https://github.com/libsdl-org/SDL_ttf "$TTF" && git -C ../ttf checkout -q FETCH_HEAD
+          cmake -S ../ttf -B ../ttf/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/../sdl3" -DCMAKE_PREFIX_PATH="$PWD/../sdl3" -DSDLTTF_VENDORED=OFF -DSDLTTF_HARFBUZZ=OFF -DSDLTTF_PLUTOSVG=OFF -DSDLTTF_SAMPLES=OFF > /dev/null
+          cmake --build ../ttf/b --target install > /dev/null
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DBUILD_TESTING=ON -DDEF_BUILD_SDL=ON -DDEF_BUILD_OPL3=ON -DCMAKE_PREFIX_PATH="$PWD/../sdl3"
+          cmake --build build -- -k 0
+      - name: Test
+        run: SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ctest --test-dir build -j 3 --output-on-failure

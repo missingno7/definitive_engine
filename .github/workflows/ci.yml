@@ -1,0 +1,42 @@
+# The engine on the oldest compilers the games are built with. There is no game data here and none is needed.
+# Debian 11 has GCC 10 and glibc 2.31, as the Linux packages of the games use them.
+name: CI
+
+on:
+  push:
+    branches: [main, 'work/**']
+  pull_request:
+
+env:
+  SDL: fa2c02bb6e21974a89ea9824bc53c9932abe5f9c  # libsdl-org/SDL release-3.4.16
+  TTF: a1ce3670aec736ecbf0936c43f2f0cc53aa61e5b  # libsdl-org/SDL_ttf release-3.2.2
+
+jobs:
+  linux:
+    name: Linux, GCC 10
+    runs-on: ubuntu-22.04
+    container: debian:11
+    timeout-minutes: 30
+    steps:
+      - name: Tools
+        run: |
+          printf 'deb http://archive.debian.org/debian bullseye main\ndeb http://archive.debian.org/debian-security bullseye-security main\n' > /etc/apt/sources.list
+          echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99archive
+          apt-get update -q
+          apt-get install -qy --no-install-recommends ca-certificates git g++ ninja-build pkg-config libfreetype-dev python3 python3-pip
+          pip3 install -q cmake==3.31.6
+      - uses: actions/checkout@v4
+      - name: SDL3 and SDL3_ttf
+        run: |
+          git init -q /tmp/sdl && git -C /tmp/sdl fetch -q --depth 1 https://github.com/libsdl-org/SDL "$SDL" && git -C /tmp/sdl checkout -q FETCH_HEAD
+          cmake -S /tmp/sdl -B /tmp/sdl/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/sdl3 -DSDL_UNIX_CONSOLE_BUILD=ON -DSDL_TESTS=OFF > /dev/null
+          cmake --build /tmp/sdl/b --target install > /dev/null
+          git init -q /tmp/ttf && git -C /tmp/ttf fetch -q --depth 1 https://github.com/libsdl-org/SDL_ttf "$TTF" && git -C /tmp/ttf checkout -q FETCH_HEAD
+          cmake -S /tmp/ttf -B /tmp/ttf/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/sdl3 -DCMAKE_PREFIX_PATH=/opt/sdl3 -DSDLTTF_VENDORED=OFF -DSDLTTF_HARFBUZZ=OFF -DSDLTTF_PLUTOSVG=OFF -DSDLTTF_SAMPLES=OFF > /dev/null
+          cmake --build /tmp/ttf/b --target install > /dev/null
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DDEF_BUILD_SDL=ON -DDEF_BUILD_OPL3=ON -DCMAKE_PREFIX_PATH=/opt/sdl3
+          cmake --build build -- -k 0
+      - name: Test
+        run: SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ctest --test-dir build -j 4 --output-on-failure

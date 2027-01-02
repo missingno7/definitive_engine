@@ -72,10 +72,9 @@ int main() try {
         CHECK(entry != layer.checks.end());
         return entry->status;
     };
-    using enum def::PackStatus;
-    CHECK(status("tile/1") == identical && status("tile/2") == invalid && status("tile/3") == replaced &&
-          status("tile/4") == missing && status("tile/99") == unknown);
-    CHECK(status("tile/50") == replaced && std::ranges::find(layer.checks, "tile/50", &def::PackEntryCheck::name)->detail == "it blinks");
+    CHECK(status("tile/1") == def::PackStatus::identical && status("tile/2") == def::PackStatus::invalid && status("tile/3") == def::PackStatus::replaced &&
+          status("tile/4") == def::PackStatus::missing && status("tile/99") == def::PackStatus::unknown);
+    CHECK(status("tile/50") == def::PackStatus::replaced && std::ranges::find(layer.checks, "tile/50", &def::PackEntryCheck::name)->detail == "it blinks");
     const auto& tile = layer.replacements.at(3);
     CHECK(tile.frames.empty() && tile.glow && tile.glow->image->pixel(2, 2) == (def::Color{255, 128, 0, 60}));
     CHECK(tile.glow->image->pixel(0, 0).a == 0);
@@ -124,7 +123,7 @@ int main() try {
         CHECK(*def::pack_room_light(lamps, room) == (def::Color{0x20, 0x40, 0x60}));
         CHECK(def::pack_light(lamps, torch)->reach == 200 && !def::pack_light(lamps, room));
         CHECK(def::pack_light(lamps, torch)->color == (def::Color{255, 128, 0, 90}));
-        CHECK(lamps.front().checks.front().status == replaced);
+        CHECK(lamps.front().checks.front().status == def::PackStatus::replaced);
         // Lamps alone replace no art, above or below it.
         CHECK(!def::pack_replacement(lamps, torch) && !def::pack_replacement(lamps, room));
         const auto art = load(R"("file":"two.png","color":"painted")", R"("file":"two.png","color":"painted")");

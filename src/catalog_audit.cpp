@@ -1,4 +1,5 @@
 #include <definitive/catalog_audit.hpp>
+#include <definitive/scene_text.hpp>
 #include <definitive/png.hpp>
 #include "pack_catalog_detail.hpp"
 #include <cstdlib>

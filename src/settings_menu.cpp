@@ -297,20 +297,19 @@ Menu::Result Menu::edit(MenuCommand command) {
 
 Menu::Result Menu::command(MenuCommand command) {
     if (!open_) return {};
-    using enum MenuCommand;
     if (capture.waiting()) {
-        if (command == Close) capture.cancel();
+        if (command == MenuCommand::Close) capture.cancel();
         return {};
     }
     if (!capture.note().empty()) capture.cancel();
     switch (command) {
-    case Up: case Down:
-        cursor_.step(int(rows().size()), command == Up ? -1 : 1);
+    case MenuCommand::Up: case MenuCommand::Down:
+        cursor_.step(int(rows().size()), command == MenuCommand::Up ? -1 : 1);
         return {};
-    case NextTab: case PrevTab:
-        select_tab(next_tab(tab_, command == NextTab ? 1 : -1));
+    case MenuCommand::NextTab: case MenuCommand::PrevTab:
+        select_tab(next_tab(tab_, command == MenuCommand::NextTab ? 1 : -1));
         return {};
-    case Close: return {Kind::close};
+    case MenuCommand::Close: return {Kind::close};
     default: return edit(command);
     }
 }
@@ -354,7 +353,6 @@ Menu::Result Menu::tap(int x, int y) {
 std::vector<UiDraw> Menu::draw(std::string_view title, const MenuHints& hints) const {
     std::vector<UiDraw> drawing;
     if (!open_ || !safe_ || panel_.w < 16) return drawing;
-    using enum UiDraw::Align;
     using Role = UiDraw::TextRole;
     using Surface = UiDraw::Surface;
     const int pad = std::max(4, header_height_ / 6);
@@ -367,7 +365,7 @@ std::vector<UiDraw> Menu::draw(std::string_view title, const MenuHints& hints) c
     };
     const auto button = [&](Box b, std::string_view label, bool active, int pixels, Role role) {
         drawing.push_back(UiDraw::card(b, active ? kTabOn : kPanel, Surface::button, kBorder));
-        text(b, label, active ? kTitle : kText, center, pixels, role);
+        text(b, label, active ? kTitle : kText, UiDraw::Align::center, pixels, role);
     };
     const auto one_line = [&](Box b, std::string message, int pixels, std::uint32_t color) {
         pixels = style_.type.largest(pixels, [&](int size) {
@@ -385,13 +383,13 @@ std::vector<UiDraw> Menu::draw(std::string_view title, const MenuHints& hints) c
             } while (end && !fits(message));
             if (!fits(message)) return;
         }
-        text(b, message, color, style_.list ? center : left, pixels, Role::help);
+        text(b, message, color, style_.list ? UiDraw::Align::center : UiDraw::Align::left, pixels, Role::help);
     };
     drawing.push_back({UiDraw::Kind::fill, output_, kDim});
     drawing.push_back(UiDraw::card(panel_, kPanel, Surface::panel, kBorder));
     const int title_width = style_.list ? panel_.w - 2 * pad : close_.x - panel_.x - 2 * pad;
     text({panel_.x + pad, panel_.y + pad, title_width, header_height_}, title, kTitle,
-         style_.list ? center : left, title_font_, Role::title);
+         style_.list ? UiDraw::Align::center : UiDraw::Align::left, title_font_, Role::title);
     if (!style_.list) button(close_, "Close", false, tab_font_, Role::tab);
     for (std::size_t i = 0; i < tabs_.size(); ++i)
         if (visible_tab(int(i))) button(tabs_[i], pages_[i].title, i == std::size_t(tab_), tab_font_, Role::tab);
@@ -404,14 +402,14 @@ std::vector<UiDraw> Menu::draw(std::string_view title, const MenuHints& hints) c
             box.y += name.h;
             box.h -= name.h;
         } else name.w = std::max(0, binding_start(box) - name.x - 1);
-        if (!heading || !stacked_) text(name, label, heading ? kMuted : kText, left, row_font, Role::row);
+        if (!heading || !stacked_) text(name, label, heading ? kMuted : kText, UiDraw::Align::left, row_font, Role::row);
         const int start = binding_start(box), split = binding_split(box);
         const Box first{start, box.y, split - start, box.h};
         const Box second{split, box.y, box.x + box.w - split, box.h};
         if (focused)
             drawing.push_back(UiDraw::card(capture.slot ? second : first, kTabOn, Surface::selection, kBorder));
-        text(inset(first, 1), primary, heading ? kMuted : kValue, center, row_font, Role::row);
-        text(inset(second, 1), secondary, heading ? kMuted : kValue, center, row_font, Role::row);
+        text(inset(first, 1), primary, heading ? kMuted : kValue, UiDraw::Align::center, row_font, Role::row);
+        text(inset(second, 1), secondary, heading ? kMuted : kValue, UiDraw::Align::center, row_font, Role::row);
     };
     if (!pages_.empty() && pages_[tab_].binding_columns) {
         const auto line = row_bounds(cursor_.first);
@@ -430,7 +428,7 @@ std::vector<UiDraw> Menu::draw(std::string_view title, const MenuHints& hints) c
         auto label = inset(box, pad);
         const auto ink = disabled ? kMuted : kText;
         if (item.kind != MenuRowKind::value) {
-            text(label, item.label, ink, style_.list ? center : left, row_font, Role::row);
+            text(label, item.label, ink, style_.list ? UiDraw::Align::center : UiDraw::Align::left, row_font, Role::row);
             continue;
         }
         Box value = label;
@@ -443,18 +441,18 @@ std::vector<UiDraw> Menu::draw(std::string_view title, const MenuHints& hints) c
             value.x = box.x + value_start_;
             value.w = box.x + box.w - pad - value.x;
         }
-        text(label, item.label, ink, left, row_font, Role::row);
+        text(label, item.label, ink, UiDraw::Align::left, row_font, Role::row);
         text(value, disabled ? item.value : value_with_arrows(item.value), disabled ? kMuted : kValue,
-             right, row_font, Role::row);
+             UiDraw::Align::right, row_font, Role::row);
     }
     const auto arrow = [&](Box b, bool up) {
         drawing.push_back(UiDraw::card(b, kPanel, Surface::button, kBorder));
         const int half = std::max(2, b.w / 5);
-        const int center = b.x + b.w / 2;
+        const int middle = b.x + b.w / 2;
         const int top = b.y + (b.h - half) / 2;
         for (int i = 0; i < half; ++i) {
             const int radius = up ? i : half - i - 1;
-            drawing.push_back({UiDraw::Kind::fill, {center - radius, top + i, 2 * radius + 1, 1}, kText});
+            drawing.push_back({UiDraw::Kind::fill, {middle - radius, top + i, 2 * radius + 1, 1}, kText});
         }
     };
     if (cursor_.first > 0) arrow(up_, true);
@@ -467,7 +465,7 @@ std::vector<UiDraw> Menu::draw(std::string_view title, const MenuHints& hints) c
     if (const auto* item = captured_row()) {
         drawing.push_back(UiDraw::card(prompt_, kPanel | 0xFF000000, Surface::panel, kTitle));
         Box line{prompt_.x + pad, prompt_.y + pad, prompt_.w - 2 * pad, height_};
-        text(line, item->label + (item->slots == 1 ? "" : capture.slot ? ", secondary" : ", primary"), kTitle, center, row_font, Role::row);
+        text(line, item->label + (item->slots == 1 ? "" : capture.slot ? ", secondary" : ", primary"), kTitle, UiDraw::Align::center, row_font, Role::row);
         line.y += height_;
         auto prompt = capture.note();
         if (prompt.empty()) {
@@ -475,7 +473,7 @@ std::vector<UiDraw> Menu::draw(std::string_view title, const MenuHints& hints) c
             if (capture.timed())
                 prompt += " (" + std::to_string((capture.remaining() + 999'999'999) / 1'000'000'000) + " s)";
         }
-        text(line, prompt, kText, center, row_font, Role::row);
+        text(line, prompt, kText, UiDraw::Align::center, row_font, Role::row);
         button(clear_, "Clear", false, row_font, Role::row);
         button(cancel_, "Cancel", false, row_font, Role::row);
     }

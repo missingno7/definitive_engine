@@ -1,7 +1,6 @@
 #include <definitive/sdl_system_menu.hpp>
 #include <iostream>
 #include <fstream>
-#include <source_location>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
@@ -51,8 +50,8 @@ struct Game {
     }
     void changed(std::string_view id) { if (id == "quit") quit = true; else ++changes; }
 };
-void check(bool value, std::source_location at = std::source_location::current()) {
-    if (!value) throw std::runtime_error("system menu regression at line " + std::to_string(at.line()));
+void check(bool value, int line = __builtin_LINE()) {
+    if (!value) throw std::runtime_error("system menu regression at line " + std::to_string(line));
 }
 int review_regressions() {
     struct Host {
