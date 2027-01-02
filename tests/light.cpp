@@ -51,9 +51,20 @@ int main() {
     const Lamp beside{80, 80, 64, {255, 255, 255, 255}};
     map.spread(view, {0, 0, 0}, {&beside, 1}, open);
     CHECK(at(map.shade(), 104, 80).r > 0 && at(map.shade(), 200, 80).r == 0);
-    const Lamp far{5000, -900, 64, {255, 255, 255, 255}};
+    const Lamp far{1e300, -1e300, 64, {255, 255, 255, 255}};
     map.spread(view, {10, 10, 10}, {&far, 1}, open);
     CHECK((at(map.shade(), 180, 80) == Color{10, 10, 10}));
+    bool invalid_view = false;
+    try {
+        map.spread({1e20, 0, 100, 100}, {}, {}, open);
+    } catch (const std::invalid_argument&) {
+        invalid_view = true;
+    }
+    CHECK(invalid_view);
+    map.spread({-4.25, -2.5, 1, 1}, {20, 40, 60}, {}, open);
+    CHECK(map.offset_x() == -3.75 - 4. && map.offset_y() == -5.5);
+    CHECK(std::ranges::all_of(map.shade(), [](Color c) { return c == Color{20, 40, 60}; }));
+    CHECK(std::ranges::all_of(map.haze(), [](Color c) { return c == Color{0, 0, 0}; }));
 
     // A flicker never makes a lamp stronger, and its end is dark.
     const PackLight torch{8, 4, 64, 50, {255, 200, 100, 200}};

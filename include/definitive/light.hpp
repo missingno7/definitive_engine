@@ -59,7 +59,8 @@ public:
 
 private:
     static constexpr float buried = 1e3f;
-    int cell_, columns_{}, rows_{}, margin_{}, first_column_{}, first_row_{};
+    int cell_, columns_{}, rows_{}, margin_{};
+    double first_column_{}, first_row_{};
     View view_;
     std::vector<float> depth_;  // how far into a wall, in cells; 0 in the open. Has the margin around it.
     std::vector<std::array<float, 3>> light_, before_;

@@ -45,7 +45,49 @@ int main() try {
     const bool haze = all[0].r > 30 && near(one[0].r, all[0].r) && all[1].r > 0 && one[1].r == 0;
     if (!haze)
         std::cerr << int(all[0].r) << ' ' << int(one[0].r) << ' ' << int(all[1].r) << ' ' << int(one[1].r) << '\n';
+    const auto pixel = [&](int x, int y) {
+        def::Color color;
+        if (!SDL_ReadSurfacePixel(surface, x, y, &color.r, &color.g, &color.b, &color.a))
+            throw std::runtime_error(SDL_GetError());
+        return color;
+    };
+    const auto clear = [&] {
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
+    };
+    const SDL_FRect offset_field{.25f, 20.25f, 159.5f, 78.5f};
+    const def::LightMap::View offset_view{.75, -.25, 80, 40};
+    const def::Lamp border_lamp{40, 2, 24, {255, 0, 0, 255}};
+    map.spread(offset_view, {128, 128, 128}, {&border_lamp, 1}, [](double, double) { return false; });
+    clear();
+    light.draw(map, offset_view, offset_field);
+    SDL_RenderPresent(renderer);
+    std::array<def::Color, 4> expected{pixel(77, 21), pixel(78, 23), pixel(81, 25), pixel(85, 29)};
+    clear();
+    const SDL_Rect incoming{75, 12, 17, 26};
+    SDL_SetRenderClipRect(renderer, &incoming);
+    light.draw_haze(map, offset_view, offset_field, {76.25f, 15, 11.5f, 15});
+    SDL_RenderPresent(renderer);
+    SDL_Rect restored{};
+    SDL_GetRenderClipRect(renderer, &restored);
+    if (pixel(80, 18).r || pixel(74, 24).r || pixel(90, 24).r || !SDL_RectsEqual(&restored, &incoming) ||
+        expected[0].r == 0 || pixel(77, 21) != expected[0] || pixel(78, 23) != expected[1] ||
+        pixel(81, 25) != expected[2] || pixel(85, 29) != expected[3])
+        return 3;
+    SDL_SetRenderClipRect(renderer, nullptr);
+    clear();
+    const def::LightMap empty;
+    light.draw(empty, offset_view, offset_field);
+    light.draw_haze(empty, offset_view, offset_field, offset_field);
+    map.spread(offset_view, {128, 128, 128}, {}, [](double, double) { return false; });
+    light.draw(map, offset_view, offset_field);
+    light.draw_haze(map, offset_view, offset_field, offset_field);
+    SDL_RenderPresent(renderer);
+    if (pixel(80, 25).r) return 4;
     light.invalidate();
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
+    SDL_Quit();
     return good && haze ? 0 : 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

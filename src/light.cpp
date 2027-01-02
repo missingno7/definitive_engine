@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <definitive/light.hpp>
+#include <limits>
 
 namespace def {
 namespace {
@@ -10,6 +11,9 @@ constexpr double largest_reach = 1024;
 } // namespace
 
 Lamp pack_lamp(const PackLight& light, double x, double y, double seconds, std::uint64_t seed, double left) {
+    if (!(std::abs(seconds) <= std::numeric_limits<double>::max() / 24) ||
+        !std::isfinite(left) || light.flicker < 0 || light.flicker > 100)
+        throw std::invalid_argument("invalid lamp flicker or phase");
     const double phase = double(seed % 1024);
     const double wave = .6 * std::sin(seconds * 11.3 + phase * 1.7) + .4 * std::sin(seconds * 23.9 + phase * 2.9);
     auto color = light.color;
@@ -18,7 +22,9 @@ Lamp pack_lamp(const PackLight& light, double x, double y, double seconds, std::
 }
 
 void LightMap::place(const View& view, std::span<const Lamp> lamps) {
-    if (!std::isfinite(view.left) || !std::isfinite(view.top) || view.width < 1 || view.height < 1 ||
+    constexpr double coordinate_limit = std::numeric_limits<int>::max();
+    if (!(std::abs(view.left) <= coordinate_limit && std::abs(view.top) <= coordinate_limit) ||
+        view.width < 1 || view.height < 1 ||
         view.width > 16384 || view.height > 16384)
         throw std::invalid_argument("invalid light view");
     double reach = 0;
@@ -28,8 +34,8 @@ void LightMap::place(const View& view, std::span<const Lamp> lamps) {
         reach = std::max(reach, lamp.reach);
     }
     view_ = view;
-    first_column_ = int(std::floor(view.left / cell_)) - 1;
-    first_row_ = int(std::floor(view.top / cell_)) - 1;
+    first_column_ = std::floor(view.left / cell_) - 1;
+    first_row_ = std::floor(view.top / cell_) - 1;
     columns_ = (view.width + cell_ - 1) / cell_ + 3;
     rows_ = (view.height + cell_ - 1) / cell_ + 3;
     margin_ = int(std::ceil(reach / cell_)) + 1;
@@ -38,11 +44,15 @@ void LightMap::place(const View& view, std::span<const Lamp> lamps) {
 
 void LightMap::compute(Color room, std::span<const Lamp> lamps) {
     measure_depth();
-    light_.assign(std::size_t(columns_) * rows_, {});
-    for (const auto& lamp : lamps) shine(lamp);
-    if (!lamps.empty()) smooth();
-    shade_.resize(light_.size());
-    haze_.resize(light_.size());
+    const auto cells = std::size_t(columns_) * rows_;
+    const bool lit = !lamps.empty();
+    if (lit) {
+        light_.assign(cells, {});
+        for (const auto& lamp : lamps) shine(lamp);
+        smooth();
+    }
+    shade_.resize(cells);
+    haze_.resize(cells);
     const std::array<float, 3> dim{room.r / 255.f, room.g / 255.f, room.b / 255.f};
     for (int y = 0; y < rows_; ++y)
         for (int x = 0; x < columns_; ++x) {
@@ -50,7 +60,7 @@ void LightMap::compute(Color room, std::span<const Lamp> lamps) {
             const float open = wall_floor + (1.f - wall_floor) * std::exp(-wall_fade * depth_[wall(x, y)]);
             std::array<std::uint8_t, 3> shade, haze;
             for (int c = 0; c < 3; ++c) {
-                const float added = 1.f - std::exp(-light_[at][c]), base = dim[c] * open;
+                const float added = lit ? 1.f - std::exp(-light_[at][c]) : 0.f, base = dim[c] * open;
                 shade[c] = std::uint8_t(std::lround(255.f * (base + (1.f - base) * added)));
                 haze[c] = std::uint8_t(std::lround(255.f * haze_strength * added));
             }
@@ -86,8 +96,13 @@ void LightMap::measure_depth() {
 }
 
 void LightMap::shine(const Lamp& lamp) {
-    const float lx = float(lamp.x / cell_ - first_column_), ly = float(lamp.y / cell_ - first_row_);
-    const float reach = float(lamp.reach / cell_), strength = lamp_strength * lamp.color.a / 255.f / 255.f;
+    const double x_cell = lamp.x / cell_ - first_column_, y_cell = lamp.y / cell_ - first_row_;
+    const double reach_cells = lamp.reach / cell_;
+    if (x_cell < -reach_cells || x_cell > columns_ + reach_cells ||
+        y_cell < -reach_cells || y_cell > rows_ + reach_cells)
+        return;
+    const float lx = float(x_cell), ly = float(y_cell), reach = float(reach_cells);
+    const float strength = lamp_strength * lamp.color.a / 255.f / 255.f;
     const std::array<float, 3> color{lamp.color.r * strength, lamp.color.g * strength, lamp.color.b * strength};
     for (int y = std::max(0, int(ly - reach)); y <= std::min(rows_ - 1, int(ly + reach)); ++y)
         for (int x = std::max(0, int(lx - reach)); x <= std::min(columns_ - 1, int(lx + reach)); ++x) {

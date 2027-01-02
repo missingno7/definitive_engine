@@ -1,6 +1,6 @@
 #pragma once
 #include "light.hpp"
-#include "sdl_picture.hpp"
+#include "sdl_scene.hpp"
 
 namespace def::sdl {
 // Lay the light over what is already drawn in `field`. Draw what shines by itself after it. The caller clips to the field.
@@ -10,25 +10,37 @@ public:
     void invalidate() {
         shade_.invalidate();
         haze_.invalidate();
+        haze_drawn_ = false;
     }
     void draw(const LightMap& map, const LightMap::View& view, const SDL_FRect& field) {
+        haze_drawn_ = false;
+        if (map.shade().empty() || field.w <= 0 || field.h <= 0)
+            return;
         shade_.upload(map.columns(), map.rows(), map.shade(), scaler(Filter::Linear));
-        haze_.upload(map.columns(), map.rows(), map.haze(), scaler(Filter::Linear));
         lay(shade_, map, view, field, SDL_BLENDMODE_MOD);
-        lay(haze_, map, view, field, SDL_BLENDMODE_ADD);
+        if (std::ranges::any_of(map.haze(), [](Color c) { return c.r || c.g || c.b; })) {
+            haze_.upload(map.columns(), map.rows(), map.haze(), scaler(Filter::Linear));
+            lay(haze_, map, view, field, SDL_BLENDMODE_ADD);
+            haze_drawn_ = true;
+        }
     }
     // The shining air of the last draw once more in `part` of the output, for a thing with a ground of its own that is
     // drawn over the light.
     void draw_haze(const LightMap& map, const LightMap::View& view, const SDL_FRect& field, const SDL_FRect& part) {
-        const auto grid = place(map, view, field);
-        const float sx = float(map.columns()) / grid.w, sy = float(map.rows()) / grid.h;
-        const SDL_FRect cells{(part.x - grid.x) * sx, (part.y - grid.y) * sy, part.w * sx, part.h * sy};
-        paint(haze_, &cells, part, SDL_BLENDMODE_ADD);
+        SDL_FRect area{};
+        if (!haze_drawn_ || !SDL_GetRectIntersectionFloat(&part, &field, &area))
+            return;
+        const auto edge = [](float p) { return int(std::ceil(p - .5f)); };
+        const int x = edge(area.x), y = edge(area.y);
+        with_scene_clip(renderer_, {x, y, edge(area.x + area.w) - x, edge(area.y + area.h) - y}, [&] {
+            lay(haze_, map, view, field, SDL_BLENDMODE_ADD);
+        });
     }
 
 private:
     SDL_Renderer* renderer_;
     Picture shade_, haze_;
+    bool haze_drawn_{};
     // Where the grid lies in the output.
     static SDL_FRect place(const LightMap& map, const LightMap::View& view, const SDL_FRect& field) {
         const float sx = field.w / float(view.width), sy = field.h / float(view.height);
@@ -36,11 +48,9 @@ private:
                 float(map.columns() * map.cell()) * sx, float(map.rows() * map.cell()) * sy};
     }
     void lay(Picture& picture, const LightMap& map, const LightMap::View& view, const SDL_FRect& field, SDL_BlendMode blend) {
-        paint(picture, nullptr, place(map, view, field), blend);
-    }
-    void paint(Picture& picture, const SDL_FRect* cells, const SDL_FRect& output, SDL_BlendMode blend) {
+        const auto output = place(map, view, field);
         if (!picture.get() || !SDL_SetTextureBlendMode(picture.get(), blend) ||
-            !SDL_RenderTexture(renderer_, picture.get(), cells, &output))
+            !SDL_RenderTexture(renderer_, picture.get(), nullptr, &output))
             throw std::runtime_error(SDL_GetError());
     }
 };

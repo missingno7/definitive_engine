@@ -10,6 +10,6 @@ A game can bring its own lamps in the program. Write them as the text of a manif
 
 1. For a lit picture collect lamps from tiles, including some beside the view, and moving objects at their sampled positions. `pack_lamp` converts each item lamp to world coordinates. Use a stable seed to stagger flicker across placements.
 2. Pass the world view, room color, lamps and a solid-cell query to `LightMap::spread`. The grid stays fixed in world coordinates, so moving the camera does not shift the light. The default cell size is four logical pixels. The light calculation uses the same grid at any output resolution or art density.
-3. Draw the scene, then apply light with a playfield clip. Draw emissive details over it and HUD or text afterward.
+3. Draw the scene, then apply light with a playfield clip. Draw emissive details over it and HUD or text afterward. Use `draw_haze` to restore the previous haze over an emissive detail. It samples the same grid through the intersection of the detail, field and current clip.
 
 The [pack guide](packs.md) covers authoring and layers. Changing light must leave collision, activation and the step clock alone.
