@@ -2,7 +2,7 @@
 
 #include <string>
 
-namespace def::detail {
+namespace def {
 inline void append_utf8(std::string& text, char32_t character) {
     if (character > 0x10ffff || (character >= 0xd800 && character <= 0xdfff))
         character = U'\ufffd';

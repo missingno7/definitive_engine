@@ -1,5 +1,5 @@
 #pragma once
-#include "detail/utf8.hpp"
+#include "utf8.hpp"
 #include "scene.hpp"
 #include <string>
 
@@ -43,7 +43,7 @@ inline char32_t cp437_character(std::uint8_t byte) {
 // Keep the native glyph ID even if its Unicode projection is unknown.
 inline void append_scene_glyph(SceneText& run, std::uint32_t glyph, char32_t character) {
     run.glyphs.push_back(glyph);
-    detail::append_utf8(run.text, character);
+    append_utf8(run.text, character);
 }
 
 inline SceneText& scene_text_run(std::vector<SceneText>& runs, std::string_view role, std::string_view font,

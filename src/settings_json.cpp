@@ -1,5 +1,5 @@
 #include <definitive/settings_json.hpp>
-#include <definitive/detail/utf8.hpp>
+#include <definitive/utf8.hpp>
 
 #include <algorithm>
 #include <cerrno>
@@ -92,7 +92,7 @@ struct Json {
                 } else if (cp >= 0xDC00 && cp < 0xE000) {
                     return fail("bad surrogate pair");
                 }
-                if (out) detail::append_utf8(*out, cp);
+                if (out) append_utf8(*out, cp);
                 continue;
             }
             default: return fail("bad escape");
