@@ -54,18 +54,20 @@ std::optional<std::size_t> TerrainResolver::connection(const PackItem& item, int
     return std::nullopt;
 }
 
-void TerrainResolver::update(std::span<const PackLayer> layers, std::span<const std::uint64_t> grid,
+void TerrainResolver::update(std::shared_ptr<const std::vector<PackLayer>> owner,
+                             std::span<const std::uint64_t> grid,
                              int width, int height, std::uint64_t epoch, std::uint64_t revision) {
     if (width <= 0 || height <= 0 || grid.size() > std::numeric_limits<int>::max() ||
         grid.size() != std::uint64_t(width) * height)
         throw std::invalid_argument("invalid terrain grid");
-    const bool reset = width_ != width || height_ != height || epoch_ != epoch;
+    const bool reset = width_ != width || height_ != height || epoch_ != epoch || layers_ != owner;
     if (!reset && revision_ == revision)
         return;
     std::vector<int> changed;
     if (reset) {
         placed_.clear();
         loose_.assign(grid.size(), {});
+        layers_ = std::move(owner);
     } else {
         for (int i = 0; i < int(grid.size()); ++i)
             if (grid_[i] != grid[i]) changed.push_back(i);
@@ -75,6 +77,7 @@ void TerrainResolver::update(std::span<const PackLayer> layers, std::span<const 
     epoch_ = epoch;
     revision_ = revision;
     choices_.assign(grid.size(), {});
+    const auto layers = layers_ ? std::span<const PackLayer>(*layers_) : std::span<const PackLayer>{};
 
     for (auto layer = layers.rbegin(); layer != layers.rend(); ++layer) {
         if (!layer->terrain) continue;

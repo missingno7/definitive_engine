@@ -101,10 +101,13 @@ struct ClipBinding {
     std::vector<EffectStrip> effects{};
 };
 
+class ScenePack;
+
 // Cache textures by asset, independently of actor identity. The
 // viewport maps logical coordinates to physical pixels, including non-square
 // pixels. A playfield may be smaller than the canvas used for projection.
 class SceneRenderer {
+    friend class def::sdl::ScenePack; // Pack registrations are retired together.
     static int replacement_scale(int logical_width, int logical_height, int w, int h) {
         if (logical_width <= 0 || logical_height <= 0 || w < 1 || h < 1 || w > 8192 || h > 8192)
             return 0;
@@ -147,6 +150,7 @@ class SceneRenderer {
     std::unordered_map<std::uint64_t, Entry> entries_;
     std::unordered_map<std::uint64_t, Clip> clips_;
     std::unordered_map<std::uint64_t, Entry> extents_;
+    std::uint64_t next_pack_asset_{UINT64_MAX};
     std::vector<Color> palette_;
 
     template <class Visit> void each_entry(Visit visit) {

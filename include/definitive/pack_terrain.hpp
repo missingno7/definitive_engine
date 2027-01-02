@@ -11,6 +11,8 @@ struct TerrainChoice {
     int column{}, row{};
     bool mirror{}, repeat{}, clear{};
     std::uint8_t opacity{255};
+    // A copy returned by at() keeps the image and item pointers alive.
+    std::shared_ptr<const std::vector<PackLayer>> layers{};
 };
 
 // Coordinates are top-down. Zero denotes an empty cell. The client owns the
@@ -22,12 +24,14 @@ public:
     static std::optional<std::size_t> connection(const PackItem& item, int column, int row,
         const std::array<std::optional<std::uint64_t>, 4>& nearby);
 
-    void update(std::span<const PackLayer> layers, std::span<const std::uint64_t> grid,
+    void update(std::shared_ptr<const std::vector<PackLayer>> layers, std::span<const std::uint64_t> grid,
                 int width, int height, std::uint64_t epoch, std::uint64_t revision);
-    const TerrainChoice& at(int column, int row) const {
+    TerrainChoice at(int column, int row) const {
         if (column < 0 || column >= width_ || row < 0 || row >= height_)
             throw std::out_of_range("terrain cell outside the grid");
-        return choices_[std::size_t(row) * width_ + column];
+        auto choice = choices_[std::size_t(row) * width_ + column];
+        choice.layers = layers_;
+        return choice;
     }
 
 private:
@@ -39,6 +43,7 @@ private:
     };
     int width_{}, height_{};
     std::uint64_t epoch_{}, revision_{};
+    std::shared_ptr<const std::vector<PackLayer>> layers_;
     std::vector<std::uint64_t> grid_;
     std::vector<TerrainChoice> loose_;
     std::vector<TerrainChoice> choices_;

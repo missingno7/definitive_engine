@@ -6,25 +6,37 @@
 
 namespace def::sdl {
 
-// Applies a fixed stack of packs to a renderer. The game supplies its scene
+// Applies a stack of packs to a renderer. The game supplies its scene
 // and the neighbours of any published tile. The sampled scene stays local to
 // presentation and can still be passed through a game's native compositing.
 class ScenePack : public def::ScenePack {
 public:
     explicit ScenePack(SceneRenderer& renderer) : renderer_(renderer) {}
+    ~ScenePack() { retire(); }
+    ScenePack(const ScenePack&) = delete;
+    ScenePack& operator=(const ScenePack&) = delete;
+
+    void use(const PackCatalog* faithful, std::span<const PackLayer> layers) {
+        retire();
+        def::ScenePack::use(faithful, layers);
+    }
 
     template<class Base>
     void bind(const SceneSample& sample, const Base& native) {
         for (const auto& obj : sample.objects) {
             if (obj.extent && extents_.insert(obj.extent->key).second) {
                 if (const auto* item = replacement(obj.extent->key))
-                    if (!item->frames.empty() && !renderer_.replace_extent(obj.extent->key, item->frames.front()))
-                        throw std::runtime_error("Cannot bind pack extent " + item->name);
+                    if (!item->frames.empty()) {
+                        if (!renderer_.replace_extent(obj.extent->key, item->frames.front()))
+                            throw std::runtime_error("Cannot bind pack extent " + item->name);
+                        bound_extents_.insert(obj.extent->key);
+                    }
             }
             if (obj.animation && clips_.insert(obj.animation->clip).second)
                 bind_clip(obj.animation->clip);
             if (!renderer_.contains(obj.asset)) {
                 const auto* base = faithful_ ? faithful_->find(obj.asset) : nullptr;
+                assets_.insert(obj.asset);
                 renderer_.bind(obj.asset, base && !base->frames.empty() ?
                     image(*base, base->frames.front()) : native(obj.asset));
                 if (const auto* item = replacement(obj.asset))
@@ -60,9 +72,11 @@ public:
             const auto identity = std::pair{obj.asset, *selected};
             auto where = variants_.find(identity);
             if (where == variants_.end()) {
+                const auto* base = faithful_ ? faithful_->find(obj.asset) : nullptr;
+                if (!base || base->frames.empty()) continue;
                 const auto key = render_key();
-                const auto& base = *faithful_->find(obj.asset);
-                renderer_.bind(key, image(base, base.frames.front()));
+                assets_.insert(key);
+                renderer_.bind(key, image(*base, base->frames.front()));
                 if (!renderer_.replace(key, item->tile_variants[*selected].image))
                     throw std::runtime_error("Cannot bind tile variant " + item->name);
                 where = variants_.emplace(identity, key).first;
@@ -88,6 +102,7 @@ public:
             auto where = glows_.find(item->binding);
             if (where == glows_.end()) {
                 const auto key = render_key();
+                assets_.insert(key);
                 renderer_.bind(key, {glow.image, side, side, side / 2, side / 2});
                 where = glows_.emplace(item->binding, key).first;
             }
@@ -99,10 +114,24 @@ public:
 
 private:
     SceneRenderer& renderer_;
-    std::set<std::uint64_t> clips_, extents_, variant_keys_;
+    std::set<std::uint64_t> assets_, clips_, extents_, variant_keys_;
     std::map<std::pair<std::uint64_t, std::size_t>, std::uint64_t> variants_;
     std::map<std::uint64_t, std::uint64_t> glows_;
-    std::uint64_t next_{UINT64_MAX};
+    void retire() {
+        for (auto key : assets_) renderer_.entries_.erase(key);
+        for (auto key : bound_extents_) renderer_.extents_.erase(key);
+        for (auto key : bound_clips_) renderer_.clips_.erase(key);
+        assets_.clear();
+        clips_.clear();
+        extents_.clear();
+        bound_clips_.clear();
+        bound_extents_.clear();
+        variant_keys_.clear();
+        variants_.clear();
+        glows_.clear();
+    }
+
+    std::set<std::uint64_t> bound_clips_, bound_extents_;
 
     void bind_clip(std::uint64_t key) {
         const auto* base = faithful_ ? faithful_->find(key) : nullptr;
@@ -124,6 +153,7 @@ private:
         const ClipBinding binding{key, clip.width, clip.height, clip.frames, ClipTimeline{}, std::move(effects)};
         if (!renderer_.replace_clips({&binding, 1}))
             throw std::runtime_error("Cannot bind pack animation " + clip.name);
+        bound_clips_.insert(key);
     }
 
     static Sprite image(const PackItem& item, const std::shared_ptr<const Image>& frame) {
@@ -131,9 +161,11 @@ private:
     }
 
     std::uint64_t render_key() {
-        while (renderer_.contains(next_) || (faithful_ && faithful_->find(next_)))
-            --next_;
-        return next_--;
+        auto& next = renderer_.next_pack_asset_;
+        while (next && (renderer_.contains(next) || (faithful_ && faithful_->find(next))))
+            --next;
+        if (!next) throw std::overflow_error("No unused pack render key");
+        return next--;
     }
 };
 

@@ -25,12 +25,11 @@ struct PackSound {
 
 PackSound open_music_file(const std::filesystem::path&, std::optional<std::uint64_t> loop_start = {});
 
-// Each playback cursor owns its decoder and a fixed-size cache. The track
-// descriptor and its in-memory samples must outlive the reader.
+// Each playback cursor owns its track, decoder and a fixed-size decode cache.
 class MusicStream {
 public:
     MusicStream();
-    explicit MusicStream(const PackSound&);
+    explicit MusicStream(PackSound);
     ~MusicStream();
     MusicStream(MusicStream&&) noexcept;
     MusicStream& operator=(MusicStream&&) noexcept;

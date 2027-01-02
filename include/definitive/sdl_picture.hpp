@@ -1,6 +1,8 @@
 #pragma once
 #include "scaler.hpp"
 #include <SDL3/SDL.h>
+#include <algorithm>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 
@@ -46,6 +48,7 @@ public:
     void upload(int w, int h, std::span<const Color> source, const Scaler& filter, bool hd = false) {
         static_assert(sizeof(Color) == 4);
         const Scaler pass = hd ? Scaler{"HD", 1, filter.sampling} : filter;
+        check_size(w, h, pass.factor);
         auto pixels = prepare(pass, w, h, source, scratch_);
         w *= pass.factor;
         h *= pass.factor;
@@ -58,11 +61,13 @@ public:
     // A nonzero serial must change with the source contents.
     void upload_xrgb(int w, int h, std::span<const std::uint32_t> source, Filter filter,
                      bool hd, std::uint64_t serial) {
-        if (w <= 0 || h <= 0 || source.size() != std::size_t(w) * std::size_t(h))
+        if (w <= 0 || h <= 0 || source.size() / std::size_t(w) != std::size_t(h) ||
+            source.size() % std::size_t(w))
             throw std::invalid_argument("invalid XRGB frame");
         if (serial && texture_ && serial == serial_ && filter == filter_ && hd == hd_ &&
             w == source_w_ && h == source_h_) return;
         const auto& pass = scaler(filter);
+        check_size(w, h, hd ? 1 : pass.factor);
         if (hd || pass.factor == 1) {
             update(w, h, SDL_PIXELFORMAT_XRGB8888, pass.sampling, source.data());
         } else {
@@ -83,6 +88,15 @@ public:
     void invalidate() { texture_.reset(); }
 
 private:
+    void check_size(int w, int h, int factor) const {
+        const auto limit = SDL_GetNumberProperty(SDL_GetRendererProperties(renderer_),
+                                                 SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 0);
+        const auto maximum = std::min<std::int64_t>(limit > 0 ? limit : std::numeric_limits<int>::max(),
+                                                   std::numeric_limits<int>::max() / 4);
+        if (factor < 1 || w < 1 || h < 1 || w > maximum / factor || h > maximum / factor)
+            throw std::invalid_argument("picture exceeds the renderer texture or pitch limit");
+    }
+
     void update(int w, int h, SDL_PixelFormat format, Sampling mode, const void* pixels) {
         serial_ = 0;
         if (!texture_ || texture_->w != w || texture_->h != h || texture_->format != format) {

@@ -37,8 +37,7 @@ std::string_view header(std::ifstream& in, std::span<char> bytes) {
     return {bytes.data(), bytes.size()};
 }
 
-void wave_info(PackSound& track, std::uint64_t length) {
-    std::ifstream in(track.file, std::ios::binary);
+void wave_info(PackSound& track, std::uint64_t length, std::ifstream& in) {
     std::array<char, 16> buffer{};
     const auto riff = header(in, std::span(buffer).first(12));
     if (!riff.starts_with("RIFF") || riff.substr(8, 4) != "WAVE" || little(riff, 4, 4) != length - 8)
@@ -84,9 +83,14 @@ PackSound open_music_file(const std::filesystem::path& path, std::optional<std::
     PackSound track;
     track.file = path;
     track.loop_start = loop;
-    if (path.extension() == ".wav") {
-        wave_info(track, size);
-    } else if (path.extension() == ".ogg") {
+    std::ifstream file(path, std::ios::binary);
+    std::array<char, 4> magic{};
+    const auto signature = header(file, magic);
+    if (signature == "RIFF") {
+        file.seekg(0);
+        wave_info(track, size, file);
+    } else if (signature == "OggS") {
+        file.close();
         if (size > INT32_MAX) throw std::runtime_error("unsupported Ogg Vorbis file size");
         auto decoder = vorbis(path);
         if (!decoder) throw std::runtime_error("invalid Ogg Vorbis");
@@ -110,17 +114,17 @@ PackSound open_music_file(const std::filesystem::path& path, std::optional<std::
 }
 
 struct MusicStream::State {
-    const PackSound& track;
+    const PackSound track;
     std::ifstream wave;
     Decoder ogg{nullptr, stb_vorbis_close};
     std::array<std::int16_t, cache_frames * 2> buffer{};
     std::uint64_t first{}, count{}, decoded{};
     bool failed{};
 
-    explicit State(const PackSound& item) : track(item) {
-        if (item.file.empty()) return;
-        if (item.data_offset) wave.open(item.file, std::ios::binary);
-        else ogg = vorbis(item.file);
+    explicit State(PackSound item) : track(std::move(item)) {
+        if (track.file.empty()) return;
+        if (track.data_offset) wave.open(track.file, std::ios::binary);
+        else ogg = vorbis(track.file);
         failed = !wave.is_open() && !ogg;
     }
 
@@ -161,11 +165,17 @@ private:
 };
 
 MusicStream::MusicStream() = default;
-MusicStream::MusicStream(const PackSound& track) : state_(std::make_unique<State>(track)) {}
+MusicStream::MusicStream(PackSound track) : state_(std::make_unique<State>(std::move(track))) {
+    if (state_->track.channels < 1 || state_->track.channels > 2)
+        throw std::invalid_argument("invalid music channel count");
+}
 MusicStream::~MusicStream() = default;
 MusicStream::MusicStream(MusicStream&&) noexcept = default;
 MusicStream& MusicStream::operator=(MusicStream&&) noexcept = default;
-const PackSound& MusicStream::track() const { return state_->track; }
+const PackSound& MusicStream::track() const {
+    if (!state_) throw std::logic_error("no music track");
+    return state_->track;
+}
 
 std::uint64_t MusicStream::resolve(std::uint64_t frame, bool repeat) const {
     const auto end = track().frames();

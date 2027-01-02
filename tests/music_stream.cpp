@@ -108,6 +108,14 @@ int main(int argc, char** argv) try {
     const auto& track = item->sound;
     require(track.frames() == frames && track.pcm.capacity() == 0, "music was loaded into memory");
     def::MusicStream stream(track);
+    auto memory = [] {
+        def::PackSound track(48000, {25, 50});
+        def::MusicStream cursor(track);
+        track.pcm[0] = 0;
+        return cursor;
+    }();
+    require(memory.pcm_at(0) == std::array<std::int16_t, 2>{25, 25},
+            "cursor still aliases the original PCM");
     require(stream.seek(frames - 1), "seek rejected");
     std::array<def::Stereo, 4> block{};
     require(stream.read(block) == block.size(), "loop did not provide the requested frames");

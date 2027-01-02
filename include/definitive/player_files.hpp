@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "settings_file.hpp"
+#include "detail/ascii.hpp"
 
 namespace def {
 enum class FilePublish { replace, create_new };
@@ -35,15 +36,14 @@ private:
 std::error_code cleanup_player_writes(const std::filesystem::path& directory);
 
 inline bool player_name_equal(std::string_view left, std::string_view right) {
-    const auto fold = [](char ch) { return ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch; };
-    return std::ranges::equal(left, right, {}, fold, fold);
+    return detail::ascii_equal(left, right);
 }
 
 inline std::filesystem::path player_child(const std::filesystem::path& folder, std::string_view name) {
     namespace fs = std::filesystem;
     std::error_code error;
     if (folder.empty()) return {};
-    const auto exact = folder / std::u8string_view(reinterpret_cast<const char8_t*>(name.data()), name.size());
+    const auto exact = folder / std::u8string(name.begin(), name.end());
     if (fs::exists(exact, error)) return exact;
     for (fs::directory_iterator item(folder, fs::directory_options::skip_permission_denied, error);
          !error && item != fs::directory_iterator(); item.increment(error)) {

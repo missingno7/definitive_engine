@@ -105,24 +105,30 @@ int main() try {
         .regions = {{.tiles = {1}, .surface = 6}}};
     std::array<std::uint64_t, 10> cells{1, 7, 3, 8, 0, 7, 1, 0, 0, 0};
     def::TerrainResolver terrain_resolver;
-    const auto layers = std::span(&terrain, 1);
+    auto layers = std::make_shared<const std::vector<def::PackLayer>>(std::vector{terrain});
+    const auto& art = layers->front().replacements;
     terrain_resolver.update(layers, cells, 5, 2, 1, 1);
     try {
         terrain_resolver.at(5, 0);
         CHECK(false);
     } catch (const std::out_of_range&) {
     }
-    CHECK(terrain_resolver.at(0, 0).surface == &terrain.replacements.at(5));
+    CHECK(terrain_resolver.at(0, 0).surface == &art.at(5));
     CHECK(terrain_resolver.at(0, 1).mirror && terrain_resolver.at(0, 1).column == 1);
     CHECK(!terrain_resolver.at(2, 0).surface && !terrain_resolver.at(2, 0).connection);
-    CHECK(terrain_resolver.at(3, 0).surface == &terrain.replacements.at(8));
+    CHECK(terrain_resolver.at(3, 0).surface == &art.at(8));
     cells[1] = 8;
     terrain_resolver.update(layers, cells, 5, 2, 1, 2);
-    CHECK(terrain_resolver.at(0, 0).surface == &terrain.replacements.at(5));
-    CHECK(terrain_resolver.at(1, 0).surface == &terrain.replacements.at(8));
+    CHECK(terrain_resolver.at(0, 0).surface == &art.at(5));
+    CHECK(terrain_resolver.at(1, 0).surface == &art.at(8));
     terrain_resolver.update(layers, cells, 5, 2, 2, 2);
-    CHECK(terrain_resolver.at(0, 0).surface == &terrain.replacements.at(6));
+    CHECK(terrain_resolver.at(0, 0).surface == &art.at(6));
     CHECK(terrain_resolver.at(0, 0).repeat && terrain_resolver.at(0, 1).mirror);
+    const auto prior = terrain_resolver.at(0, 0);
+    layers.reset();
+    terrain_resolver.update({}, cells, 5, 2, 2, 2);
+    CHECK(!terrain_resolver.at(0, 0).surface && prior.surface == &art.at(6) &&
+          !prior.surface->frames.empty());
 
     auto& figure = catalog.objects[10];
     figure.name = "figure";

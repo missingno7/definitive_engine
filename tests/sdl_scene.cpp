@@ -29,6 +29,16 @@ int main() {
         picture.invalidate();
         picture.upload_xrgb(2, 2, rgb, Filter::PixelArt, true, 1);
         if (!picture.get()) return 83;
+        const auto props = SDL_GetRendererProperties(d.renderer());
+        const auto texture_limit = SDL_GetNumberProperty(props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 0);
+        if (!SDL_SetNumberProperty(props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 3)) return 193;
+        try {
+            picture.upload_xrgb(2, 2, rgb, Filter::PixelArt, false, 2);
+            return 194;
+        } catch (const std::invalid_argument&) {
+        }
+        if (!SDL_SetNumberProperty(props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, texture_limit) ||
+            !picture.get() || picture.get()->w != 2) return 195;
         auto image = [](int w, int h, Color c) {
             return std::make_shared<Image>(w, h, std::vector<Color>(w * h, c));
         };
@@ -403,7 +413,12 @@ int main() {
             draws.clear();
             generated.draw_clipped(final, {0, 0, 80, 60}, {8, 6}, {0, 0, 40, 50}, Filter::Nearest, true, {}, &draws);
             if (draws.size() != 1 || draws[0].frame != 2 || draws[0].x != 10 || draws[0].y != 10 ||
-                pack.glows(final).objects.size() != 1) return 86;
+                !generated.has_part_replacement(final.objects.front())) return 86;
+            const auto glowing = pack.glows(final);
+            if (glowing.objects.size() != 1) return 196;
+            const auto glow_key = glowing.objects.front().asset;
+            generated.invalidate();
+            if (!generated.contains(glow_key)) return 197;
             final.objects[0].animation->playback = Playback::Loop;
             draws.clear();
             generated.draw(final, {0, 0, 80, 60}, {8, 6}, Filter::Nearest, true, {}, &draws);
@@ -411,18 +426,29 @@ int main() {
 
             TerrainResolver resolver;
             const std::array<std::uint64_t, 4> grid{124, 124, 124, 124};
-            resolver.update(layers, grid, 2, 2, 1, 0);
+            const auto terrain_layers = [&] {
+                return std::make_shared<const std::vector<PackLayer>>(layers.begin(), layers.end());
+            };
+            resolver.update(terrain_layers(), grid, 2, 2, 1, 0);
             if (!resolver.at(0, 0).connection || !resolver.at(1, 0).surface) return 88;
             using Cell = PackTerrainStructure::Cell;
             layers[0].terrain = PackTerrain{.cell_size = 4, .from_row = 0, .to_row = 0,
                 .structures = {{127, 2, 1, false, {{.tiles = {124}, .match = Cell::named},
                                                 {.tiles = {124}, .match = Cell::named}}}},
                 .regions = {{.tiles = {124}, .surface = 126}}};
-            resolver.update(layers, grid, 2, 2, 2, 0);
+            resolver.update(terrain_layers(), grid, 2, 2, 2, 0);
             if (resolver.at(1, 0).column != 1 || resolver.at(0, 0).surface->binding != 127) return 89;
             layers[0].terrain->structures.clear();
-            resolver.update(layers, grid, 2, 2, 3, 0);
+            resolver.update(terrain_layers(), grid, 2, 2, 3, 0);
             if (!resolver.at(0, 0).repeat || resolver.at(0, 0).surface->binding != 126) return 90;
+            pack.use(&catalog, {});
+            pack.bind(final, [](std::uint64_t) -> Sprite { throw std::runtime_error("Missing test actor"); });
+            if (generated.contains(glow_key) || generated.has_part_replacement(final.objects.front()))
+                return 198;
+            pack.use(&catalog, layers);
+            pack.bind(final, [](std::uint64_t) -> Sprite { throw std::runtime_error("Missing test actor"); });
+            const auto rebound = pack.glows(final);
+            if (rebound.objects.size() != 1 || rebound.objects.front().asset == glow_key) return 199;
         }
     }
     SDL_Quit();
