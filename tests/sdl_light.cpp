@@ -34,7 +34,7 @@ int main() try {
         SDL_SetRenderClipRect(renderer, nullptr);
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
         SDL_RenderClear(renderer);
-        light.draw_haze(map, view, {0, 20, 160, 80}, whole ? SDL_FRect{0, 20, 160, 80} : thing);
+        light.draw_haze(whole ? SDL_FRect{0, 20, 160, 80} : thing);
         SDL_RenderPresent(renderer);
         std::array<def::Color, 2> seen;
         SDL_ReadSurfacePixel(surface, 80, 60, &seen[0].r, &seen[0].g, &seen[0].b, &seen[0].a);
@@ -66,7 +66,7 @@ int main() try {
     clear();
     const SDL_Rect incoming{75, 12, 17, 26};
     SDL_SetRenderClipRect(renderer, &incoming);
-    light.draw_haze(map, offset_view, offset_field, {76.25f, 15, 11.5f, 15});
+    light.draw_haze({76.25f, 15, 11.5f, 15});
     SDL_RenderPresent(renderer);
     SDL_Rect restored{};
     SDL_GetRenderClipRect(renderer, &restored);
@@ -78,10 +78,10 @@ int main() try {
     clear();
     const def::LightMap empty;
     light.draw(empty, offset_view, offset_field);
-    light.draw_haze(empty, offset_view, offset_field, offset_field);
+    light.draw_haze(offset_field);
     map.spread(offset_view, {128, 128, 128}, {}, [](double, double) { return false; });
     light.draw(map, offset_view, offset_field);
-    light.draw_haze(map, offset_view, offset_field, offset_field);
+    light.draw_haze(offset_field);
     SDL_RenderPresent(renderer);
     if (pixel(80, 25).r) return 4;
     light.invalidate();

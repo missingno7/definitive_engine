@@ -44,7 +44,9 @@ inline void check_screen(const ScreenSize& size, std::size_t pixels) {
 inline std::uint32_t mix_xrgb(std::uint32_t below, std::uint32_t above, int part) {
     const auto two = [&](std::uint32_t mask) {
         const auto a = below & mask, b = above & mask;
-        return ((a * std::uint32_t(256 - part) + b * std::uint32_t(part) + (mask & 0x00808080u)) >> 8) & mask;
+        // The rounded, weighted sum fits in 32 bits. Unsigned subtraction
+        // also handles a falling channel without a separate multiply.
+        return (((a << 8) + (b - a) * std::uint32_t(part) + (mask & 0x00808080u)) >> 8) & mask;
     };
     return 0xff000000u | two(0x00ff00ffu) | two(0x0000ff00u);
 }
