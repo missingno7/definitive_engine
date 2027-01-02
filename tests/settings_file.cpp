@@ -1,4 +1,4 @@
-#include <definitive/settings_file.hpp>
+#include <definitive/player_files.hpp>
 #include "../src/settings_file_detail.hpp"
 
 #include <algorithm>
@@ -74,22 +74,27 @@ int main() {
         throw std::runtime_error("staging files left behind");
 
     const auto console = root / "console.json";
-    if (detail::write_text_file(console, true, [](std::ostream& out) { out << "first"; }).status !=
-        TextWriteStatus::Written)
+    const auto stage = root / "test-stage";
+    const auto backup = root / "console.json.def-backup";
+    std::ofstream(stage) << "first";
+    if (detail::publish_console_file(stage, console, true))
         throw std::runtime_error("first console save");
-    if (detail::write_text_file(console, true, [](std::ostream& out) { out << "second"; }).status !=
-            TextWriteStatus::Written ||
+    std::ofstream(stage) << "second";
+    if (detail::publish_console_file(stage, console, false) != std::errc::file_exists ||
+        read_text_file(console, 8).text != "first" ||
+        detail::publish_console_file(stage, console, true) ||
         read_text_file(console, 8).text != "second")
         throw std::runtime_error("second console save");
-    written = detail::write_text_file(console, true, [](std::ostream& out) {
-        out << "partial";
-        out.setstate(std::ios::badbit);
-    });
-    loaded = read_text_file(console, 8);
-    if (written.status != TextWriteStatus::WriteFailed ||
-        loaded.status != TextReadStatus::Loaded || loaded.text != "second" ||
-        std::filesystem::exists(root / "console.json.tmp"))
-        throw std::runtime_error("failed console write lost old contents or left the temporary file");
+    if (!detail::publish_console_file(stage, console, true) ||
+        read_text_file(console, 8).text != "second" || std::filesystem::exists(backup))
+        throw std::runtime_error("failed console rename did not restore backup");
+    std::filesystem::rename(console, backup);
+    if (detail::recover_console_file(console) || read_text_file(console, 8).text != "second")
+        throw std::runtime_error("console startup did not restore missing destination");
+    std::ofstream(backup) << "stale";
+    if (detail::recover_console_file(console) || std::filesystem::exists(backup) ||
+        read_text_file(console, 8).text != "second")
+        throw std::runtime_error("console startup replaced published destination");
 
     const auto binary = root / "scores.bin";
     const std::array<std::uint8_t, 4> expected{0, '\n', 0x80, 0xff};
@@ -105,27 +110,54 @@ int main() {
         throw std::runtime_error("empty binary file");
 
     // Interleave two writes to the same destination before either closes its stream.
-    written = detail::write_text_file(path, false, [&](std::ostream& out) {
-        out << "first";
+    {
+        StagedFile outer(path);
+        outer.stream() << "first";
         const auto inner = write_text_file_atomic(path, "second");
         if (inner.status != TextWriteStatus::Written || read_text_file(path, 8).text != "second")
             throw std::runtime_error("one writer disturbed another's staging");
-    });
+        written = outer.publish(FilePublish::replace);
+    }
     if (written.status != TextWriteStatus::Written || read_text_file(path, 8).text != "first")
         throw std::runtime_error("outer writer could not publish");
 
     try {
-        detail::write_text_file(path, false, [](std::ostream& out) {
-            out << "partial";
-            throw 7;
-        });
-        throw std::runtime_error("lost writer exception");
+        StagedFile interrupted(path);
+        interrupted.stream() << "partial";
+        throw 7;
     } catch (int value) {
         if (value != 7) throw;
     }
     if (read_text_file(path, 8).text != "first" ||
         std::distance(std::filesystem::directory_iterator(root), std::filesystem::directory_iterator{}) != 3)
         throw std::runtime_error("failed write altered destination or left staging");
+
+    {
+        StagedFile failed(path);
+        failed.stream() << "partial";
+        failed.stream().setstate(std::ios::badbit);
+        if (failed.publish(FilePublish::replace).status != TextWriteStatus::WriteFailed ||
+            read_text_file(path, 8).text != "first")
+            throw std::runtime_error("failed writer damaged the destination");
+    }
+    const auto recording = root / u8"z\u00e1znam.tape";
+    {
+        StagedFile a(recording), b(recording);
+        a.stream() << "a";
+        b.stream() << "b";
+#if !defined(__vita__) && !defined(__SWITCH__)
+        std::ofstream(root / ".def-stage-100-100") << "abandoned";
+        if (cleanup_player_writes(root) || std::filesystem::exists(root / ".def-stage-100-100"))
+            throw std::runtime_error("cleanup left an abandoned stage");
+#endif
+        if (std::filesystem::exists(recording) || a.publish(FilePublish::create_new).status != TextWriteStatus::Written ||
+            b.publish(FilePublish::create_new).status != TextWriteStatus::Exists ||
+            read_text_file(recording, 8).text != "a")
+            throw std::runtime_error("exclusive publication lost the winning recording");
+    }
+    if (player_child(root, "z\xc3\xa1znam.tape") != recording ||
+        !std::filesystem::equivalent(player_child(root, "Z\xc3\xa1znam.TAPE"), recording))
+        throw std::runtime_error("UTF-8 player filename or ASCII folding");
 
     std::filesystem::remove_all(root, ec);
 }

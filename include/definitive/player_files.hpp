@@ -4,9 +4,36 @@
 #include <cstdint>
 #include <filesystem>
 #include <initializer_list>
+#include <iosfwd>
+#include <memory>
 #include <string_view>
 
+#include "settings_file.hpp"
+
 namespace def {
+enum class FilePublish { replace, create_new };
+
+// An unfinished recording is private to this writer. Finish the format
+// before publishing, or destroy the writer to discard it.
+class StagedFile {
+public:
+    explicit StagedFile(const std::filesystem::path& destination);
+    ~StagedFile();
+    StagedFile(const StagedFile&) = delete;
+    StagedFile& operator=(const StagedFile&) = delete;
+
+    std::ostream& stream();
+    TextWriteResult publish(FilePublish mode);
+
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+// Call at startup for each directory holding writes. On Vita and Switch,
+// call before starting any writers. Backup recovery also runs on reads.
+std::error_code cleanup_player_writes(const std::filesystem::path& directory);
+
 inline bool player_name_equal(std::string_view left, std::string_view right) {
     const auto fold = [](char ch) { return ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch; };
     return std::ranges::equal(left, right, {}, fold, fold);
@@ -16,7 +43,7 @@ inline std::filesystem::path player_child(const std::filesystem::path& folder, s
     namespace fs = std::filesystem;
     std::error_code error;
     if (folder.empty()) return {};
-    const auto exact = folder / name;
+    const auto exact = folder / std::u8string_view(reinterpret_cast<const char8_t*>(name.data()), name.size());
     if (fs::exists(exact, error)) return exact;
     for (fs::directory_iterator item(folder, fs::directory_options::skip_permission_denied, error);
          !error && item != fs::directory_iterator(); item.increment(error)) {

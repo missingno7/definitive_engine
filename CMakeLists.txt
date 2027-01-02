@@ -10,7 +10,7 @@ target_compile_features(definitive_hash PRIVATE cxx_std_20)
 target_include_directories(definitive_hash PUBLIC include)
 
 add_library(definitive STATIC src/media.cpp src/overlay.cpp src/touch_layout.cpp src/planar.cpp src/indexed.cpp src/pulse.cpp src/catalog.cpp
-    src/scaler.cpp src/diagnostics.cpp src/settings_file.cpp src/settings_json.cpp src/ui_canvas.cpp src/settings_menu.cpp src/touch_editor.cpp src/font8.cpp
+    src/scaler.cpp src/diagnostics.cpp src/settings_file.cpp src/player_files.cpp src/settings_json.cpp src/ui_canvas.cpp src/settings_menu.cpp src/touch_editor.cpp src/font8.cpp
     src/audio_queue.cpp src/sound_stream.cpp
     src/music_stream.cpp third_party/stb/decoder.c
     src/sample_sinc.cpp src/sample_voices.cpp src/png.cpp src/pack.cpp src/pack_catalog.cpp

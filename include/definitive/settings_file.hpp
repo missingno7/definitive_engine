@@ -30,17 +30,15 @@ struct BinaryReadResult {
 
 BinaryReadResult read_binary_file(const std::filesystem::path& path, std::size_t max_bytes);
 
-enum class TextWriteStatus { Written, CreateFailed, WriteFailed, ReplaceFailed };
+enum class TextWriteStatus { Written, CreateFailed, WriteFailed, ReplaceFailed, Exists, SyncFailed };
 
 struct TextWriteResult {
     TextWriteStatus status = TextWriteStatus::CreateFailed;
     std::error_code error;
 };
 
-// Stage beside the destination and replace it after the write completes.
-// Vita and Switch remove an existing destination before renaming the closed temporary file.
-// On those platforms a failed rename or an interruption after removal can lose the old file.
-// A failed write preserves the destination. No power-loss durability.
+// Flush the complete contents before publishing. See docs/player-files.md for
+// filesystem guarantees, including SyncFailed after a successful publication.
 TextWriteResult write_text_file_atomic(const std::filesystem::path& path, std::string_view text);
 TextWriteResult write_binary_file_atomic(const std::filesystem::path& path, ByteView bytes);
 
