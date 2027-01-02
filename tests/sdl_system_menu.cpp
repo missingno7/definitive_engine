@@ -492,9 +492,13 @@ void failed_replacement_keeps_unreadable_settings() {
     const auto path = std::filesystem::current_path() / "system-menu-configuration" / "blocked.json";
     auto old_backup = path;
     old_backup += ".unreadable";
+    auto directory = path;
+    directory += ".unreadable.1";
     auto new_backup = path;
-    new_backup += ".unreadable.1";
+    new_backup += ".unreadable.2";
     std::filesystem::remove(new_backup);
+    std::filesystem::remove(directory);
+    std::filesystem::create_directory(directory);
     std::ofstream(path) << "{broken";
     std::ofstream(old_backup) << "{earlier";
     Configuration<Values, Keys> config(path, {}, fields, defaults());
@@ -505,10 +509,12 @@ void failed_replacement_keeps_unreadable_settings() {
     const bool saved = config.commit("hard");
     CloseHandle(lock);
     check(!saved && read_text_file(path, 64).text == "{broken");
-    check(read_text_file(old_backup, 64).text == "{earlier" && read_text_file(new_backup, 64).text == "{broken");
+    check(read_text_file(old_backup, 64).text == "{earlier" && std::filesystem::is_directory(directory) &&
+          read_text_file(new_backup, 64).text == "{broken");
     check(config.save_pending() && read_text_file(path, 64).text.find("hard") != std::string::npos);
     std::filesystem::remove(path);
     std::filesystem::remove(old_backup);
+    std::filesystem::remove(directory);
     std::filesystem::remove(new_backup);
 #endif
 }

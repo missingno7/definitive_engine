@@ -250,20 +250,25 @@ private:
     void remember(const Field& field) { saved_[field.key] = {field.text(active_), field.number.quoted()}; }
     bool backup_unreadable() {
         std::error_code error;
-        auto backup = file_;
-        backup += ".unreadable";
         // Keep the original in place until the new settings are ready to replace it.
-        for (unsigned suffix = 1; !std::filesystem::copy_file(file_, backup, error); ++suffix) {
-            if (error != std::errc::file_exists) {
-                problem_ = "Could not back up unreadable settings: " + error.message();
-                return false;
+        for (unsigned suffix = 0;; ++suffix) {
+            auto backup = file_;
+            backup += ".unreadable";
+            if (suffix) backup += "." + std::to_string(suffix);
+            if (std::filesystem::exists(std::filesystem::symlink_status(backup, error)))
+                continue;
+            if (error && error != std::errc::no_such_file_or_directory)
+                break;
+            if (std::filesystem::copy_file(file_, backup, error)) {
+                backup_notice_ = "Unreadable settings backed up as " + backup.filename().string();
+                warnings_.push_back(backup_notice_);
+                return true;
             }
-            backup = file_;
-            backup += ".unreadable." + std::to_string(suffix);
+            if (error != std::errc::file_exists)
+                break;
         }
-        backup_notice_ = "Unreadable settings backed up as " + backup.filename().string();
-        warnings_.push_back(backup_notice_);
-        return true;
+        problem_ = "Could not back up unreadable settings: " + error.message();
+        return false;
     }
     void remember_bindings() {
         auto out = SettingsJsonWriter::nested(1);

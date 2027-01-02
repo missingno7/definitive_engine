@@ -156,7 +156,9 @@ Call `layout(safe, output_height, pixels_per_mm)` for the rectangle available
 above the keyboard. Use `field(renderer, box)` to position the native text
 input area. `visible()` refers to the fallback key grid. `draw` calls the
 game's painter with each key's bounds, label, and focus state when that grid
-is visible.
+is visible. The fallback grid offers letters, digits, a hyphen, and space
+when allowed by the policy. Native text input is folded to the allowed ASCII
+characters.
 
 ## Audio and the simulation clock
 
@@ -166,4 +168,8 @@ and manages the queue. Use `AudioOutput` when the game already owns queue
 control, or `SoundStream` to mix sources. Generate cues from game steps and
 use `Clock(rate)` with `advance_ns(elapsed)` for the step target. A paused
 step loop must exclude elapsed time spent in the menu.
+For a host that sleeps until a known simulation tick, use
+`elapsed_units_at_or_after(tick)` to compute the first clock unit that reaches
+that tick. With the default timebase, the result is in nanoseconds since tick
+zero and can be added to the host's clock origin if the sum fits.
 
