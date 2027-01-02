@@ -94,6 +94,39 @@ int main() try {
         CHECK(usage.counts() == (def::PackUsage::Items{{1, 1}, {2, 1}, {3, 1}}));
     }
 
+    {
+        // A layer can keep its art and still say how the room before it is lit. A tile carries a lamp.
+        def::PackCatalog scene("light");
+        for (const auto kind : {def::PackKind::layer, def::PackKind::tile}) {
+            def::PackItem item;
+            item.kind = kind;
+            item.binding = std::uint64_t(kind) + 1;
+            item.name = kind == def::PackKind::layer ? "room" : "torch";
+            item.width = item.height = 1;
+            item.frames.push_back(std::make_shared<def::Image>(1, 1, std::vector{original}));
+            scene.add(std::move(item));
+        }
+        Scratch lights;
+        lights.dir += "-light";
+        CHECK(fs::create_directory(lights.dir));
+        const auto load = [&](const char* room, const char* torch) {
+            std::ofstream(lights.dir / "pack.json") << R"({"version":1,"game":"light","items":{
+                "room":{"kind":"layer","width":1,"height":1,)" << room << R"(},
+                "torch":{"kind":"tile","width":1,"height":1,)" << torch << "}}}";
+            std::vector<def::PackLayer> layers;
+            def::append_pack_layers(layers, scene, {&lights.dir, 1}, read, [](const auto&) {});
+            return layers;
+        };
+        const auto good = load(R"("roomLight":"204060")", R"("light":{"rgb":"ff8000","reach":200,"opacity":90})");
+        const auto* room = def::pack_replacement(good, std::uint64_t(def::PackKind::layer) + 1);
+        const auto* torch = def::pack_replacement(good, std::uint64_t(def::PackKind::tile) + 1);
+        CHECK(room && room->room_light == (def::Color{0x20, 0x40, 0x60}) && room->frames.empty());
+        CHECK(torch && torch->light && torch->light->reach == 200 && torch->light->color == (def::Color{255, 128, 0, 90}));
+        const auto wrong = load(R"("roomLight":"20406")", R"("roomLight":"204060")");
+        CHECK(!def::pack_replacement(wrong, std::uint64_t(def::PackKind::layer) + 1));
+        CHECK(!def::pack_replacement(wrong, std::uint64_t(def::PackKind::tile) + 1));
+    }
+
     auto terrain = layer;
     for (const auto key : {5u, 6u, 7u, 8u}) {
         auto& art = terrain.replacements[key];

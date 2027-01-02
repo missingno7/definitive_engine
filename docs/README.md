@@ -6,6 +6,7 @@
 - [Catalog port](catalog-port.md) describes the route workflow and worked example.
 - [Catalog browser](CATALOG_BROWSER.md) explains the description and its route evidence.
 - [Objects](objects.md) covers authored parts, movement, animation and effects.
+- [Light](light.md) shows how a game can let lamps of a pack light its scene.
 - [Packs](packs.md) explains export, validation, layers and replacement bindings.
 - [Pack music](pack-music.md) covers music replacement, looping and audition.
 - [Pack usage](pack-usage.md) records the verified callers and gaps for recorded routes.

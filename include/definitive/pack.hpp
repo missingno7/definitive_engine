@@ -33,6 +33,7 @@ struct PackGlow {
     std::shared_ptr<const Image> image;
 };
 
+// A lamp that an item carries. light.hpp turns it into light on the scene.
 struct PackLight {
     int x{}, y{}, reach{}, flicker{};
     Color color;
@@ -58,6 +59,7 @@ struct PackItem {
     std::vector<PackTileVariant> tile_variants;
     std::optional<PackGlow> glow;
     std::optional<PackLight> light;
+    std::optional<Color> room_light;  // of a layer: how the room before it is lit
     int shadow_height{};
     PackSound sound;
     // Generate the original audition only when exporting it or comparing a
