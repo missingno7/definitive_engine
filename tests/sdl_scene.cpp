@@ -42,6 +42,35 @@ int main() {
         auto image = [](int w, int h, Color c) {
             return std::make_shared<Image>(w, h, std::vector<Color>(w * h, c));
         };
+        // A pack can overlay a sprite that the presenter registered first.
+        // Switching generations must recover its earlier art.
+        {
+            constexpr std::uint64_t key = 300;
+            const Color blue{0, 0, 255}, green{0, 255, 0}, red{255, 0, 0};
+            renderer.bind(key, {image(2, 2, red), 2, 2, 0, 0});
+            renderer.replace(key, image(2, 2, green));
+            const SceneSample sample{1, {}, {{{1, 1}, key, {2, 2}, {0, 0}}}};
+            std::array<PackLayer, 1> layers;
+            layers[0].replacements[key].frames = {image(2, 2, blue)};
+            sdl::ScenePack pack(renderer);
+            const auto native = [](std::uint64_t) -> Sprite { throw std::runtime_error("sprite already bound"); };
+            const auto pixel = [&] {
+                renderer.draw(sample, {0, 0, 80, 60}, {8, 6}, Filter::Nearest, true);
+                sdl::SurfacePtr result(SDL_RenderReadPixels(d.renderer(), nullptr), SDL_DestroySurface);
+                Color color{};
+                if (!result || !SDL_ReadSurfacePixel(result.get(), 5, 5, &color.r, &color.g, &color.b, &color.a))
+                    throw std::runtime_error(SDL_GetError());
+                return color;
+            };
+            pack.use(nullptr, layers);
+            pack.bind(sample, native);
+            if (pixel() != blue) return 200;
+            renderer.invalidate();
+            if (pixel() != blue) return 201;
+            pack.use(nullptr, {});
+            pack.bind(sample, native);
+            if (pixel() != green) return 202;
+        }
         renderer.bind(7, {image(2, 2, {255, 0, 0}), 2, 2, 1, 1});
         if (!renderer.replace(7, image(4, 4, {0, 255, 0})) || renderer.replace(7, image(4, 6, {0, 0, 255})))
             return 2;

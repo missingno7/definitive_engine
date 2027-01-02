@@ -87,6 +87,8 @@ Use `select_pack_command` and `run_pack_command` for export, generated packs and
 
 Resolve art and audio only in presentation code. Use `append_pack_layers` for a layer list and `pack_replacement` for a binding. `def::ScenePack` works with native compositors. The [SDL binder](../include/definitive/sdl_scene_pack.hpp) also handles draws, pack clocks and glows. Keep phase-bound one-shots on the game's phase and use `Playback::Hold` to retain the last frame.
 
-For terrain, give [TerrainResolver](../include/definitive/pack_terrain.hpp) a top-down grid with zero for empty, a new epoch on reload and a new revision on cell edits. The SDL terrain drawer takes world scanlines from the game. Collision and the meaning of a solid cell stay in the rules. The scene binder and terrain choices borrow their catalog or layers. Rebind or recreate them when those layers change.
+For terrain, give [TerrainResolver](../include/definitive/pack_terrain.hpp) a top-down grid with zero for empty, a new epoch on reload and a new revision on cell edits. Give it a shared immutable layer stack. A resolved choice retains that stack so its art remains valid after an update. The SDL terrain drawer takes world scanlines from the game. Collision and the meaning of a solid cell stay in the rules.
+
+The scene binder borrows its catalog and layer span. Finish rendering the old sample before changing packs, then call `use` with the new stack before binding another sample. Use one SDL binder per renderer and destroy it first. On a renderer reset, invalidate the textures and bind the next sample against the current stack.
 
 Test an original export round trip and a changed pack. The first should preserve faithful pixels and PCM. The second should change its declared presentation while keeping game state and ordered events the same. See [verification](verification.md).

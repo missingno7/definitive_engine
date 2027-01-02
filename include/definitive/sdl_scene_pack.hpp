@@ -34,15 +34,8 @@ public:
             }
             if (obj.animation && clips_.insert(obj.animation->clip).second)
                 bind_clip(obj.animation->clip);
-            if (!renderer_.contains(obj.asset)) {
-                const auto* base = faithful_ ? faithful_->find(obj.asset) : nullptr;
-                assets_.insert(obj.asset);
-                renderer_.bind(obj.asset, base && !base->frames.empty() ?
-                    image(*base, base->frames.front()) : native(obj.asset));
-                if (const auto* item = replacement(obj.asset))
-                    if (!item->frames.empty() && !renderer_.replace(obj.asset, item->frames.front()))
-                        throw std::runtime_error("Cannot bind pack image " + item->name);
-            }
+            if (!checked_assets_.contains(obj.asset))
+                bind_asset(obj.asset, native);
         }
     }
 
@@ -114,14 +107,23 @@ public:
 
 private:
     SceneRenderer& renderer_;
-    std::set<std::uint64_t> assets_, clips_, extents_, variant_keys_;
+    std::set<std::uint64_t> assets_, checked_assets_, clips_, extents_, variant_keys_;
+    std::map<std::uint64_t, std::shared_ptr<const Image>> previous_images_;
     std::map<std::pair<std::uint64_t, std::size_t>, std::uint64_t> variants_;
     std::map<std::uint64_t, std::uint64_t> glows_;
     void retire() {
         for (auto key : assets_) renderer_.entries_.erase(key);
+        for (auto& [key, previous] : previous_images_) {
+            if (auto found = renderer_.entries_.find(key); found != renderer_.entries_.end()) {
+                auto& entry = found->second;
+                entry = SceneRenderer::Entry{entry.original, std::move(previous), {}};
+            }
+        }
         for (auto key : bound_extents_) renderer_.extents_.erase(key);
         for (auto key : bound_clips_) renderer_.clips_.erase(key);
         assets_.clear();
+        checked_assets_.clear();
+        previous_images_.clear();
         clips_.clear();
         extents_.clear();
         bound_clips_.clear();
@@ -132,6 +134,22 @@ private:
     }
 
     std::set<std::uint64_t> bound_clips_, bound_extents_;
+
+    template<class Base>
+    void bind_asset(std::uint64_t key, const Base& native) {
+        if (!renderer_.contains(key)) {
+            const auto* base = faithful_ ? faithful_->find(key) : nullptr;
+            renderer_.bind(key, base && !base->frames.empty() ? image(*base, base->frames.front()) : native(key));
+            assets_.insert(key);
+        }
+        if (const auto* item = replacement(key); item && !item->frames.empty()) {
+            if (!assets_.contains(key))
+                previous_images_.try_emplace(key, renderer_.entries_.at(key).hd);
+            if (!renderer_.replace(key, item->frames.front()))
+                throw std::runtime_error("Cannot bind pack image " + item->name);
+        }
+        checked_assets_.insert(key);
+    }
 
     void bind_clip(std::uint64_t key) {
         const auto* base = faithful_ ? faithful_->find(key) : nullptr;
