@@ -47,10 +47,6 @@ std::optional<FramePoint> FrameBounds::point(int width, int height, float px, fl
     return result;
 }
 
-Box fit_frame(Box out, int w, int h, double pixel_aspect, bool integer_scaling) {
-    return fit_frame(out, w, h, pixel_aspect, integer_scaling ? FrameScale::integer : FrameScale::fit);
-}
-
 static std::pair<double, double> frame_size(Box out, int w, int h, double pixel_aspect, FrameScale mode) {
     validate_dimensions(out, w, h);
     const double width = w * pixel_aspect;

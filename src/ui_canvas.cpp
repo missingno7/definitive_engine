@@ -88,8 +88,6 @@ void Canvas8::frame(Box r, std::uint32_t color, int t) {
     fill({r.x + r.w - t, r.y + t, t, r.h - 2 * t}, color);
 }
 
-void Canvas8::disc(double centre_x, double centre_y, double radius, std::uint32_t color) { ring(centre_x, centre_y, radius, radius, color); }
-
 void Canvas8::ring(double centre_x, double centre_y, double radius, double thickness, std::uint32_t color) {
     if (radius <= 0) return;
     const double inner = std::max(0.0, radius - thickness);

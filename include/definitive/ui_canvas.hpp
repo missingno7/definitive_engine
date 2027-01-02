@@ -27,7 +27,7 @@ public:
     void clear();                                   // fully transparent
     void fill(Box r, std::uint32_t color);                   // blended over what is there
     void frame(Box r, std::uint32_t color, int thickness = 1);
-    void disc(double centre_x, double centre_y, double radius, std::uint32_t color);   // filled circle
+    // A thickness equal to the radius fills the circle.
     void ring(double centre_x, double centre_y, double radius, double thickness, std::uint32_t color);
     // Text in the 8x8 font scaled by `scale`; characters outside 0x20..0x7E draw as '?' except
     // the code page 437 symbols below 0x20 (arrows). Returns the advance width.

@@ -97,7 +97,6 @@ enum class FrameScale { fit, integer, stretch };
 // Pixel aspect is width / height. Integer mode snaps the vertical scale when
 // at least one full frame fits. Smaller outputs fall back to proportional fit.
 Box fit_frame(Box output, int width, int height, double pixel_aspect, FrameScale mode = FrameScale::fit);
-Box fit_frame(Box output, int width, int height, double pixel_aspect, bool integer_scaling);
 
 // Invert the projected frame in output pixels. Keep coordinates outside the
 // picture for captured drags. A button can reject margins with Box::contains.

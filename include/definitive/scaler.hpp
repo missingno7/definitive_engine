@@ -1,15 +1,13 @@
 #pragma once
 #include "media.hpp"
 #include <array>
-#include <optional>
 #include <string_view>
 
 namespace def {
 enum class Sampling { nearest, linear };
 enum class Filter : std::uint8_t { Nearest, Linear, PixelArt, Contour };
-// Persistent keys follow Filter order. Older clients also saved the display label.
+// Persistent keys follow Filter order.
 inline constexpr const char* filter_keys[] = {"nearest", "linear", "pixel-art", "contour"};
-std::optional<Filter> parse_filter(std::string_view text);
 using Expand = void (*)(int width, int height, std::span<const Color> source, std::span<Color> destination);
 // Each pass receives an immutable, complete source and writes a factor-times
 // larger image. Coordinates, framing and game state belong to the caller.

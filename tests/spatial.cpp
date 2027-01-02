@@ -8,8 +8,8 @@ int main() {
         screen_pan(250, -20, 100) != 1 || screen_pan(75, 25, 200) != -0.5f)
         return 1;
     if (screen_balance(10, 10, 320) != StereoBalance{1, 0.25f} ||
-        screen_balance(10, 10, 320, 0) != StereoBalance{} ||
-        screen_balance(640, 320, 320, 1) != StereoBalance{0, 1})
+        screen_balance(170, 10, 320) != StereoBalance{} ||
+        screen_balance(640, 320, 320) != StereoBalance{0.25f, 1})
         return 2;
     std::array<Stereo, 2> data{{{1, -1}, {0, 0.25f}}};
     apply_balance(data, screen_balance(0, 0, 320));

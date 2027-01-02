@@ -7,13 +7,9 @@ int main() {
     std::array<Color, 9> src{a, a, b, a, b, b, b, b, b};
     std::vector<Color> scratch;
     auto modes = scalers();
-    for (std::size_t i = 0; i < modes.size(); ++i)
-        if (parse_filter(filter_keys[i]) != Filter(i) || parse_filter(modes[i].name) != Filter(i) ||
-            modes[i].description.empty())
-            return 8;
-    if (parse_filter("") || parse_filter("missing"))
-        return 9;
     for (auto& mode : modes) {
+        if (mode.description.empty())
+            return 9;
         auto result = prepare(mode, 3, 3, src, scratch);
         if (result.size() != 9u * mode.factor * mode.factor)
             return 1;

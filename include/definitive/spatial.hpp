@@ -38,10 +38,8 @@ inline StereoBalance constant_power(float pan, float gain = 1) {
     return {gain * std::cos(theta), gain * std::sin(theta)};
 }
 
-inline StereoBalance screen_balance(double source_x, double camera_left, double view_width,
-                                    float spread = 0.75f) {
-    if (!(spread >= 0 && spread <= 1))
-        throw std::invalid_argument("invalid stereo spread");
+inline StereoBalance screen_balance(double source_x, double camera_left, double view_width) {
+    constexpr float spread = 0.75f;
     return linear_balance(screen_pan(source_x, camera_left, view_width) * spread);
 }
 

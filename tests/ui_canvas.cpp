@@ -9,7 +9,7 @@ int main() {
         c->resize(6, 6);
         c->fill({-1, -1, 3, 3}, 0xff0000ff);
         c->fill({0, 0, 1, 1}, 0x80ff0000);
-        c->disc(4, 4, 1, 0xffffffff);
+        c->ring(4, 4, 1, 1, 0xffffffff);
         if (c->text(2, 0, "\x10", 0xff00ff00, 2) != 16) return 1;
     }
     if (!raster.drawing().empty() || raster.at(0, 0) != 0xff80007f ||
