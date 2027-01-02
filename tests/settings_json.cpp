@@ -2,6 +2,7 @@
 #include <definitive/setting_fields.hpp>
 #include <definitive/utf8.hpp>
 
+#include <iostream>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -12,7 +13,7 @@ void check(bool condition, const char* message) {
 }
 } // namespace
 
-int main() {
+int main() try {
     using namespace def;
     std::string utf8;
     for (char32_t cp : {0x7f, 0x80, 0x7ff, 0x800, 0xd7ff, 0xd800, 0xdfff, 0xe000, 0x10000, 0x10ffff, 0x110000})
@@ -71,4 +72,8 @@ int main() {
           integer.next(low, -1) == high && integer.next(-5, 1) == -3,
           "integer stops wrap and round at signed limits");
     check(SettingNumber::choices_of({}).next(0, 1) == 0, "empty choice is inert");
+    return 0;
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
 }

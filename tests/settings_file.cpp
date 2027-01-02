@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <chrono>
 #include <fstream>
+#include <iostream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -27,7 +28,8 @@ int abandoned_writer(const std::filesystem::path& directory) {
     stage.stream().flush();
     if (!stage.stream()) return 1;
     std::ofstream(directory / "writer-ready") << "1";
-    for (;;) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    std::this_thread::sleep_for(std::chrono::seconds(10));
+    return 1;
 }
 
 void check_interruption(const std::filesystem::path& root) {
@@ -73,7 +75,7 @@ void check_interruption(const std::filesystem::path& root) {
 #endif
 }
 
-int main(int argc, char**) {
+int main(int argc, char**) try {
 #if !defined(__vita__) && !defined(__SWITCH__)
     if (argc == 2) return abandoned_writer(std::filesystem::current_path());
 #else
@@ -237,4 +239,8 @@ int main(int argc, char**) {
     }
 
     std::filesystem::remove_all(root, ec);
+    return 0;
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
 }
