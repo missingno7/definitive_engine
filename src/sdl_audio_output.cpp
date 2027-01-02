@@ -48,10 +48,13 @@ AudioOutput::AudioOutput(AudioOutputConfig config) : impl_(std::make_unique<Impl
     int channels = config.channels;
     if (channels == 0) {
         SDL_AudioSpec device{};
-        if (!SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &device, nullptr) ||
-            device.channels < 1 || device.channels > 8)
-            return;
-        channels = device.channels;
+        if (SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &device, nullptr) &&
+            device.channels >= 1 && device.channels <= 8) {
+            channels = device.channels;
+        } else {
+            SDL_ClearError();
+            channels = 2;
+        }
     }
 #if defined(__ANDROID__)
     // GameActivity knows the fast mixer rate before SDL's playback device is opened.
@@ -310,8 +313,6 @@ bool AudioOutput::device_event(const SDL_Event& event) {
 
 bool AudioOutput::update(bool audible, bool mute, std::size_t prefill_frames) {
     std::scoped_lock lock(impl_->device_mutex);
-    if (!impl_->stream)
-        return false;
     if (!audible || mute) {
         if (mute) {
             std::scoped_lock queue_lock(impl_->mutex);
@@ -321,26 +322,25 @@ bool AudioOutput::update(bool audible, bool mute, std::size_t prefill_frames) {
         impl_->pause(true);
         return false;
     }
-    if (impl_->lifecycle_suspended || impl_->reopen) return false;
-    if (impl_->app_paused && try_queued_frames().value_or(0) >= prefill_frames) {
-        impl_->pause(false);
-    }
-    return !impl_->app_paused;
+    if (!impl_->stream || impl_->lifecycle_suspended || impl_->reopen) return false;
+    if (!impl_->app_paused) return true;
+    const auto queued = try_queued_frames();
+    return queued && *queued >= prefill_frames && impl_->pause(false);
 }
 
 bool AudioOutput::set_gain(float gain) {
     std::scoped_lock lock(impl_->mutex);
-    if (!impl_->stream || !std::isfinite(gain)) return false;
+    if (!impl_->rate || !std::isfinite(gain)) return false;
     const auto clamped = std::clamp(gain, 0.0f, 1.0f);
-    if (!SDL_SetAudioStreamGain(impl_->stream, clamped)) return false;
+    if (impl_->stream && !impl_->reopen && !SDL_SetAudioStreamGain(impl_->stream, clamped)) return false;
     impl_->gain = clamped;
     return true;
 }
 
 bool AudioOutput::set_frequency_ratio(float ratio) {
     std::scoped_lock lock(impl_->mutex);
-    if (!impl_->stream || !std::isfinite(ratio) || ratio <= 0 ||
-        !SDL_SetAudioStreamFrequencyRatio(impl_->stream, ratio)) return false;
+    if (!impl_->rate || !std::isfinite(ratio) || ratio < .01f || ratio > 100.f) return false;
+    if (impl_->stream && !impl_->reopen && !SDL_SetAudioStreamFrequencyRatio(impl_->stream, ratio)) return false;
     impl_->ratio = ratio;
     return true;
 }
@@ -371,7 +371,7 @@ bool SoundOutput::push(std::span<const float> pcm) {
 }
 
 bool SoundOutput::push_locked(std::span<const float> pcm) {
-    if (paused_ || suspended_ || pcm.empty())
+    if (paused_ || suspended_ || recovering_ || pcm.empty())
         return true;
     const auto depth = output_.try_queued_frames();
     if (!depth)
@@ -390,7 +390,7 @@ bool SoundOutput::push(std::span<const Stereo> pcm) {
     if (channels() != 2)
         return false;
     std::scoped_lock lock(mutex_);
-    if (paused_ || suspended_ || pcm.empty())
+    if (paused_ || suspended_ || recovering_ || pcm.empty())
         return true;
     // Copy through SDL's float-input contract. Stereo still exposes named lanes.
     queued_stereo_.resize(pcm.size() * 2);
@@ -448,9 +448,14 @@ void SoundOutput::suspend(bool suspended) {
 void SoundOutput::device_event(const SDL_Event& event) {
     if (event.type != SDL_EVENT_AUDIO_DEVICE_ADDED && event.type != SDL_EVENT_AUDIO_DEVICE_REMOVED &&
         event.type != SDL_EVENT_DID_ENTER_FOREGROUND) return;
-    if (!output_.device_event(event)) return;
+    {
+        std::scoped_lock lock(mutex_);
+        recovering_ = true;
+    }
+    const bool changed = output_.device_event(event);
     std::scoped_lock lock(mutex_);
-    reset_locked();
+    if (changed) reset_locked();
+    recovering_ = false;
 }
 
 } // namespace def::sdl

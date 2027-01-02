@@ -18,7 +18,7 @@ namespace def::sdl {
 
 struct AudioOutputConfig {
     int sample_rate = 0; // zero selects Android's fast mixer hint, then SDL's device rate
-    int channels = 2; // zero selects the native playback device layout
+    int channels = 2; // zero selects the native layout when available at startup, otherwise stereo
     bool start_paused = false;
     unsigned ready_timeout_ms = 0;
 };
@@ -63,7 +63,7 @@ public:
     // Call on the polling thread, or let Lifecycle dispatch it.
     bool device_event(const SDL_Event& event);
     bool update(bool audible, bool mute, std::size_t prefill_frames);
-    bool set_gain(float gain);
+    bool set_gain(float gain); // retains the requested gain through device loss
     // Adjust device consumption only. The client owns its clock and rate controller.
     bool set_frequency_ratio(float ratio);
     [[nodiscard]] AudioOutputStats stats() const;
@@ -116,7 +116,7 @@ private:
     QueueStats stats_;
     std::vector<float> queued_, queued_stereo_;
     float quiet_;
-    bool trim_, paused_, suspended_ = false;
+    bool trim_, paused_, suspended_ = false, recovering_ = false;
 };
 
 } // namespace def::sdl

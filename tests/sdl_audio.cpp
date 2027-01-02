@@ -16,11 +16,27 @@ namespace {
 SDL_AudioStream* last_opened{};
 std::promise<void>* pause_started{};
 std::shared_future<void> finish_pause;
+std::promise<void>* open_started{};
+std::shared_future<void> finish_open;
+bool fail_open{}, fail_format{}, fail_resume{};
 
 SDL_AudioStream* open_dummy(SDL_AudioDeviceID device, const SDL_AudioSpec* format,
                             SDL_AudioStreamCallback callback, void* context) {
+    if (open_started) {
+        open_started->set_value();
+        finish_open.wait();
+    }
+    if (fail_open) return nullptr;
     last_opened = SDL_OpenAudioDeviceStream(device, format, callback, context);
     return last_opened;
+}
+
+bool format_dummy(SDL_AudioDeviceID device, SDL_AudioSpec* format, int* frames) {
+    return !fail_format && SDL_GetAudioDeviceFormat(device, format, frames);
+}
+
+bool resume_dummy(SDL_AudioStream* stream) {
+    return !fail_resume && SDL_ResumeAudioStreamDevice(stream);
 }
 
 bool pause_dummy(SDL_AudioStream* stream) {
@@ -36,9 +52,13 @@ bool pause_dummy(SDL_AudioStream* stream) {
 // without adding a test option to the playback interface.
 #define SDL_OpenAudioDeviceStream open_dummy
 #define SDL_PauseAudioStreamDevice pause_dummy
+#define SDL_ResumeAudioStreamDevice resume_dummy
+#define SDL_GetAudioDeviceFormat format_dummy
 #include "../src/sdl_audio_output.cpp"
 #undef SDL_OpenAudioDeviceStream
 #undef SDL_PauseAudioStreamDevice
+#undef SDL_ResumeAudioStreamDevice
+#undef SDL_GetAudioDeviceFormat
 
 namespace {
 bool loss_at_each_cut() {
@@ -92,6 +112,50 @@ bool submission_during_pause() {
     const bool sent = watch.get(), accepted = submission.get();
     pause_started = nullptr;
     return waiting && returned && sent && accepted && life.suspended() && output.queued_frames() == 0;
+}
+
+bool startup_without_device() {
+    fail_open = fail_format = true;
+    def::sdl::AudioOutput output({0, 0});
+    fail_open = fail_format = false;
+    if (output.available() || output.channels() != 2 || output.sample_rate() != 48000 ||
+        !output.set_gain(.25f) || !output.set_frequency_ratio(1.0625f) ||
+        output.update(true, true, 0)) return false;
+    SDL_Event added{};
+    added.type = SDL_EVENT_AUDIO_DEVICE_ADDED;
+    if (!output.device_event(added) || !output.available() || !SDL_AudioStreamDevicePaused(last_opened) ||
+        SDL_GetAudioStreamGain(last_opened) != .25f || SDL_GetAudioStreamFrequencyRatio(last_opened) != 1.0625f)
+        return false;
+    fail_resume = true;
+    const bool running = output.update(true, false, 0);
+    fail_resume = false;
+    return !running && !output.available() && output.device_event(added) && output.available() &&
+        !SDL_AudioStreamDevicePaused(last_opened);
+}
+
+bool submission_during_reopen() {
+    def::sdl::SoundOutput output({{48000, 2}, 1200, 480});
+    const auto old = SDL_GetAudioStreamDevice(last_opened);
+    std::promise<void> entered, released;
+    auto starting = entered.get_future();
+    open_started = &entered;
+    finish_open = released.get_future().share();
+    auto poll = std::async(std::launch::async, [&] {
+        SDL_Event e{};
+        e.type = SDL_EVENT_AUDIO_DEVICE_REMOVED;
+        e.adevice.which = old;
+        output.device_event(e);
+    });
+    const bool waiting = starting.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+    const std::array<def::Stereo, 480> pcm{};
+    auto submission = std::async(std::launch::async, [&] { return output.push(pcm); });
+    const bool returned = submission.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+    released.set_value();
+    poll.get();
+    const bool accepted = submission.get();
+    open_started = nullptr;
+    return waiting && returned && accepted && output.available() && output.stats().pushes == 0 &&
+        output.push(pcm) && output.stats().pushes == 1;
 }
 }
 
@@ -233,6 +297,8 @@ int main() {
     }
     if (!loss_at_each_cut()) return 31;
     if (!submission_during_pause()) return 32;
+    if (!startup_without_device()) return 33;
+    if (!submission_during_reopen()) return 34;
     SDL_Quit();
     std::cout << "SDL PCM queue ok\n";
     return 0;
