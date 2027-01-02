@@ -1,10 +1,12 @@
 #pragma once
+#include "overlay.hpp"
 #include "palette.hpp"
 #include "scene.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <vector>
@@ -101,19 +103,32 @@ inline void blend_screens(std::span<std::uint32_t> picture, std::span<const std:
     for (std::size_t i = 0; i < picture.size(); ++i) picture[i] = detail::mix_xrgb(picture[i], next[i], weight);
 }
 
-// `from(x, y)` gives the place that is seen at (x, y): a lens, a wave, a roll, larger blocks. Places outside of the
-// source show `outside`. Pixels can be colours or the game's own marks, so nothing is mixed.
-template<class Pixel, class From>
-void bend_screen(std::span<Pixel> picture, std::span<const Pixel> source, const ScreenSize& size, const From& from,
-                 Pixel outside) {
+// `from(x, y)` gives the place that is seen at (x, y): a lens, a wave, a roll, larger blocks, a panel that turns.
+// Without one the picture stays. `read(place)` gives the pixel there, from any source of any size, a colour or the
+// game's own mark, so nothing is mixed or copied first. Only `part` is visited, in pixels of the game.
+template<class Pixel, class From, class Read>
+void bend_screen(std::span<Pixel> picture, const ScreenSize& size, const Box& part, const From& from, const Read& read) {
     detail::check_screen(size, picture.size());
+    const int left = std::max(part.x, 0) * size.density, right = std::min(part.x + part.w, size.width) * size.density;
+    const int top = std::max(part.y, 0) * size.density, bottom = std::min(part.y + part.h, size.height) * size.density;
+    const double step = 1. / size.density;
+    for (int row = top; row < bottom; ++row) {
+        auto* line = picture.data() + std::size_t(row) * size.width * size.density;
+        for (int column = left; column < right; ++column)
+            if (const std::optional<Point2> place = from((column + .5) * step, (row + .5) * step))
+                line[column] = read(*place);
+    }
+}
+
+// Reads a picture of the same kind. Places outside of it are `outside`.
+template<class Pixel>
+auto read_screen(std::span<const Pixel> source, const ScreenSize& size, Pixel outside) {
     detail::check_screen(size, source.size());
-    const int columns = size.width * size.density, rows = size.height * size.density;
-    detail::visit_screen(size, [&](std::size_t at, double x, double y) {
-        const Point2 place = from(x, y);
+    return [=](Point2 place) {
         const double column = std::floor(place.x * size.density), row = std::floor(place.y * size.density);
-        picture[at] = column >= 0 && column < columns && row >= 0 && row < rows
-                          ? source[std::size_t(row) * columns + std::size_t(column)] : outside;
-    });
+        const int columns = size.width * size.density, rows = size.height * size.density;
+        return column >= 0 && column < columns && row >= 0 && row < rows
+                   ? source[std::size_t(row) * columns + std::size_t(column)] : outside;
+    };
 }
 } // namespace def

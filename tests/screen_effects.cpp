@@ -83,9 +83,20 @@ int main() {
         const ScreenSize size{3, 1, 2};
         const std::vector<std::uint16_t> source{1, 2, 3, 4, 5, 6, 1, 2, 3, 4, 5, 6};
         std::vector<std::uint16_t> out(source.size());
-        bend_screen(std::span(out), std::span(source), size, [](double x, double y) { return Point2{x + .5, y}; }, std::uint16_t(9));
+        const auto read = read_screen(std::span(source), size, std::uint16_t(9));
+        const auto half = [](double x, double y) { return std::optional(Point2{x + .5, y}); };
+        bend_screen(std::span(out), size, {0, 0, 3, 1}, half, read);
         CHECK((out == std::vector<std::uint16_t>{2, 3, 4, 5, 6, 9, 2, 3, 4, 5, 6, 9}));
-        CHECK(refuses([&] { bend_screen(std::span(out), std::span(source).first(3), size, [](double x, double y) { return Point2{x, y}; }, std::uint16_t(0)); }));
+        // Only the part, also if it reaches over the edge, and only where there is a place to see.
+        auto some = source;
+        bend_screen(std::span(some), size, {1, -4, 9, 9}, half, read);
+        CHECK((some == std::vector<std::uint16_t>{1, 2, 4, 5, 6, 9, 1, 2, 4, 5, 6, 9}));
+        some = source;
+        bend_screen(std::span(some), size, {0, 0, 3, 1},
+                    [](double x, double) { return x < 1 ? std::optional(Point2{2, 0}) : std::nullopt; }, read);
+        CHECK((some == std::vector<std::uint16_t>{5, 5, 3, 4, 5, 6, 5, 5, 3, 4, 5, 6}));
+        CHECK(refuses([&] { read_screen(std::span(source).first(3), size, std::uint16_t(0)); }));
+        CHECK(refuses([&] { bend_screen(std::span(out).first(3), size, {0, 0, 3, 1}, half, read); }));
     }
     return 0;
 }

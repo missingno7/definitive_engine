@@ -13,7 +13,7 @@ Every game keeps its own transitions. The engine has no list of them, only three
 | --- | --- | --- |
 | The light | `fade_palette` for colours of the live palette, `ColorShift` for painted art | fades, flashes, a dark room, a grey pause |
 | Which picture is seen where | `mask_screen` with a shape, `blend_screens` | iris, curtain, bands, a growing title, a dissolve |
-| The place that is seen | `bend_screen` | lens, wave, roll |
+| The place that is seen | `bend_screen`, which reads any source | lens, wave, roll, a turning panel |
 
 ## What the game does
 
