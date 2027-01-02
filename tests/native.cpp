@@ -10,6 +10,11 @@ namespace {
 void clock_limits() {
     constexpr auto max = std::numeric_limits<std::uint64_t>::max();
     constexpr auto max_rate = std::numeric_limits<std::uint32_t>::max();
+    def::Clock almost(1, max_rate, max_rate);
+    if (almost.advance_units(almost.phase_denominator() - 1) != 0 ||
+        almost.fraction() != std::nextafter(1.0, 0.0) ||
+        almost.advance_units(1) != 1 || almost.fraction() != 0)
+        throw std::runtime_error("interpolation reached the next tick before its deadline");
     def::Clock split(max_rate, max_rate, max_rate), once = split;
     split.advance_units(max - 1);
     split.advance_units(1);

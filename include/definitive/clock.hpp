@@ -1,6 +1,7 @@
 #pragma once
 #include "core.hpp"
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -22,7 +23,11 @@ public:
     std::uint64_t phase_numerator() const { return remainder_; }
     std::uint64_t phase_denominator() const { return divisor_; }
     // Interpolate published poses with the same remainder that drives simulation.
-    double fraction() const { return double(remainder_) / double(divisor_); }
+    double fraction() const {
+        const double phase = double(remainder_) / double(divisor_);
+        // The exact remainder is below the divisor even if both round to the same double.
+        return phase < 1.0 ? phase : std::nextafter(1.0, 0.0);
+    }
     Tick advance_ns(std::uint64_t elapsed) { return advance_units(elapsed); }
     Tick advance_units(std::uint64_t elapsed) {
         const auto result = divide(elapsed, rate_, remainder_, divisor_);
