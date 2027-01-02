@@ -226,5 +226,15 @@ int main(int argc, char**) {
         !std::filesystem::equivalent(player_child(root, "Z\xc3\xa1znam.TAPE"), recording))
         throw std::runtime_error("UTF-8 player filename or ASCII folding");
 
+    for (const auto* name : {".def-stage-100-100",
+#ifdef _WIN32
+                             ".DEF-STAGE-100-100. ",
+#endif
+                             ".def-stage-0-0"}) {
+        if (write_text_file_atomic(root / name, "recording").status != TextWriteStatus::CreateFailed ||
+            std::filesystem::exists(root / name))
+            throw std::runtime_error("player write accepted a reserved stage name");
+    }
+
     std::filesystem::remove_all(root, ec);
 }

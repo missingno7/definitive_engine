@@ -11,8 +11,9 @@ can avoid making a recording the caller already knows cannot be published.
 
 Call `cleanup_player_writes(directory)` when opening a separate recording or
 save directory. The SDL preferences helper does this for the preferences
-directory. Names beginning with `.def-stage-` followed by digits and hyphens
-are reserved. Live stages keep an OS lock on desktop and Android. A cleaner
+directory. The writer rejects destinations beginning with `.def-stage-`
+followed by digits and hyphens. Windows checks case and trailing dots and
+spaces as filename aliases. Live stages keep an OS lock on desktop and Android. A cleaner
 only removes a stage when it can acquire the lock and verify its file identity.
 The reader and writer on Vita and Switch also reserve the destination name
 with a `.def-backup` suffix. Cleanup there belongs at startup before any writer.

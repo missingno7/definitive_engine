@@ -144,11 +144,23 @@ std::error_code sync_directory(const fs::path& directory) {
 }
 
 bool stage_name(const fs::path& path) {
-    const auto name = path.filename().u8string();
-    const std::string_view bytes(reinterpret_cast<const char*>(name.data()), name.size());
-    if (!bytes.starts_with(stage_prefix)) return false;
-    const auto suffix = bytes.substr(stage_prefix.size());
-    return !suffix.empty() && suffix.find_first_not_of("0123456789-") == std::string_view::npos;
+    const auto filename = path.filename();
+    std::basic_string_view<fs::path::value_type> name = filename.native();
+#if defined(_WIN32)
+    while (!name.empty() && (name.back() == '.' || name.back() == ' '))
+        name.remove_suffix(1);
+#endif
+    if (name.size() <= stage_prefix.size()) return false;
+    for (std::size_t i = 0; i < stage_prefix.size(); ++i) {
+        auto c = name[i];
+#if defined(_WIN32)
+        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+#endif
+        if (c != stage_prefix[i]) return false;
+    }
+    return std::ranges::all_of(name.substr(stage_prefix.size()), [](auto c) {
+        return (c >= '0' && c <= '9') || c == '-';
+    });
 }
 } // namespace
 
@@ -201,7 +213,7 @@ struct StagedFile::State {
 #endif
 
     explicit State(const fs::path& destination) : path(destination) {
-        if (!path.has_filename()) {
+        if (!path.has_filename() || stage_name(path)) {
             creation_error = std::make_error_code(std::errc::invalid_argument);
             return;
         }
