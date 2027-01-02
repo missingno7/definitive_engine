@@ -291,11 +291,11 @@ private:
     }
 
     std::optional<Pointer> read_pointer(const PointerSample& p) const {
-        if (p.finger || p.phase == Phase::move || p.id == SDL_BUTTON_LEFT)
-            return Pointer{p.phase, p.finger ? p.id : 0,
-                int(p.finger ? output_.x + p.x * output_.w : p.x),
-                int(p.finger ? output_.y + p.y * output_.h : p.y), p.finger};
-        return {};
+        if (!p.finger && p.phase != Phase::move && p.id != SDL_BUTTON_LEFT) return {};
+        const auto x = p.finger ? output_.x + p.x * output_.w : p.x;
+        const auto y = p.finger ? output_.y + p.y * output_.h : p.y;
+        if (!detail::pixel_coordinate(x) || !detail::pixel_coordinate(y)) return {};
+        return Pointer{p.phase, p.finger ? p.id : 0, int(x), int(y), p.finger};
     }
 
     void toggle() {

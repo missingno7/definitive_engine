@@ -3,26 +3,17 @@
 #include "touch.hpp"
 #include <SDL3/SDL.h>
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 
 namespace def::sdl {
-// Device discovery is a hint for the initial UI. Some backends register a
-// screen only on first contact. A trackpad reports finger positions in its
-// own coordinate system, which cannot be used for on-screen hit testing.
-inline bool has_touchscreen() {
-    if (!SDL_WasInit(SDL_INIT_VIDEO)) return false;
-    int count = 0;
-    auto* ids = SDL_GetTouchDevices(&count);
-    bool found = false;
-    for (int i = 0; ids && i < count && !found; ++i)
-        found = ids[i] != SDL_MOUSE_TOUCHID && ids[i] != SDL_PEN_TOUCHID &&
-                SDL_GetTouchDeviceType(ids[i]) == SDL_TOUCH_DEVICE_DIRECT;
-    SDL_free(ids);
-    return found;
+namespace detail {
+inline bool pixel_coordinate(float value) {
+    return double(value) >= std::numeric_limits<int>::min() &&
+           double(value) <= std::numeric_limits<int>::max();
 }
 
-namespace detail {
 inline bool screen_contact(SDL_TouchID id) {
     if (id == SDL_MOUSE_TOUCHID || id == SDL_PEN_TOUCHID)
         return false;
@@ -86,8 +77,9 @@ inline std::optional<Pointer> pointer(SDL_Renderer* renderer, SDL_Event event) {
     if (!SDL_ConvertEventToRenderCoordinates(renderer, &event))
         throw std::runtime_error(SDL_GetError());
     const bool move = p->phase == Phase::move;
-    const auto x = p->finger ? event.tfinger.x : move ? event.motion.x : event.button.x;
-    const auto y = p->finger ? event.tfinger.y : move ? event.motion.y : event.button.y;
-    return Pointer{p->phase, p->finger ? p->id : 0, int(std::floor(x)), int(std::floor(y)), p->finger};
+    const auto x = std::floor(p->finger ? event.tfinger.x : move ? event.motion.x : event.button.x);
+    const auto y = std::floor(p->finger ? event.tfinger.y : move ? event.motion.y : event.button.y);
+    if (!detail::pixel_coordinate(x) || !detail::pixel_coordinate(y)) return {};
+    return Pointer{p->phase, p->finger ? p->id : 0, int(x), int(y), p->finger};
 }
 } // namespace def::sdl

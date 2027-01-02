@@ -59,7 +59,6 @@ int main() {
     require(!def::sdl::detail::screen_contact(SDL_MOUSE_TOUCHID) && !def::sdl::detail::screen_contact(SDL_PEN_TOUCHID),
             "synthetic contacts cannot activate the touchscreen UI");
     // A real touchscreen may be present even when SDL uses a software renderer.
-    (void)def::sdl::has_touchscreen();
     SDL_VirtualJoystickDesc desc{};
     SDL_INIT_INTERFACE(&desc);
     desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;

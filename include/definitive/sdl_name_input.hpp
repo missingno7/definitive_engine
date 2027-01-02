@@ -53,9 +53,13 @@ public:
     NameInput& operator=(const NameInput&) = delete;
 
     void open(SDL_Window* window, NamePolicy policy, std::string_view starting = {}, bool touch = false) {
+        std::string allowed(policy.allowed);
         close();
+        if (!window) return;
         window_ = window;
         policy_ = policy;
+        allowed_ = std::move(allowed);
+        policy_.allowed = allowed_;
         count_ = std::min(starting.size(), policy.limit);
         system_ = SDL_HasScreenKeyboardSupport();
         fallback_ = touch && !system_;
@@ -290,7 +294,7 @@ private:
     NamePolicy policy_{};
     Box box_{}, field_{}, grid_safe_{};
     int grid_pitch_{};
-    std::string keys_;
+    std::string allowed_, keys_;
     std::optional<VirtualKeyGrid> grid_;
     std::deque<NameEdit> pending_;
     std::size_t count_{};

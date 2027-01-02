@@ -40,6 +40,7 @@ inline Circle anchor(Circle circle, float width, float height, bool right, bool 
 // Slide the selected circle along the fixed ones without letting it leave the safe area.
 inline std::optional<Circle> slide(Circle candidate, std::span<const Circle> circles,
                                    std::span<const bool> obstacles, float width, float height, float gap) {
+    if (circles.size() != obstacles.size()) return {};
     candidate = clamp_inside(candidate, width, height);
     for (int turn = 0; turn < 12; ++turn) {
         bool moved = false;

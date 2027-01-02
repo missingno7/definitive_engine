@@ -10,6 +10,14 @@ int main() {
         if (!ok)
             throw std::runtime_error("layout invariant");
     };
+    const def::Box target{10, 20, 6, 8};
+    check(def::box_distance_squared(target, 13, 26) == 0);
+    check(def::box_distance_squared(target, 16, 28) == 0);
+    check(def::box_distance_squared(target, 16.5f, 27) == .25f);
+    check(def::box_distance_squared(target, 7, 32) == 25);
+    check(def::box_distance_squared({INT_MAX, 0, INT_MAX, 1}, float(INT_MAX), 0) == 0);
+    const std::array obstacles{def::touch::Circle{2, 2, 1}};
+    check(!def::touch::slide({2, 2, 1}, obstacles, {}, 10, 10, 0));
     def::VirtualKeyGrid password_keys(30, 10);
     check(password_keys.cell({100, 200, 320, 96}, 0, 2) == def::Box{100, 200, 30, 30});
     check(password_keys.cell({100, 200, 320, 96}, 29, 2) == def::Box{388, 264, 30, 30});

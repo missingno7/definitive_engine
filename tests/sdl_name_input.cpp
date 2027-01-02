@@ -52,6 +52,11 @@ int main() try {
     check(window, SDL_GetError());
     for (int cadence : {0, 1, 3, -1}) independent_name(window, cadence);
     NameInput name;
+    std::string alphabet = "A";
+    name.open(window, {4, alphabet});
+    alphabet[0] = 'B';
+    name.character('A');
+    check(name.next() && name.next()->value == 'A', "Name policy borrowed the caller's alphabet");
     name.open(window, {4, "ABCDEF0123 ", true, true, true}, "AB");
     const auto expect = [&](NameEdit::Kind kind, char value = {}) {
         const auto* edit = name.next();
