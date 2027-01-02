@@ -13,6 +13,12 @@ struct Color {
     bool operator==(const Color&) const = default;
 };
 
+namespace detail {
+constexpr Color unpack_rgb(std::uint32_t rgb, std::uint8_t alpha = 255) {
+    return {std::uint8_t(rgb >> 16), std::uint8_t(rgb >> 8), std::uint8_t(rgb), alpha};
+}
+} // namespace detail
+
 // Tightly packed, top-down rows. RGBA is straight alpha. Indexed art uses cutout masks.
 class Image {
 public:

@@ -464,8 +464,7 @@ PackGlow load_glow(const PackItem& item, const Fields& fields) {
         for (int col = -radius; col <= radius; ++col) {
             const auto strength = std::max(0., 1. - std::hypot(col, row) / radius);
             pixels[(row + radius) * side + col + radius] =
-                {std::uint8_t(rgb >> 16), std::uint8_t(rgb >> 8), std::uint8_t(rgb),
-                 std::uint8_t(std::lround(opacity * strength * strength))};
+                detail::unpack_rgb(rgb, std::uint8_t(std::lround(opacity * strength * strength)));
         }
     return {x, y, std::make_shared<Image>(side, side, std::move(pixels))};
 }
@@ -481,8 +480,7 @@ PackLight load_light(const PackItem& item, const Fields& fields) {
         opacity < 1 || opacity > 255 || flicker < 0 || flicker > 100 || color.size() != 6 ||
         parsed.ec != std::errc{} || parsed.ptr != color.data() + color.size())
         throw std::runtime_error("invalid terrain light");
-    return {x, y, reach, flicker, {std::uint8_t(rgb >> 16), std::uint8_t(rgb >> 8), std::uint8_t(rgb),
-                                 std::uint8_t(opacity)}};
+    return {x, y, reach, flicker, detail::unpack_rgb(rgb, std::uint8_t(opacity))};
 }
 
 std::string html(std::string_view text) {

@@ -67,10 +67,8 @@ public:
             update(w, h, SDL_PIXELFORMAT_XRGB8888, pass.sampling, source.data());
         } else {
             converted_.resize(source.size());
-            for (std::size_t i = 0; i < source.size(); ++i) {
-                const auto rgb = source[i];
-                converted_[i] = {std::uint8_t(rgb >> 16), std::uint8_t(rgb >> 8), std::uint8_t(rgb), 255};
-            }
+            for (std::size_t i = 0; i < source.size(); ++i)
+                converted_[i] = def::detail::unpack_rgb(source[i]);
             upload(w, h, converted_, pass);
         }
         if (!SDL_SetTextureBlendMode(texture_.get(), SDL_BLENDMODE_NONE))

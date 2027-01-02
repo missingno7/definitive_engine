@@ -291,7 +291,7 @@ void stand_in(const PackCatalog& catalog, const SceneSnapshot& scene, int width,
     output.clear();
     output.reserve(canvas.pixels().size());
     for (const auto p : canvas.pixels())
-        output.push_back({std::uint8_t(p >> 16), std::uint8_t(p >> 8), std::uint8_t(p)});
+        output.push_back(detail::unpack_rgb(p));
 }
 
 void detail::write_catalog_browser(const PackCatalog& catalog, const fs::path& directory,

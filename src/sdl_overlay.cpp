@@ -156,8 +156,7 @@ void Overlay::paint(int w, int h, std::span<const UiDraw> items) const {
         int x = int(std::lround(b.x * sx)), y = int(std::lround(b.y * sy));
         Box dst{x, y, int(std::lround((double(b.x) + b.w) * sx)) - x,
                 int(std::lround((double(b.y) + b.h) * sy)) - y};
-        auto pixel = item.argb;
-        Color c{Uint8(pixel >> 16), Uint8(pixel >> 8), Uint8(pixel), Uint8(pixel >> 24)};
+        const auto c = def::detail::unpack_rgb(item.argb, std::uint8_t(item.argb >> 24));
         switch (item.kind) {
         case UiDraw::Kind::fill:
             fill(dst, c);
@@ -167,7 +166,7 @@ void Overlay::paint(int w, int h, std::span<const UiDraw> items) const {
             const int radius = item.surface == UiDraw::Surface::panel ? std::min(24, short_side / 12)
                 : std::clamp(short_side / 5, 2, 12);
             if (const auto edge = item.outline) {
-                fill(dst, {Uint8(edge >> 16), Uint8(edge >> 8), Uint8(edge), 90}, radius);
+                fill(dst, def::detail::unpack_rgb(edge, 90), radius);
                 fill({dst.x + 1, dst.y + 1, dst.w - 2, dst.h - 2}, c, std::max(0, radius - 1));
             } else {
                 fill(dst, c, radius);
@@ -176,7 +175,7 @@ void Overlay::paint(int w, int h, std::span<const UiDraw> items) const {
         }
         case UiDraw::Kind::text:
             text(dst, item.label, item.text_pixels ? int(std::lround(item.text_pixels * sy)) : dst.h,
-                 c, static_cast<Align>(item.align), item.text_role == UiDraw::TextRole::ordinary);
+                 c, item.align, item.text_role == UiDraw::TextRole::ordinary);
             break;
         case UiDraw::Kind::ring: {
             double outer = std::min(dst.w, dst.h) / 2.0;

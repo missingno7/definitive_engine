@@ -7,7 +7,7 @@
 #include <string_view>
 
 namespace def::sdl {
-enum class Align { left, center, right };
+using Align = UiDraw::Align;
 // Use the default renderer scale and viewport. All coordinates and font
 // sizes are physical output pixels, including on high-density displays.
 class Overlay {

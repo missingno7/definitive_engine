@@ -229,10 +229,10 @@ private:
     static bool number(const SettingsJson& json, const char* key, int& number, int min, int max) {
         const auto* item = member(json, key);
         if (!item) return true;
-        double value{};
-        if (item->kind != JsonKind::number || !parse_setting_number(item->scalar(), value) ||
-            value < min || value > max || value != std::floor(value)) return false;
-        number = int(value);
+        if (item->kind != JsonKind::number) return false;
+        const auto value = SettingNumber{SettingNumber::integer, min, max}.parse(item->scalar());
+        if (!value) return false;
+        number = *value;
         return true;
     }
     static void put(SettingsJsonWriter& out, std::string_view key, int n) { out.add(key, std::to_string(n), false); }

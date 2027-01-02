@@ -73,8 +73,8 @@ Bytes png_pixels(int width, int height, std::span<const Pixel> pixels, int chann
 
 Bytes encode_png(int width, int height, std::span<const std::uint32_t> xrgb) {
     return png_pixels(width, height, xrgb, 3, [](auto& row, auto pixel) {
-        for (const int shift : {16, 8, 0})
-            row.push_back(static_cast<std::uint8_t>(pixel >> shift));
+        const auto color = detail::unpack_rgb(pixel);
+        row.insert(row.end(), {color.r, color.g, color.b});
     });
 }
 

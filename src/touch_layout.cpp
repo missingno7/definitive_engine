@@ -4,20 +4,17 @@
 
 namespace def {
 namespace {
-touch::Circle circle(Box b) {
-    return {float(b.x) + b.w * .5f, float(b.y) + b.h * .5f, std::min(b.w, b.h) * .5f};
-}
-
 bool overlaps(Box a, TouchShape a_shape, Box b, TouchShape b_shape) {
     if (!a.w || !b.w || a.x >= b.x + b.w || b.x >= a.x + a.w ||
         a.y >= b.y + b.h || b.y >= a.y + a.h) return false;
     if (a_shape == TouchShape::box && b_shape == TouchShape::box) return true;
     if (a_shape == TouchShape::box) std::swap(a, b);
-    const auto c = circle(a);
-    const float limit = c.radius + (a_shape == b_shape ? circle(b).radius : 0.f);
-    const float x = a_shape == b_shape ? circle(b).x : std::clamp(c.x, float(b.x), float(b.x + b.w));
-    const float y = a_shape == b_shape ? circle(b).y : std::clamp(c.y, float(b.y), float(b.y + b.h));
-    const float dx = c.x - x, dy = c.y - y;
+    const auto c = touch::circle_in(a);
+    if (a_shape != b_shape)
+        return box_distance_squared(b, c.x, c.y) < c.radius * c.radius;
+    const auto d = touch::circle_in(b);
+    const float limit = c.radius + d.radius;
+    const float dx = c.x - d.x, dy = c.y - d.y;
     return dx * dx + dy * dy < limit * limit;
 }
 }
@@ -229,7 +226,7 @@ void TouchLayout::screen_move(std::uint64_t id, int x, int y) {
 
 bool TouchLayout::contains(std::size_t index, Box bounds, int x, int y) const {
     return shape(index) == TouchShape::box ? bounds.contains(x, y)
-        : touch::contains(circle(bounds), float(x), float(y), 1.0f);
+        : touch::contains(touch::circle_in(bounds), float(x), float(y), 1.0f);
 }
 
 void TouchLayout::begin() {
